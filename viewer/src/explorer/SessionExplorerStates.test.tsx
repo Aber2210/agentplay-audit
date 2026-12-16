@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DetailRows } from './SidePanels';
 import { InlineError } from './SessionExplorerStates';
 
 // React 19 requires this flag so `act` drives the jsdom render synchronously.
@@ -51,6 +52,23 @@ describe('InlineError (component smoke)', () => {
   it('omits the retry button when no handler is given', () => {
     const view = mount(<InlineError title="Failed" description="No retry." />);
     expect(view.host.querySelector('button')).toBeNull();
+    view.unmount();
+  });
+});
+
+describe('DetailRows (shared component smoke)', () => {
+  it('renders label/value pairs', () => {
+    const view = mount(
+      <DetailRows
+        rows={[
+          ['When', '09:00'],
+          ['Calls', '3'],
+        ]}
+      />
+    );
+    expect(view.host.querySelectorAll('dt').length).toBe(2);
+    expect(view.host.querySelector('dt')?.textContent).toBe('When');
+    expect(view.host.querySelector('dd')?.textContent).toBe('09:00');
     view.unmount();
   });
 });

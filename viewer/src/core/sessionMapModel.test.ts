@@ -653,4 +653,20 @@ describe('playback performance indexes match the reference scans', () => {
       expect([...walker.at(p)]).toEqual([...stateAt(refs, p)]);
     }
   });
+
+  it('createStateWalker reads each ref bucket once while advancing', () => {
+    const refs: NodeRef[][] = Array.from({ length: 400 }, (_, i) => [
+      { id: `n:${i % 11}`, lvl: 2 },
+    ]);
+    let reads = 0;
+    const counted = new Proxy(refs, {
+      get(target, key, recv) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, recv);
+      },
+    }) as NodeRef[][];
+    const walker = createStateWalker(counted);
+    for (let p = 0; p < refs.length; p++) walker.at(p);
+    expect(reads).toBe(refs.length);
+  });
 });

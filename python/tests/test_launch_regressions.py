@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sqlite3
+from pathlib import Path
 
 from agentplay import builder as sm
 from agentplay import cli, materialize
@@ -98,3 +99,41 @@ def test_export_with_an_unnamed_repo(tmp_path, monkeypatch, capsys):
     assert cli.cmd_export(argparse.Namespace(session="sess-1", output=str(out))) == 0
     assert out.is_file()
     assert "repo names (app)" in capsys.readouterr().out
+
+
+def test_opencode_cache_digest_avoids_rereading_unchanged_transcripts(tmp_path, monkeypatch):
+    home = tmp_path / "opencode"
+    home.mkdir()
+    con = sqlite3.connect(home / "opencode.db")
+    con.execute("CREATE TABLE session (id TEXT, project_id TEXT, directory TEXT, time_updated INTEGER)")
+    con.execute("INSERT INTO session VALUES ('s1', 'p', '/w', 1700000000000)")
+    con.commit()
+    con.close()
+    payload = b'{"m":1}\n'
+    monkeypatch.setattr(materialize, "_opencode_synthesize", lambda _con, _sid: payload)
+    spec = HomeSpec(AgentKind.OPENCODE, home)
+    cache = tmp_path / "c"
+
+    first = list(materialize.find_opencode_candidates(spec, cache_root=cache))
+    assert [s.rel_path.name for s in first] == ["s1.jsonl"]
+    cached = first[0].abs_path
+    sidecar = cached.with_name(cached.name + ".digest")
+    assert sidecar.is_file()
+
+    real_read = Path.read_bytes
+
+    def guarded(self):
+        if self == cached:
+            raise AssertionError("unchanged cache must be verified from its digest sidecar")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded)
+    second = list(materialize.find_opencode_candidates(spec, cache_root=cache))
+    assert [s.rel_path.name for s in second] == ["s1.jsonl"]
+
+    # A cache file rewritten behind our back (same size, new mtime) is repaired.
+    monkeypatch.setattr(Path, "read_bytes", real_read)
+    cached.write_bytes(b"Y" * len(payload))
+    third = list(materialize.find_opencode_candidates(spec, cache_root=cache))
+    assert [s.rel_path.name for s in third] == ["s1.jsonl"]
+    assert cached.read_bytes() == payload

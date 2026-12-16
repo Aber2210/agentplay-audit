@@ -267,6 +267,17 @@ def _opencode_synthesize(con: sqlite3.Connection, session_id: str) -> bytes:
     return ("\n".join(lines) + "\n").encode() if lines else b""
 
 
+def _write_digest(path: Path, text: str) -> None:
+    """Best-effort atomic write of a cached transcript's verification sidecar."""
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        _write_bytes_private(tmp_path, (text + "\n").encode("ascii"))
+        os.replace(tmp_path, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+
+
 def _pin_cache_mtime(path: Path, epoch_ms: float) -> bool:
     """Set a materialized cache file's mtime, and CONFIRM it took.
 
@@ -371,14 +382,33 @@ def find_opencode_candidates(
                 prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
             except OSError:
                 prior_mtime = None
+            # A sidecar record (content digest + cache stat) lets an unchanged
+            # cache file be verified without reading the whole transcript back
+            # into memory on every scan, while a replaced/rewritten cache file
+            # (different mtime or size) still falls back to the byte compare.
+            # Caches written before the sidecar existed fall back to the byte
+            # compare once and then gain the sidecar.
+            digest = hashlib.blake2b(data, digest_size=16).hexdigest()
+            digest_path = abs_path.with_name(abs_path.name + ".digest")
             try:
-                unchanged = (
-                    abs_path.is_file()
-                    and abs_path.stat().st_size == len(data)
-                    and abs_path.read_bytes() == data
-                )
+                st = abs_path.stat()
             except OSError:
-                unchanged = False
+                st = None
+            unchanged = False
+            verified = False
+            if st is not None and st.st_size == len(data):
+                try:
+                    record = digest_path.read_text(encoding="ascii").split()
+                except (OSError, UnicodeDecodeError):
+                    record = []
+                if len(record) == 3 and record[0] == digest:
+                    verified = record[1] == str(st.st_mtime_ns) and record[2] == str(st.st_size)
+                unchanged = verified
+                if not unchanged:
+                    try:
+                        unchanged = abs_path.read_bytes() == data
+                    except OSError:
+                        unchanged = False
             try:
                 if not unchanged:
                     abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -404,6 +434,13 @@ def find_opencode_candidates(
                     "will be re-read on the next run until it can",
                     abs_path,
                 )
+            if not verified:
+                try:
+                    fresh = abs_path.stat()
+                except OSError:
+                    fresh = None
+                if fresh is not None:
+                    _write_digest(digest_path, f"{digest} {fresh.st_mtime_ns} {fresh.st_size}")
             directory = s["directory"]
             try:
                 mtime = datetime.fromtimestamp(updated_ms / 1000, tz=UTC)

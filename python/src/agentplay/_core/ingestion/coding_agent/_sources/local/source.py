@@ -90,6 +90,25 @@ class ManifestIdentity:
         return identity
 
 
+def _rglob_homes(
+    homes: list[Path], *patterns: str, subdir: str | None = None
+):
+    """Yield ``(home, path)`` for every file matching ``patterns`` under each home.
+
+    Yields pattern by pattern per home (all ``pattern[0]`` files, then all
+    ``pattern[1]`` files), keeping the order the hand-written walks produced.
+    A missing home/root is skipped with the same debug note.
+    """
+    for home in homes:
+        root = home / subdir if subdir else home
+        if not root.is_dir():
+            logger.debug("Skipping non-existent path: %s", root)
+            continue
+        for pattern in patterns:
+            for path in root.rglob(pattern):
+                yield home, path
+
+
 def _index_put(
     index: dict[str, _FileRef],
     session_id: str,
@@ -1515,53 +1534,37 @@ class LocalSource:
         # (no fixed sub-dir like Claude's `projects/` or Codex's `sessions/`),
         # so walk the whole home. `detect_agent` content-sniffs each file, so a
         # stray non-opencode `.jsonl` here is skipped rather than mis-parsed.
-        for home in self.opencode_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_opencode_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.opencode_homes, "*.jsonl"):
+            ref = self._index_opencode_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Cursor: materialized NDJSON lives flat at `<home>/<session_id>.jsonl`
         # (no per-project subdir even), so walk the whole home too.
         # `detect_agent` content-sniffs each file for the `cursor_store_session`
         # header, so a stray non-Cursor `.jsonl` here is skipped, not mis-parsed.
-        for home in self.cursor_store_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_cursor_store_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.cursor_store_homes, "*.jsonl"):
+            ref = self._index_cursor_store_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Kiro: materialized NDJSON lives at `<home>/<ws_hash>/<session_id>.jsonl`.
         # `detect_agent` content-sniffs for the `kiro_session` header, so a stray
         # non-Kiro `.jsonl` here is skipped, not mis-parsed.
-        for home in self.kiro_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_kiro_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.kiro_homes, "*.jsonl"):
+            ref = self._index_kiro_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Copilot: `<home>/session-state/<session-id>/events.jsonl` (legacy flat
         # `<session-id>.jsonl`). Walk the whole home so a copied tree that
         # kept only the `session-state/` subtree still indexes. `detect_agent`
         # sniffs for the `session.start` / `producer=copilot-agent` header, so
         # a stray non-Copilot `.jsonl` is skipped, not mis-parsed.
-        for home in self.copilot_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_copilot_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.copilot_homes, "*.jsonl"):
+            ref = self._index_copilot_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Copilot in VS Code (Chat/agent mode): `<home>/workspaceStorage/<ws>/
         # chatSessions/<id>.jsonl` (snapshot+patch log) and `<home>/
@@ -1580,14 +1583,10 @@ class LocalSource:
         # conversation is larger than an abandoned empty `.json`, so this
         # already resolves the common case correctly; it is not a
         # format-aware rule, just the existing one applied here too.
-        for home in self.copilot_vscode_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for session_file in (*home.rglob("*.jsonl"), *home.rglob("*.json")):
-                ref = self._index_copilot_vscode_file(session_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, session_file in _rglob_homes(self.copilot_vscode_homes, "*.jsonl", "*.json"):
+            ref = self._index_copilot_vscode_file(session_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Antigravity: the walk globs the fixed brain shape rather than
         # rglob-ing everything, so `.metadata.json` / artifact siblings in the
@@ -1683,14 +1682,10 @@ class LocalSource:
         # Trae: materialized NDJSON at `<cache>/<home-label>/<ws>/<sid>.jsonl`.
         # `detect_agent` content-sniffs for the `trae_session` header, so a
         # stray non-Trae `.jsonl` here is skipped, not mis-parsed.
-        for home in self.trae_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_trae_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.trae_homes, "*.jsonl"):
+            ref = self._index_trae_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         # Qoder: one JSONL per session under the whole home (CLI homes nest it
         # under `projects/<project>/`; the IDE writes a flat
@@ -1698,14 +1693,10 @@ class LocalSource:
         # one whole-home walk; `detect_agent` sniffs the message shape and a
         # `-session.json` sidecar confirms flat-dir files detection alone
         # can't vouch for.
-        for home in self.qoder_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            for jsonl_file in home.rglob("*.jsonl"):
-                ref = self._index_qoder_file(jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
+        for home, jsonl_file in _rglob_homes(self.qoder_homes, "*.jsonl"):
+            ref = self._index_qoder_file(jsonl_file, home=home)
+            if ref:
+                _index_put(index, ref[0], ref[1], newest)
 
         _carry_collision_mtimes(index, newest)
         self._file_index = index

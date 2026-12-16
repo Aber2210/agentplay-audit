@@ -2000,17 +2000,19 @@ class MapBuilder:
         )
 
     def _mark_retries(self, evs: list[dict[str, Any]]) -> None:
-        recent: dict[str, list[dict[str, Any]]] = {}
+        # The window keeps each event's key beside it: comparing by key used to
+        # recompute `_retry_key` for every candidate up to RETRY_WINDOW times.
+        recent: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = {}
         for e in evs:
             key = self._retry_key(e)
             if key is None:
                 continue
             window = recent.setdefault(e["agent"], [])
-            prev = next((p for p in reversed(window) if self._retry_key(p) == key), None)
+            prev = next((p for k, p in reversed(window) if k == key), None)
             if prev is not None and prev.get("err"):
                 e["retryOf"] = prev["seq"]
                 e["attempt"] = int(prev.get("attempt") or 1) + 1
-            window.append(e)
+            window.append((key, e))
             del window[:-RETRY_WINDOW]
 
     # -- finalize
