@@ -1,0 +1,29 @@
+agentplay · TPIR 材料包 · 2026-11-18
+
+2026-11-12 缺陷报告（REVIEW-2026-11-12-tpir.md）之后全部整改工作的材料包。
+
+## 包含
+- 源码：python/src、viewer/src、viewer/dist、schema/、scripts/、docs/
+- 回溯材料：_tpir/（round-05 … round-11）
+  - 每轮 bundle/artifact-base 与 artifact-fixed：冻结快照（含 base+delta=fixed 复算链）
+  - 每轮报告：verdict / fix-report / assertions-* / mutations / arbitration
+  - 复评报告：re-review/*/confirm-*/（席位的原始报告与证据）
+  - _tpir/REMAINING-ITEMS.md：唯一权威遗留清单（各轮 backlog.json 已过时）
+- 仓库元数据：.git（含 refs/tpir/* 基线标记）
+
+## 排除
+- viewer/node_modules（222 MB / 25239 文件，pnpm install 可重建）
+- python/.venv（38 MB，可重建）
+- **/__pycache__、*.pyc、.pytest_cache、.ruff_cache
+- _tpir/*/re-review/*/work-base 与 work-fixed（与 artifact-* 同构的临时拷贝；B7 的 work-base 已知不一致）
+- dist/*.zip（本包自身）
+
+## 怎么读
+1. 先看 _tpir/REMAINING-ITEMS.md：还开着什么、为什么、循环为什么停在这里。
+2. 某一轮改了什么：_tpir/round-NN/re-review/BN/bundle/ 下的 affected.md 与 fix-report.md。
+3. 验证快照没被动过：用 _tpir/round-06/scripts/pack_artifact.py::tree_hash 复算 tree:sha256
+   （算法：路径 + NUL + 内容 + NUL，UTF-8 序）。
+4. 跑测试：cd python，重建 venv 后 pytest（本包不含 venv）。
+
+## 状态
+七个批次 B2/B3/B5/B6/B7 已交付；开放项 8 条（无 P0/P1）+ 登记 3 条；B7 子席复评 5 × closed。

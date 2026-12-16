@@ -1,0 +1,498 @@
+"""The local map store: ``~/.agentplay/maps`` plus a JSON index.
+
+Layout (override the root with ``AGENTPLAY_HOME``)::
+
+    ~/.agentplay/
+      index.json              session_id -> index row (summary, hash, source mtime)
+      maps/<key>.json         one agentplay/v1 document per session
+      cache/<agent>/...       decoded transcripts for database-backed agents
+
+Builds are incremental: a session is rebuilt only when its transcript's mtime
+changed since the stored build (or ``--rebuild`` is passed).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+INDEX_VERSION = 1
+
+
+def root() -> Path:
+    return Path(os.environ.get("AGENTPLAY_HOME") or Path.home() / ".agentplay")
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# What `map_key` produces. A key read back from the index is checked against it,
+# so a hand-edited or planted index can't point a read outside `maps/`.
+_KEY_RE = re.compile(r"[A-Za-z0-9._-]{1,80}-[0-9a-f]{10}")
+
+
+def map_key(session_id: str) -> str:
+    """Filesystem-safe, collision-free file stem for a session id."""
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session_id)[:80]
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:10]
+    return f"{safe}-{digest}"
+
+
+class ReindexRefused(RuntimeError):
+    """Raised when a rebuild would wipe a non-empty index because maps/ looks empty."""
+
+
+# Fields that exist only in the index: nothing in a map document can reproduce them, so
+# a rebuild has to carry them across from the row it replaces. `taskTitles` is prompt
+# text (the viewer renders task names from it), `sourcePath` is where prompt images are
+# read from, and `sourceMtime`/`builtWith` are what `is_fresh` compares -- losing those
+# turns every session into "needs rebuilding" and re-reads the whole store (R-4 / N-03).
+INDEX_ONLY_FIELDS = (
+    "sessionTitle", "taskTitles", "sourcePath", "sourceMtime",
+    "builtWith", "bytesGz", "pathMode", "updatedAt", "endedAt",
+)
+
+class Store:
+    """Read/write access to the local index and map files."""
+
+    def __init__(self, base: Path | None = None) -> None:
+        self.base = base or root()
+        self.maps_dir = self.base / "maps"
+        self.index_path = self.base / "index.json"
+        self._index: dict[str, dict[str, Any]] | None = None
+        self._index_stamp: tuple[int, int] | None = None
+        # Set when the index file was unusable and the rows came from maps/.
+        # Callers that report "you have no sessions" must not do so after a rebuild
+        # that found nothing: empty index + non-empty maps/ is a data problem, not
+        # an empty store (REVIEW-2026-11-12-tpir.md F-03).
+        self.index_recovered = False
+        self.index_files_skipped = 0
+
+    # ------------------------------------------------------------------ index
+    @property
+    def index(self) -> dict[str, dict[str, Any]]:
+        index = self._index
+        if index is None:
+            repaired = False
+            try:
+                raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+                version = raw.get("version") if isinstance(raw, dict) else None
+                if version != INDEX_VERSION:
+                    # Unknown version is not "no sessions"; treat it as damage, or
+                    # every record silently disappears on the next read.
+                    raise ValueError(f"unknown index version {version!r}")
+                sessions = raw.get("sessions", {})
+                if not isinstance(sessions, dict):
+                    raise ValueError("index 'sessions' is not an object")
+                index, repaired = self._drop_bad_rows(sessions)
+                index, merged = self._drop_alias_rows(index)
+                repaired = repaired or merged
+            except FileNotFoundError:
+                index = self._recover_missing_index()
+            except (OSError, ValueError, AttributeError) as exc:
+                index = self._rebuild_index(exc)
+            else:
+                index = self._reconcile_orphans(index)
+            self._index = index
+            self._index_stamp = self._disk_stamp()
+            if repaired:
+                # Persist once, or a hand-edited row warns on every single run.
+                self._save_rebuilt()
+        return index
+
+    def _drop_bad_rows(self, sessions: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], bool]:
+        """Drop index rows that are not objects instead of crashing on them.
+
+        A row reaches this shape only from a hand-edited index or another tool, but
+        `rows()` sorts on `row.get(...)`, so one string row used to take every
+        command down with an AttributeError.
+        """
+        bad = [sid for sid, row in sessions.items() if not isinstance(row, dict)]
+        if not bad:
+            return sessions, False
+        print(f"agentplay: dropped {len(bad)} malformed index row(s)", file=sys.stderr)
+        return {sid: row for sid, row in sessions.items() if isinstance(row, dict)}, True
+
+    def _drop_alias_rows(self, index: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
+        """Keep one row per map file when two ids point at the same one.
+
+        A hand-edited or foreign index can list `sess-a` next to `SESS-A` with the same
+        `key`. The map is one session, so the row whose id actually derives the key wins
+        and the alias goes. Cheap: no file access, one dict lookup per row (N-01).
+        """
+        seen: dict[str, str] = {}
+        drop: list[str] = []
+        for sid, row in index.items():
+            if not isinstance(row, dict):
+                continue
+            key = row.get("key")
+            if not isinstance(key, str) or not key:
+                continue
+            holder = seen.get(key)
+            if holder is None:
+                seen[key] = sid
+                continue
+            if key == map_key(sid) and key != map_key(holder):
+                drop.append(holder)
+                seen[key] = sid
+            else:
+                drop.append(sid)
+        if not drop:
+            return index, False
+        for sid in drop:
+            print(f"agentplay: dropped duplicate row {sid} that pointed at the same map", file=sys.stderr)
+        return {sid: row for sid, row in index.items() if sid not in set(drop)}, True
+
+    def _reconcile_orphans(self, index: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Add rows for map files the index does not point at.
+
+        `put` writes the map before `save_index`, so a crash in between leaves a map
+        with no row: unreachable through `list`/`export`, and invisible to the
+        rebuild path because `index.json` itself is still valid. File count versus
+        row count is the cheap trigger; only a mismatch pays for a scan.
+
+        Only files whose stem is not already a known key are worth parsing. A file
+        that can *never* be indexed (unparseable, or a name `_KEY_RE` rejects) keeps
+        the trigger true forever, and re-parsing the whole store on every command
+        costs O(maps) with no message (N-16).
+        """
+        files = self._map_files()
+        # A row whose key does not derive from its own id is stale or foreign even when the
+        # counts happen to match; without this it is never revisited and `list` keeps the
+        # foreign id (N-01). The check is O(rows) string work, no file access.
+        stale = any(
+            isinstance(row, dict)
+            and isinstance(row.get("key"), str)
+            and row["key"] != map_key(str(row.get("sessionId") or ""))
+            for row in index.values()
+        )
+        if len(files) <= len(index) and not stale:
+            return index
+        # A row may only mask a file when its own id derives that file name. Otherwise a
+        # hand-edited or foreign row whose `key` points at someone else's map hides a real
+        # orphan from the scan, and the map never becomes visible again (NC-3).
+        known = {
+            row["key"]
+            for row in index.values()
+            if isinstance(row, dict)
+            and isinstance(row.get("key"), str)
+            and row.get("key") == map_key(str(row.get("sessionId") or ""))
+        }
+        candidates = [path for path in files if path.stem not in known]
+        if not candidates:
+            return index
+        rebuilt, _ = self._scan_maps(candidates)
+        added = {sid: row for sid, row in rebuilt.items() if sid not in index}
+        for sid, row in added.items():
+            for other, old_row in list(index.items()):
+                if other != sid and isinstance(old_row, dict) and old_row.get("key") == row.get("key"):
+                    # Same file, two ids (hand-edited or foreign index): keep the id the
+                    # map itself carries, or the session shows up twice and `put` never
+                    # heals it (N-01).
+                    index.pop(other)
+                    print(
+                        f"agentplay: dropped duplicate row {other} that pointed at the same map",
+                        file=sys.stderr,
+                    )
+        if not added:
+            return index
+        index.update(added)
+        print(f"agentplay: re-added {len(added)} map(s) that had no index row", file=sys.stderr)
+        self._index = index
+        self._save_rebuilt()
+        return index
+
+    def _map_files(self) -> list[Path]:
+        try:
+            return sorted(self.maps_dir.glob("*.json"))
+        except OSError:
+            return []
+
+    def _recover_missing_index(self) -> dict[str, dict[str, Any]]:
+        """No index file at all: rebuild when maps/ still holds maps, else start empty.
+
+        Rebuilding an absent index matters because the maps are only reachable
+        through it: an interrupted write (or an older build that moved the file
+        aside before writing a new one) leaves every map on disk orphaned.
+        """
+        if not self._map_files():
+            return {}
+        return self._rebuild_index(FileNotFoundError(self.index_path.name), missing=True)
+
+    def _rebuild_index(
+        self, exc: BaseException, *, missing: bool = False
+    ) -> dict[str, dict[str, Any]]:
+        """Do not silently treat a damaged index as empty.
+
+        `map_key(sid)` derives the file name from the session id, so without an
+        index the maps on disk are unreachable: an empty index is data loss, not
+        an empty store. Keep the damaged bytes, rebuild from `maps/`, persist the
+        result (otherwise the *next* run is empty again), and say so on stderr.
+        """
+        backup = None if missing else self._preserve_index_bytes()
+        rebuilt, skipped = self._scan_maps()
+        self.index_recovered = True
+        self.index_files_skipped = skipped
+        self._index = rebuilt  # so save_index() persists exactly what we derived
+        saved = self._save_rebuilt()
+        what = f"{self.index_path.name} is missing" if missing else f"index unreadable ({exc})"
+        where = f"; damaged file kept as {backup.name}" if backup else ""
+        note = f"; {skipped} map file(s) unreadable" if skipped else ""
+        tail = "" if saved else "; could not write a new index (read-only store?)"
+        print(
+            f"agentplay: {what}; rebuilt {len(rebuilt)} session(s) from maps/{where}{note}{tail}",
+            file=sys.stderr,
+        )
+        return rebuilt
+
+    def _preserve_index_bytes(self) -> Path | None:
+        """Copy the damaged index aside, leaving the original path readable.
+
+        Copy rather than rename: a rename opens a window where no index exists,
+        and a crash inside that window strands every map in `maps/`.
+        """
+        try:
+            raw = self.index_path.read_bytes()
+            stamp = str(int(self.index_path.stat().st_mtime))
+        except OSError:
+            return None
+        backup = self.index_path.with_name(f"index.json.corrupt-{stamp}")
+        try:
+            _atomic_write(backup, raw)
+        except OSError:
+            return None  # a failed backup must not stop the rebuild
+        return backup
+
+    def reindex(self, *, force: bool = False) -> tuple[int, int, int]:
+        """Rebuild the whole index from `maps/` and persist it.
+
+        The reconcile path is deliberately cheap (it only looks at files no row
+        explains), so it cannot repair every shape of index damage -- a row whose key
+        points at another session's file can still hide a map from it. This is the
+        "start over from what is actually on disk" entry point, and the answer to a
+        store that looks wrong in ways no single command accounts for.
+        """
+        previous = dict(self.index)
+        files = self._map_files()
+        if not files and previous and not force:
+            # An empty (or unmounted, or unreadable) maps/ is far more likely than "the
+            # user really has no sessions". Wiping the index here is exactly the silent
+            # data loss this command is supposed to repair (N-02).
+            raise ReindexRefused(
+                f"maps/ has no map files but the index lists {len(previous)} session(s); "
+                "refusing to wipe it. Pass --force if maps/ really is empty."
+            )
+        rebuilt, skipped = self._scan_maps()
+        for session_id, row in rebuilt.items():
+            old_row = previous.get(session_id)
+            if isinstance(old_row, dict):
+                for field in INDEX_ONLY_FIELDS:
+                    if old_row.get(field) not in (None, "", [], {}):
+                        row[field] = old_row[field]
+        # `_scan_maps` yields exactly one row per file, so the rebuilt index cannot hold
+        # two ids for the same map: whichever id the document carries wins.
+        self._index = rebuilt
+        self.index_recovered = True
+        self.index_files_skipped = skipped
+        self._save_rebuilt()
+        dropped = [sid for sid in previous if sid not in rebuilt]
+        return len(rebuilt), skipped, len(dropped)
+
+    def _save_rebuilt(self) -> bool:
+        try:
+            self.save_index()
+        except OSError:
+            return False
+        return True
+
+    def _scan_maps(self, paths: list[Path] | None = None) -> tuple[dict[str, dict[str, Any]], int]:
+        """Index rows for every readable map in `maps/`, plus an unreadable count.
+
+        `paths` narrows the scan to specific files; the reconcile path passes only
+        the ones that could not be explained by an existing row.
+        """
+        from . import builder  # 延迟导入：store 与 builder 互不依赖顶层符号
+
+        rebuilt: dict[str, dict[str, Any]] = {}
+        skipped = 0
+        for path in self._map_files() if paths is None else paths:
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                session = doc.get("session") if isinstance(doc, dict) else None
+                sid = str((session or {}).get("id") or "")
+                # A stem `get()` would refuse is not worth an index row: the row
+                # would resolve to nothing and look like a corrupt entry.
+                if not sid or not _KEY_RE.fullmatch(path.stem):
+                    skipped += 1
+                    continue
+                started = str(session.get("startedAt") or "")
+                rebuilt[sid] = {
+                    **builder.summary(doc),
+                    "sessionId": sid,
+                    "sessionDate": started[:10],
+                    "sessionTitle": None,
+                    "contentHash": builder.content_hash(doc),
+                    "key": path.stem,
+                }
+                # Provenance lives in the map document, so a rebuilt index can still
+                # tell an imported map from one this machine built.
+                prov = doc.get("provenance")
+                if isinstance(prov, dict) and prov.get("source") == "import":
+                    rebuilt[sid]["imported"] = str(prov.get("file") or "imported")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                skipped += 1
+        return rebuilt, skipped
+
+    def _disk_stamp(self) -> tuple[int, int] | None:
+        # Size as well as mtime: Windows file times tick about every 15 ms, so two
+        # writes in a row can share an mtime.
+        try:
+            st = self.index_path.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def reload_if_changed(self) -> bool:
+        """Drop the cached index when index.json changed underneath us.
+
+        The server holds one Store for its lifetime, and `agentplay view` now scans
+        in a background thread, so the index it serves would otherwise be whatever
+        existed at startup.
+
+        Explicit rather than a check inside `index`: `build_all` does many `put`s
+        before a single `save_index`, and reloading between them would discard
+        every pending row.
+        """
+        if self._index is None:
+            return False
+        stamp = self._disk_stamp()
+        if stamp is None or stamp == self._index_stamp:
+            return False
+        self._index = None
+        return True
+
+    def save_index(self) -> None:
+        body = json.dumps({"version": INDEX_VERSION, "sessions": self.index}, separators=(",", ":"))
+        _atomic_write(self.index_path, body.encode("utf-8"))
+        self._index_stamp = self._disk_stamp()
+
+    def is_fresh(
+        self, session_id: str, source_mtime: float, built_with: str | None = None, path_mode: str | None = None
+    ) -> bool:
+        row = self.index.get(session_id)
+        if not row:
+            return False
+        if row.get("imported"):
+            return True  # an imported map has no local transcript to rebuild from
+        if abs(float(row.get("sourceMtime") or 0) - source_mtime) > 0.5:
+            return False
+        # A map built by another version is rebuilt once: redaction fixes (and any
+        # other change to what a map holds) must reach maps already on disk.
+        if built_with is not None and row.get("builtWith") != built_with:
+            return False
+        # Asking for another path mode (say dirs_only after a relative build) must
+        # re-redact maps already on disk, not only new sessions.
+        if path_mode is not None and (row.get("pathMode") or "relative") != path_mode:
+            return False
+        return (self.maps_dir / f"{row['key']}.json").is_file()
+
+    # ------------------------------------------------------------------ maps
+    def map_exists(self, session_id: str) -> bool:
+        """Whether a map file for this session is on disk, index row or no row.
+
+        `get()` answers "can I read it", which is not the same question: a map whose
+        row was lost is unreadable *and* present, and overwriting it destroys the
+        only copy (N-11).
+        """
+        return (self.maps_dir / f"{map_key(session_id)}.json").is_file()
+
+    def read_map(self, session_id: str) -> dict[str, Any] | None:
+        """The map document for a session, whether or not the index has a row for it.
+
+        `get()` resolves through the row, so it cannot answer for an orphan — which
+        is exactly the case where the caller must not overwrite what is on disk
+        (N-17).
+        """
+        try:
+            doc = json.loads((self.maps_dir / f"{map_key(session_id)}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, AttributeError):
+            return None
+        return doc if isinstance(doc, dict) else None
+
+    def adopt(self, session_id: str, row: dict[str, Any]) -> None:
+        """Give an existing map a row without rewriting the map.
+
+        Used when an import finds the same bytes already on disk with no row: the
+        file is fine and the index lost it, so only the index changes. Rewriting the
+        map would reset its provenance for nothing.
+        """
+        self.index[session_id] = {**row, "key": map_key(session_id)}
+
+    def put(self, doc: dict[str, Any], row: dict[str, Any]) -> None:
+        """Store one map document and its index row."""
+        sid = doc["session"]["id"]
+        key = map_key(sid)
+        # Resolve the index *before* the map lands: reading it afterwards would see
+        # the file we are about to write and mistake a first-run store for one that
+        # needs a rebuild from maps/.
+        index = self.index
+        _atomic_write(self.maps_dir / f"{key}.json", _canonical(doc))
+        index[sid] = {**row, "key": key}
+
+    def get(self, session_id: str) -> dict[str, Any] | None:
+        row = self.index.get(session_id)
+        key = row.get("key") if row else None
+        if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+            return None
+        try:
+            maps = self.maps_dir.resolve()
+            target = (maps / f"{key}.json").resolve()
+            if not target.is_relative_to(maps):  # e.g. a symlink planted in maps/
+                return None
+            return json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Index rows, newest first."""
+        return sorted(self.index.values(), key=lambda r: r.get("startedAt") or "", reverse=True)
+
+    def docs(self, *, since: str | None = None, main_only: bool = True) -> Iterator[dict[str, Any]]:
+        """Stored map documents, newest first.
+
+        Args:
+            since: ISO date (YYYY-MM-DD); skip sessions that started earlier.
+            main_only: skip subagent and helper sessions (their work is already
+                inside the parent map).
+        """
+        for row in self.rows():
+            if since and (row.get("startedAt") or "")[:10] < since:
+                continue
+            if main_only and row.get("role") in ("subagent", "helper"):
+                continue
+            doc = self.get(row["sessionId"])
+            if doc is not None:
+                yield doc
+
+
+def _canonical(doc: dict[str, Any]) -> bytes:
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

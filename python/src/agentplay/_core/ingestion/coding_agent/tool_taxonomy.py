@@ -1,0 +1,336 @@
+"""The one table that maps each coding agent's raw tool names to our canonical names.
+
+Every parser reads its aliases from here, so a new agent (or a renamed vendor tool)
+is one row in one file, and every consumer -- metrics, segmentation -- sees the same
+answer. Canonical names are Claude Code's own tool names (``Bash``, ``Read``,
+``Edit``, ``Grep``, ``Task``...), so Claude transcripts need no aliasing and every
+downstream name set keeps its meaning.
+"""
+
+from __future__ import annotations
+
+# Codex emits raw agent-internal tool names that differ from the canonical
+# Claude vocabulary every downstream consumer keys off by `tool.name`
+# (read/edit/search/shell counters in metrics.py, blind-edit/full-rewrite
+# ordering, tool_distribution, produced-output extraction). Without this
+# alias table those buckets never match, so a Codex session shows tools/turn
+# but zero read/edit/shell counts. Mirrors `cursor_store.py::_TOOL_ALIASES`
+# (the same fix for Cursor's raw names). Names surveyed across 19 real Codex
+# transcripts: `exec_command`/`write_stdin` (unified exec) and `apply_patch`
+# dominate; `shell`/`read_file` are older Codex releases' names for the same
+# operations. Desktop's wrapper exposes the same host command capability as
+# `exec`, so it must share the shell alias to preserve PR-create provenance.
+# Meta/MCP tools (`update_plan`, `list_mcp_resources`,
+# `mcp__<server>__<tool>`, ...) intentionally pass through unaliased — they
+# don't belong to a read/edit/shell bucket and tool_distribution should show
+# their real names.
+_CODEX: dict[str, str] = {
+    "exec_command": "Bash",
+    "exec": "Bash",
+    "shell": "Bash",
+    # stdin writes into a running exec session — shell interaction, same
+    # bucket as Cursor's `AwaitShell`.
+    "write_stdin": "Bash",
+    "apply_patch": "Edit",
+    "read_file": "Read",
+    # Not a tool name but a `response_item` payload TYPE — Codex's built-in
+    # browsing runs as unpaired `web_search_call` lines (no call_id, no
+    # output line). `_group_into_turns` emits them as point-in-time tools
+    # under this raw name; canonicalized here like Cursor's `web_search`.
+    "web_search_call": "WebSearch",
+}
+
+# Cursor emits raw agent-internal tool names that differ from the canonical
+# Claude/Codex vocabulary every downstream consumer keys off by
+# `tool.name` (read/edit/search/shell counters in metrics.py, blind-edit/
+# full-rewrite ordering, tool_distribution, subagent adoption). Without this
+# alias table those buckets never match, so a Cursor session would show
+# tools/turn but zero read/edit/search/shell counts. Includes the IDE
+# `*_v2` names from live composers. Meta tools (TodoWrite, AskQuestion, CreatePlan,
+# update_current_step, ...) intentionally pass through unaliased — they
+# don't belong to a read/edit/write bucket.
+_CURSOR: dict[str, str] = {
+    # edits (Claude-ish + Cursor ACP)
+    "StrReplace": "Edit",
+    "StrConfReplace": "Edit",
+    "ApplyPatch": "Edit",
+    # reads / search (Claude-ish + Cursor ACP)
+    "ReadFile": "Read",
+    "ReadLints": "Read",
+    "rg": "Grep",
+    "SemanticSearch": "Search",
+    # shell / execute (Claude-ish + Cursor ACP)
+    "Shell": "Bash",
+    "AwaitShell": "Bash",
+    # subagent
+    "Subagent": "Task",
+    # IDE composer `*_v2` names (live state.vscdb / NDJSON) — without these,
+    # tools/turn still counts but read/edit/search/shell buckets stay 0.
+    "read_file_v2": "Read",
+    "read_file": "Read",
+    "read_lints": "Read",
+    "edit_file_v2": "Edit",
+    "edit_file": "Edit",
+    "write_file_v2": "Write",
+    "write_file": "Write",
+    "run_terminal_command_v2": "Bash",
+    "run_terminal_cmd": "Bash",
+    "await": "Bash",
+    "ripgrep_raw_search": "Grep",
+    "glob_file_search": "Glob",
+    "list_dir": "ListDir",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+    "task_v2": "Task",
+}
+
+# Copilot's built-in tool vocabulary -> the canonical Claude names every
+# consumer keys off (read/edit/search/shell counters in metrics.py, blind-edit
+# and full-rewrite ordering, tool_distribution, sub-agent + skill capability
+# detection). Names come from the Copilot CLI bundle's own tool classifier
+# (bash/local_shell/stop_bash = execute; view/glob/grep/read_bash = read;
+# edit/create/str_replace_editor/str_replace/write_bash = edit; web_search =
+# search; web_fetch = fetch; update_todo = think; task/skill = other) plus the
+# names seen in real transcripts. MCP tools (``github-mcp-server-*``) and
+# meta tools (``report_intent``, ``ask_user``, ``sql``) pass through unaliased:
+# they belong to no bucket and tool_distribution should show their real names.
+_COPILOT: dict[str, str] = {
+    # shell
+    "bash": "Bash",
+    "shell": "Bash",
+    "local_shell": "Bash",
+    "powershell": "Bash",
+    # interaction with a still-running shell command: same bucket as Cursor's
+    # ``AwaitShell`` and Codex's ``write_stdin``.
+    "read_bash": "Bash",
+    "write_bash": "Bash",
+    "stop_bash": "Bash",
+    # reads / search
+    "view": "Read",
+    "grep": "Grep",
+    "glob": "Glob",
+    # edits / writes. ``create`` writes a whole new file, so it is the
+    # full-rewrite bucket; the str_replace family is an in-place edit.
+    "edit": "Edit",
+    "str_replace_editor": "Edit",
+    "str_replace": "Edit",
+    "apply_patch": "Edit",
+    "create": "Write",
+    # web
+    "web_fetch": "WebFetch",
+    "fetch_copilot_cli_documentation": "WebFetch",
+    "web_search": "WebSearch",
+    "github-mcp-server-web_search": "WebSearch",
+    # semantic code search: same mapping Cursor's SemanticSearch gets.
+    "search_code_subagent": "Search",
+    # planning
+    "update_todo": "TodoWrite",
+    # sub-agents: drives the ``subagents`` capability and sub-agent adoption
+    # metrics, which look for the canonical ``Task`` name.
+    "task": "Task",
+    # skills: ``_jsonl_utils._SKILL_TOOL_NAMES`` matches case-insensitively,
+    # so the canonical casing keeps Copilot skill loads counted the same way.
+    "skill": "Skill",
+}
+
+# Kiro emits its own tool vocabulary, which the consumers (read/edit/
+# search/shell counters in metrics.py, tool_distribution, subagent adoption)
+# don't recognise — they key off the canonical Claude/Codex names. Without this
+# table a Kiro session would show tools-per-turn but zero read/edit/search
+# buckets, exactly the failure `cursor_store.py::_TOOL_ALIASES` exists to
+# prevent. Names verified against real ~/.kiro transcripts. Meta tools
+# (`kiro_powers`, `subagent_response`) intentionally pass through unaliased —
+# they belong to no bucket.
+_KIRO: dict[str, str] = {
+    # reads
+    "read_file": "Read",
+    "read_files": "Read",
+    "readFile": "Read",
+    # edits / writes
+    "fs_write": "Write",
+    "fsWrite": "Write",
+    "fs_append": "Edit",
+    "str_replace": "Edit",
+    # search
+    "grep_search": "Grep",
+    "file_search": "Glob",
+    "list_directory": "ListDir",
+    # shell
+    "execute_bash": "Bash",
+    # subagent — drives the `subagents` capability + sub-agent adoption metrics,
+    # which look for the canonical `Task`/`Agent` names.
+    "invoke_sub_agent": "Task",
+}
+
+# opencode names its built-in tools in lowercase (`read`, `edit`, `bash`,
+# ...) while every downstream consumer keys off the canonical
+# Claude-cased vocabulary by `tool.name` (read/edit/search/shell counters in
+# metrics.py, blind-edit/full-rewrite ordering, tool_distribution). Without
+# this casing table those buckets never match, so an opencode session shows
+# tools/turn but zero read/edit/shell counts. Mirrors
+# `cursor_store.py::_TOOL_ALIASES` (same fix for Cursor's raw names). Names
+# surveyed across two real multi-MB opencode transcripts (read/edit/grep/
+# bash/webfetch/write/todowrite/glob/websearch/codesearch/task) plus the
+# rest of opencode's core toolset (`patch`, `list`, `todoread`). Unknown
+# names (MCP tools, future built-ins) pass through unchanged.
+_OPENCODE: dict[str, str] = {
+    "bash": "Bash",
+    "edit": "Edit",
+    # opencode's `patch` is its apply-a-diff mutation tool — same Edit
+    # bucket as Codex's `apply_patch` / Cursor's `ApplyPatch`.
+    "patch": "Edit",
+    "write": "Write",
+    "read": "Read",
+    "grep": "Grep",
+    "glob": "Glob",
+    "list": "ListDir",
+    "webfetch": "WebFetch",
+    "websearch": "WebSearch",
+    # semantic code search — same mapping cursor_store gives SemanticSearch.
+    "codesearch": "Search",
+    "todowrite": "TodoWrite",
+    "todoread": "TodoRead",
+    "task": "Task",
+}
+
+# Copilot IN VS CODE (Chat / agent mode), NOT the `copilot` CLI above -- a
+# different product with its own tool schema. Rows are VS Code's own built-in
+# tool identifiers, taken from `workspaceStorage/*/chatSessions/*.jsonl`
+# request `toolCallRounds[].toolCalls[].name` values.
+#
+# Deliberately unmapped (pass through as their real name, same convention as
+# an unrecognised or MCP tool): `get_errors`, `open_browser_page`,
+# `read_page`, `run_playwright_code` (browser/diagnostic tools with no Claude
+# equivalent) and `memory` (ambiguous -- an MCP server or a VS Code built-in,
+# not yet confirmed).
+_COPILOT_VSCODE: dict[str, str] = {
+    # shell
+    "run_in_terminal": "Bash",
+    "get_terminal_output": "BashOutput",
+    # reads / search
+    "read_file": "Read",
+    "read_notebook_cell_output": "NotebookRead",
+    "grep_search": "Grep",
+    "file_search": "Glob",
+    "list_dir": "ListDir",
+    # edits / writes. `create_file` writes a whole new file (full-rewrite
+    # bucket); the replace family is an in-place edit, same split as Copilot
+    # CLI's `create` vs `edit`/`str_replace_editor` above.
+    "replace_string_in_file": "Edit",
+    "multi_replace_string_in_file": "MultiEdit",
+    "create_file": "Write",
+    # planning / sub-agents
+    "manage_todo_list": "TodoWrite",
+    "runSubagent": "Task",
+}
+
+# Antigravity (Google) planner/execution step names, lower-cased (the parser
+# lower-cases `tool_calls[].name` and step `type` before aliasing). The
+# reply-style planner calls are the assistant's own message and never reach a
+# tool span, so they are intentionally absent.
+_ANTIGRAVITY: dict[str, str] = {
+    "run_command": "Bash",
+    "view_file": "Read",
+    "read_file": "Read",
+    "list_directory": "ListDir",
+    "grep_search": "Grep",
+    "search_web": "WebSearch",
+    "code_action": "Edit",
+    "write_to_file": "Write",
+    "replace_file_content": "Edit",
+    "generic": "Bash",
+}
+
+# WorkBuddy's tool names are already Claude-canonical (the CLI reuses the
+# Claude tool vocabulary), so the table only normalizes a few case variants
+# and its composite tools. Unknown names (MCP tools) pass through.
+_WORKBUDDY: dict[str, str] = {
+    "todo_write": "TodoWrite",
+    "todo_read": "TodoRead",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+}
+
+# ZCode uses the Claude tool vocabulary too; only the lowercase variants and
+# its web/composite tools need rows.
+_ZCODE: dict[str, str] = {
+    "todo_write": "TodoWrite",
+    "todo_read": "TodoRead",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+}
+
+# Zed's agent-panel tool names are snake_case Claude-style; normalize the
+# core set. Unknown tool parts pass through unchanged.
+_ZED: dict[str, str] = {
+    "read_file": "Read",
+    "write_file": "Write",
+    "edit_file": "Edit",
+    "create_file": "Write",
+    "move_file": "Move",
+    "delete_file": "Tool",
+    "list_directory": "ListDir",
+    "grep": "Grep",
+    "find_path": "Glob",
+    "terminal": "Bash",
+    "project_search": "Search",
+    "web_search": "WebSearch",
+    "fetch": "WebFetch",
+    "thinking": "Tool",
+}
+
+# Trae's plan items name its built-in tools; surveyed from the
+# `agentTaskContent.guideline.planItems[].toolName` values.
+_TRAE: dict[str, str] = {
+    "create_file": "Write",
+    "write_file": "Write",
+    "edit_file": "Edit",
+    "replace_file_content": "Edit",
+    "read_file": "Read",
+    "list_dir": "ListDir",
+    "search_project": "Grep",
+    "run_command": "Bash",
+    "open_in_browser": "WebFetch",
+    "use_mcp_tool": "Tool",
+    # `finish` is Trae's own end-of-plan marker, not the `Task` subagent tool:
+    # mapping it to `Task` made every Trae session look like it had spawned a
+    # subagent, contradicting the documented "main lane only" support level.
+}
+
+# Qoder's tool names follow the Claude vocabulary with camelCase variants.
+_QODER: dict[str, str] = {
+    "readfile": "Read",
+    "read_file": "Read",
+    "writefile": "Write",
+    "write_file": "Write",
+    "editfile": "Edit",
+    "edit_file": "Edit",
+    "listdir": "ListDir",
+    "grepfiles": "Grep",
+    "grep_files": "Grep",
+    "runcommand": "Bash",
+    "run_command": "Bash",
+    "todo_write": "TodoWrite",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+}
+
+TOOL_ALIASES: dict[str, dict[str, str]] = {
+    "codex": _CODEX,
+    "cursor": _CURSOR,
+    "copilot": _COPILOT,
+    "copilot-vscode": _COPILOT_VSCODE,
+    "kiro": _KIRO,
+    "opencode": _OPENCODE,
+    "antigravity": _ANTIGRAVITY,
+    "zed": _ZED,
+    "workbuddy": _WORKBUDDY,
+    "zcode": _ZCODE,
+    "trae": _TRAE,
+    "qoder": _QODER,
+}
+
+
+def aliases_for(agent: str) -> dict[str, str]:
+    """The raw-name -> canonical-name table for one agent (empty for Claude Code)."""
+    return TOOL_ALIASES.get(agent, {})

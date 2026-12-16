@@ -1,0 +1,1910 @@
+"""Decode agents that keep sessions in a database into NDJSON transcripts.
+
+OpenCode (``opencode.db``), Cursor CLI/agent (``store.db``), Cursor IDE composer
+chats (``state.vscdb``) and Kiro (session directories) do not write one plain
+file per session. Each ``find_*_candidates`` generator below decodes those stores
+and writes one NDJSON transcript per session into a local cache under
+``~/.agentplay/cache/<agent>/``, which the parsers in ``agentplay._core`` then
+read like any other transcript. Consuming the generator performs the writes.
+
+Everything here is read-only against the agent's own files: SQLite stores are
+opened ``mode=ro&immutable=1`` or copied to a temp dir first. Nothing here makes
+a network call.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import math
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+
+from . import store
+
+logger = logging.getLogger("agentplay.materialize")
+
+_warned: set[str] = set()
+
+
+def _warn_once(key: str, message: str, *args: object) -> None:
+    """Log ``message`` at WARNING the first time ``key`` is seen in this process.
+
+    A transcript source that cannot be read hides every session in it, so the user
+    should hear about it once, not once per session or per rescan.
+    """
+    if key not in _warned:
+        _warned.add(key)
+        logger.warning(message, *args)
+
+
+def _warn_unreadable_db(agent: str, db_path: Path, exc: Exception) -> None:
+    """One WARNING per broken ``agent`` database; the path is shown home-relative."""
+    try:
+        shown = "~/" + db_path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        shown = db_path.name
+    reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+    _warn_once(
+        f"{agent}:{db_path}",
+        "%s: cannot read %s (%s); its sessions are skipped",
+        agent,
+        shown,
+        reason,
+    )
+
+
+def cache_root() -> Path:
+    """Where decoded transcripts are cached, resolved at call time.
+
+    Resolved per call rather than at import, so ``AGENTPLAY_HOME`` set after this
+    module is imported (a test fixture, an embedding process) is still honoured.
+    """
+    return store.root() / "cache"
+
+
+class AgentKind(StrEnum):
+    CLAUDE_CODE = "claude-code"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    CURSOR = "cursor"
+    KIRO = "kiro"
+    COPILOT = "copilot"
+    TRAE = "trae"
+
+
+@dataclass(frozen=True)
+class HomeSpec:
+    """One agent home directory to read from."""
+
+    kind: AgentKind
+    path: Path
+
+    @property
+    def label(self) -> str:
+        """Cache sub-directory for this home: its name, plus a short digest when
+        the home is not directly under ``$HOME`` so two homes never collide."""
+        name = self.path.name or self.path.anchor.strip("/") or "root"
+        parent = self.path.parent
+        try:
+            home = Path.home()
+            if parent == home or parent == home.resolve():
+                return name
+        except (OSError, RuntimeError):
+            pass
+        digest = hashlib.blake2s(str(parent).encode("utf-8"), digest_size=3).hexdigest()
+        return f"{name}-{digest}"
+
+
+@dataclass
+class Session:
+    """A materialized session file."""
+
+    agent: AgentKind
+    home_label: str
+    abs_path: Path
+    rel_path: Path
+    size_bytes: int
+    mtime: datetime
+    turns: int = 0
+    cwd: Path | None = None
+    secret_findings: list = field(default_factory=list)
+
+
+def _default_state_db_path() -> Path:
+    """Cursor's global ``state.vscdb`` for the current OS."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return base / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+
+
+#
+# opencode (sst/opencode, v1.17+) stores everything in a single SQLite db at
+# ``<data-dir>/opencode.db`` — no per-session file. A session is one ``session`` row (which
+# carries ``directory`` = cwd) plus rows in ``message`` / ``part``. To ride the same file-based
+# pipeline as Claude Code / Codex, we synthesize one NDJSON transcript per session (one line per
+# message, its parts merged in) and materialize it under this cache root; the rest of the pipeline
+# (secret + PII scrub, manifest, dedup) then treats it like any other transcript file.
+
+def opencode_cache_root() -> Path:
+    return cache_root() / "opencode"
+
+
+def _opencode_db(home: Path) -> Path | None:
+    """The opencode SQLite db under ``home`` (``opencode.db``, or an ``opencode-<channel>.db``)."""
+    db = home / "opencode.db"
+    if db.is_file():
+        return db
+    others = sorted(home.glob("opencode*.db"))
+    return others[0] if others else None
+
+
+def _sqlite_ro_uri(db: Path) -> str:
+    """Read-only, immutable SQLite URI. Percent-encode the path so a home dir containing
+    ``?`` or ``#`` (URI delimiters) doesn't make SQLite open the wrong file."""
+    from urllib.parse import quote
+
+    return f"file:{quote(str(db))}?mode=ro&immutable=1"
+
+
+def _safe_component(value: object, fallback: str) -> str:
+    """A single, filesystem-safe path component: no separators or ``.``/``..`` traversal, so an
+    absolute or dotted opencode id can't escape the cache root when joined with ``/``."""
+    text = str(value or fallback)
+    for sep in ("/", "\\", "\x00"):
+        text = text.replace(sep, "_")
+    return text.strip(". ") or fallback
+
+
+def _write_bytes_private(path: Path, data: bytes) -> None:
+    """Write `data` to an already-created parent dir as 0600.
+
+    A materialized transcript holds the session's full text. `write_bytes` would
+    leave it at 0644 under a default umask, readable by any other local account;
+    `store.py` already writes maps 0600, so this matches it.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Atomically write `data` to `path`, readable by this user only.
+
+    A materialized transcript holds the session's full text (prompts, tool
+    output, pasted secrets), so it gets the same 0600 treatment as the map
+    files in `store.py` instead of the 0644 a plain `write_bytes` inherits from
+    the umask. On a shared machine another local account could otherwise read
+    it.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        _write_bytes_private(tmp_path, data)
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        logger.debug("materialize write failed %s: %s", path, exc)
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+
+
+def _read_stamp(path: Path, db_stamp: str) -> set[str] | None:
+    """The file names a warm cache holds, or None when the cache is stale.
+
+    The stamp is only ever `<mtime>:<size>` plus the file names it produced, and
+    it is read with a hard 4 KB ceiling: a local process that can write the
+    cache directory could otherwise steer the decoder away from the real db (or
+    make it read an unbounded file) by planting a stamp.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read(4096)
+    except OSError:
+        return None
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or doc.get("db") != db_stamp:
+        return None
+    files = doc.get("files")
+    if not isinstance(files, list) or not all(isinstance(f, str) and "/" not in f for f in files):
+        return None
+    return set(files)
+
+
+def _write_stamp(path: Path, db_stamp: str, files: list[str]) -> None:
+    payload = json.dumps({"db": db_stamp, "files": sorted(files)}, separators=(",", ":"))
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _write_bytes_private(path, payload.encode("utf-8"))
+
+
+def _opencode_json(raw: str) -> dict:
+    # TypeError guards a SQL NULL data column (json.loads(None) raises TypeError, not ValueError).
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else {"value": obj}
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return {}
+
+
+def _opencode_synthesize(con: sqlite3.Connection, session_id: str) -> bytes:
+    """One NDJSON line per message (parts merged), ordered by creation time. b'' if empty."""
+    lines: list[str] = []
+    messages = con.execute(
+        "SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id",
+        (session_id,),
+    ).fetchall()
+    for msg_id, msg_data in messages:
+        parts = con.execute(
+            "SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id",
+            (msg_id,),
+        ).fetchall()
+        record = {
+            "id": msg_id,
+            "sessionID": session_id,
+            "message": _opencode_json(msg_data),
+            "parts": [_opencode_json(p[0]) for p in parts],
+        }
+        lines.append(json.dumps(record, separators=(",", ":")))
+    return ("\n".join(lines) + "\n").encode() if lines else b""
+
+
+def _pin_cache_mtime(path: Path, epoch_ms: float) -> bool:
+    """Set a materialized cache file's mtime, and CONFIRM it took.
+
+    Other readers use this file's filesystem mtime as the session's timestamp, so a
+    failed pin is not cosmetic: the file keeps the moment it was written, the
+    session re-qualifies for the look-back window, and the unchanged-content guard
+    then prevents any later run from correcting it.
+
+    The result is checked rather than assumed because some filesystems accept
+    `utime` and quietly ignore it — a silent no-op would look identical to
+    success and reintroduce the bug it exists to prevent.
+
+    Args:
+        path: The materialized cache file.
+        epoch_ms: Target modification time, epoch milliseconds.
+
+    Returns:
+        True when the file's mtime now matches the target within a second.
+        False on any failure, so the caller can report it instead of skipping
+        the next write for a file whose timestamp is wrong.
+    """
+    try:
+        when = float(epoch_ms) / 1000
+        # `< 0`, not `<= 0`. Epoch zero is a real — if bizarre — modification
+        # time, and the RESTORE path can legitimately carry it; rejecting it
+        # would leave that file with its write time, which is the one outcome
+        # this helper exists to prevent. "No timestamp at all" is the caller's
+        # question, and every caller already tests it before calling.
+        if when < 0:
+            return False
+        # Upper bound too: the timestamps come from a hand-rolled protobuf walk
+        # of a possibly hot/corrupt db, and `os.utime` happily ACCEPTS an
+        # insane value (year 316-million). Once pinned, the file's real mtime
+        # is insane as well, and the discovery loop's `st.st_mtime` fallback,
+        # the guard for exactly this corruption, would raise instead of
+        # saving the session. A year of clock skew is the generous ceiling;
+        # beyond it the value is corruption, not a date, and the caller's
+        # warning path is the right outcome.
+        if when > time.time() + 365 * 86400:
+            return False
+        os.utime(path, (when, when))
+        return abs(path.stat().st_mtime - when) <= 1
+    except (OSError, OverflowError, TypeError, ValueError):
+        return False
+
+
+def find_opencode_candidates(
+    home: HomeSpec, *, cache_root: Path | None = None
+) -> Iterator[Session]:
+    """Yield a Session per opencode session, materializing each into an NDJSON transcript.
+
+    ``home.path`` is the opencode data dir (holds ``opencode.db``). Each session is synthesized
+    to ``<cache_root>/<home_label>/<project_id>/<session_id>.jsonl`` and that file becomes the
+    Session's ``abs_path`` - so scanning, redaction, and dedup are all unchanged.
+    """
+    db = _opencode_db(home.path)
+    if db is None:
+        logger.debug("Skipping %s (no opencode db)", home.path)
+        return
+    root = (cache_root or opencode_cache_root()) / home.label
+    try:
+        con = sqlite3.connect(_sqlite_ro_uri(db), uri=True)
+    except sqlite3.Error as exc:
+        _warn_unreadable_db("opencode", db, exc)
+        return
+    try:
+        con.row_factory = sqlite3.Row
+        try:
+            rows = con.execute(
+                "SELECT id, project_id, directory, time_updated FROM session"
+            ).fetchall()
+        except sqlite3.Error as exc:
+            _warn_unreadable_db("opencode", db, exc)
+            return
+        for s in rows:
+            # A schema mismatch (missing message/part table) raises sqlite3.Error mid-generator;
+            # contain it per-session so one bad db doesn't abort the whole run.
+            try:
+                data = _opencode_synthesize(con, s["id"])
+            except sqlite3.Error as exc:
+                logger.debug("opencode synthesize failed for session %s: %s", s["id"], exc)
+                continue
+            if not data:
+                continue
+            # Sanitize both components: an absolute or ``..``-laden project_id/session id would
+            # otherwise let ``root / rel`` write outside the cache (Path drops the left side on an
+            # absolute right side).
+            rel = Path(_safe_component(s["project_id"], "unknown")) / (
+                f"{_safe_component(s['id'], 'session')}.jsonl"
+            )
+            abs_path = root / rel
+            # Same contract as the Cursor composer cache: other readers use
+            # these files' mtimes as the session's timestamp, so a file is only
+            # rewritten when its bytes change. An unconditional rewrite would
+            # stamp every OpenCode session "now" and re-qualify all of them for
+            # the look-back window on every run.
+            updated_ms = s["time_updated"] or 0
+            # Same contract as the composer materializer: an undatable session
+            # must keep the timestamp it already had rather than gaining the
+            # write time, which would re-qualify it for the look-back window.
+            try:
+                prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
+            except OSError:
+                prior_mtime = None
+            try:
+                unchanged = (
+                    abs_path.is_file()
+                    and abs_path.stat().st_size == len(data)
+                    and abs_path.read_bytes() == data
+                )
+            except OSError:
+                unchanged = False
+            try:
+                if not unchanged:
+                    abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                    _write_bytes_private(tmp_path, data)
+                    os.replace(tmp_path, abs_path)
+            except OSError as exc:
+                logger.debug("opencode materialize failed %s: %s", abs_path, exc)
+                with contextlib.suppress(OSError, UnboundLocalError):
+                    tmp_path.unlink()
+                continue
+            if not updated_ms:
+                if prior_mtime is not None and not _pin_cache_mtime(abs_path, prior_mtime * 1000):
+                    logger.debug(
+                        "opencode: could not restore the previous cache mtime "
+                        "for %s; this undated session will be re-read on the "
+                        "next run until it can",
+                        abs_path,
+                    )
+            elif not _pin_cache_mtime(abs_path, updated_ms):
+                logger.debug(
+                    "opencode: could not pin cache mtime for %s; this session "
+                    "will be re-read on the next run until it can",
+                    abs_path,
+                )
+            directory = s["directory"]
+            try:
+                mtime = datetime.fromtimestamp(updated_ms / 1000, tz=UTC)
+            except (OverflowError, OSError, TypeError, ValueError):
+                # A corrupt time_updated skips the timestamp, not the session or the run.
+                try:
+                    mtime = datetime.fromtimestamp(abs_path.stat().st_mtime, tz=UTC)
+                except OSError:
+                    continue
+            yield Session(
+                agent=AgentKind.OPENCODE,
+                home_label=home.label,
+                abs_path=abs_path,
+                rel_path=rel,
+                size_bytes=len(data),
+                mtime=mtime,
+                cwd=Path(directory) if directory else None,
+                secret_findings=[],
+            )
+    finally:
+        con.close()
+
+
+# ----- Discovery: Cursor store.db -------------------------------------------
+#
+# Cursor's CLI/agent surfaces persist each session as its own SQLite file, under one of
+# two routes in the Cursor home: ``chats/<workspace-hash>/<session-uuid>/store.db`` or
+# ``acp-sessions/<session-uuid>/store.db`` (+ sibling ``meta.json``). Format
+# (reverse-engineered):
+#
+#   meta table   key '0' -> HEX-encoded JSON {agentId, latestRootBlobId, name, mode, createdAt(ms)}
+#   blobs table  content-addressed (id = sha256): root blob = protobuf; repeated field 1 =
+#                32-byte child blob ids IN CONVERSATION ORDER; field 9 = workspace file://
+#                URI; field 22 = surface ("cli"); field 26 = updatedAt ms; field 27 = IANA
+#                timezone. Child blobs = JSON messages {role, content, providerOptions, id}.
+#
+# The dbs are WAL-mode and often hot: recent data lives in store.db-wal, and an
+# immutable=1 read of the bare file can see EMPTY tables. So each read copies
+# db(+wal/+shm) to a temp dir first — never the live files. As with opencode, each
+# session is synthesized into an NDJSON transcript (header line + one line per message)
+# and materialized under a cache root so the rest of the pipeline treats it like any
+# other transcript file.
+
+def cursor_store_cache_root() -> Path:
+    return cache_root() / "cursor-store"
+
+# Root-blob protobuf field numbers (see module docstring above).
+_CURSOR_F_CHILD_ID = 1
+_CURSOR_F_CONTEXT = 5
+_CURSOR_F_WORKSPACE_URI = 9
+_CURSOR_F_SURFACE = 22
+_CURSOR_F_UPDATED_AT = 26
+_CURSOR_F_TIMEZONE = 27
+# Context-stats sub-fields (nested in field 5).
+_CURSOR_F_CTX_USED = 1
+_CURSOR_F_CTX_WINDOW = 2
+
+
+def _cursor_read_varint(data: bytes, i: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = data[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return value, i
+
+
+def _cursor_parse_protobuf(data: bytes) -> list[tuple[int, int, object]]:
+    """Minimal protobuf wire decode: [(field, wire_type, value), ...].
+
+    Only wire types 0/1/2/5 (all the root blob uses). Stops at the first malformed
+    byte and returns what parsed so far — never raises.
+    """
+    out: list[tuple[int, int, object]] = []
+    i, n = 0, len(data)
+    try:
+        while i < n:
+            tag, i = _cursor_read_varint(data, i)
+            fnum, wire = tag >> 3, tag & 7
+            if wire == 0:
+                value, i = _cursor_read_varint(data, i)
+            elif wire == 1:
+                value, i = data[i : i + 8], i + 8
+            elif wire == 2:
+                length, i = _cursor_read_varint(data, i)
+                if i + length > n:
+                    break
+                value, i = data[i : i + length], i + length
+            elif wire == 5:
+                value, i = data[i : i + 4], i + 4
+            else:  # groups (3/4) / invalid — can't know the length, stop here
+                break
+            out.append((fnum, wire, value))
+    except IndexError:
+        pass  # truncated varint at end of buffer
+    return out
+
+
+def _cursor_decode_meta(raw: object) -> dict | None:
+    """meta.value is hex-encoded JSON (text or bytes). None if undecodable."""
+    if isinstance(raw, bytes):
+        raw = raw.decode("ascii", errors="replace")
+    if not isinstance(raw, str):
+        return None
+    try:
+        decoded = json.loads(bytes.fromhex(raw.strip()))
+    except ValueError:
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
+def _cursor_utf8(value: bytes) -> str | None:
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _cursor_uri_to_path(uri: str) -> str | None:
+    """``file:///Users/x/proj`` -> ``/Users/x/proj``; None for a non-``file`` URI."""
+    from urllib.parse import unquote, urlparse
+
+    parsed = urlparse(uri)
+    if parsed.scheme != "file" or not parsed.path:
+        return None
+    return unquote(parsed.path)
+
+
+def _cursor_read_copied(db: Path) -> tuple[dict, list[dict]] | None:
+    """Decode a (temp-copied) store.db -> (header, ordered messages). Raises sqlite3.Error."""
+    con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key='0'").fetchone()
+        if row is None:
+            return None
+        meta = _cursor_decode_meta(row[0])
+        if meta is None:
+            return None
+
+        header: dict = {
+            "agentId": meta.get("agentId"),
+            "name": meta.get("name") if isinstance(meta.get("name"), str) else None,
+            "createdAt": meta.get("createdAt") if isinstance(meta.get("createdAt"), int) else None,
+            "updatedAt": None,
+            "surface": None,
+            "timezone": None,
+            "cwd": None,
+            "contextUsed": None,
+            "contextWindow": None,
+        }
+
+        root_id = meta.get("latestRootBlobId")
+        root = None
+        if isinstance(root_id, str):
+            hit = con.execute("SELECT data FROM blobs WHERE id=?", (root_id,)).fetchone()
+            root = hit[0] if hit else None
+        if not isinstance(root, bytes):
+            return header, []  # meta-only session; caller skips it (zero messages)
+
+        child_ids: list[str] = []
+        for fnum, wire, value in _cursor_parse_protobuf(root):
+            if fnum == _CURSOR_F_CHILD_ID and wire == 2 and len(value) == 32:
+                child_ids.append(value.hex())
+            elif fnum == _CURSOR_F_CONTEXT and wire == 2:
+                for sub_f, sub_w, sub_v in _cursor_parse_protobuf(value):
+                    if sub_w != 0:
+                        continue
+                    if sub_f == _CURSOR_F_CTX_USED:
+                        header["contextUsed"] = sub_v
+                    elif sub_f == _CURSOR_F_CTX_WINDOW:
+                        header["contextWindow"] = sub_v
+            elif fnum == _CURSOR_F_WORKSPACE_URI and wire == 2:
+                path = _cursor_uri_to_path(_cursor_utf8(value) or "")
+                if path:
+                    header["cwd"] = path
+            elif fnum == _CURSOR_F_SURFACE and wire == 2:
+                header["surface"] = _cursor_utf8(value)
+            elif fnum == _CURSOR_F_UPDATED_AT and wire == 0:
+                header["updatedAt"] = value
+            elif fnum == _CURSOR_F_TIMEZONE and wire == 2:
+                header["timezone"] = _cursor_utf8(value)
+
+        messages: list[dict] = []
+        for cid in child_ids:
+            hit = con.execute("SELECT data FROM blobs WHERE id=?", (cid,)).fetchone()
+            if hit is None:
+                continue  # child blob missing — skip it, keep the rest of the conversation
+            try:
+                msg = json.loads(hit[0])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(msg, dict) and "role" in msg:
+                messages.append(msg)
+        return header, messages
+    finally:
+        con.close()
+
+
+def _cursor_read_store_db(db_path: Path) -> tuple[dict, list[dict]] | None:
+    """WAL-safe decode of one store.db: copies db(+wal/+shm) to a temp dir first.
+
+    Never raises — returns None on any I/O or decode failure. ``header["cwd"]`` is
+    overridden from the sibling ``meta.json`` (acp-sessions route) when present.
+    """
+    if not db_path.exists():
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="cursor_store_") as tmp:
+            copy = Path(tmp) / "store.db"
+            shutil.copy2(db_path, copy)
+            for suffix in ("-wal", "-shm"):
+                side = db_path.with_name(db_path.name + suffix)
+                if side.exists():
+                    shutil.copy2(side, copy.with_name(copy.name + suffix))
+            result = _cursor_read_copied(copy)
+    except (OSError, sqlite3.Error) as exc:
+        _warn_unreadable_db("cursor_store", db_path, exc)
+        return None
+    if result is None:
+        return None
+    header, messages = result
+
+    # Root-blob field 26 (updatedAt) goes stale mid-session — Cursor bumps it on
+    # meta events, not per message (seen live: field frozen ~3h behind a WAL that
+    # kept appending messages). The db/-wal mtimes track the last real write, so
+    # session end = newest of the three; flows into the NDJSON header and the
+    # Session.mtime recency guard.
+    disk_ms = 0
+    for f in (db_path, db_path.with_name(db_path.name + "-wal")):
+        with contextlib.suppress(OSError):
+            disk_ms = max(disk_ms, f.stat().st_mtime_ns // 1_000_000)
+    header["updatedAt"] = max(header.get("updatedAt") or 0, disk_ms) or None
+
+    # acp-sessions keeps cwd in a sibling meta.json (no trailing newline); it wins over
+    # the field-9 workspace URI when present.
+    meta_json = db_path.parent / "meta.json"
+    if meta_json.exists():
+        try:
+            sidecar = json.loads(meta_json.read_bytes())
+            if isinstance(sidecar, dict) and isinstance(sidecar.get("cwd"), str):
+                header["cwd"] = sidecar["cwd"]
+        except (OSError, ValueError):
+            logger.debug("cursor_store: bad meta.json next to %s", db_path)
+    return header, messages
+
+
+def _find_cursor_store_dbs(home: Path) -> list[Path]:
+    """All ``store.db`` files under a Cursor home's ``chats/`` + ``acp-sessions/``."""
+    return sorted([*home.glob("chats/*/*/store.db"), *home.glob("acp-sessions/*/store.db")])
+
+
+def _cursor_last_message_model(messages: list[dict]) -> str | None:
+    """Last ``providerOptions.cursor.modelName`` in conversation order (message or part).
+
+    Stamped on the header when the store records no model of its own; the session's
+    model is the last one it used.
+    """
+    last: str | None = None
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        po = msg.get("providerOptions")
+        if isinstance(po, dict):
+            cur = po.get("cursor")
+            if isinstance(cur, dict) and isinstance(cur.get("modelName"), str) and cur["modelName"]:
+                last = cur["modelName"]
+        content = msg.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                ppo = part.get("providerOptions")
+                if isinstance(ppo, dict):
+                    cur = ppo.get("cursor")
+                    if (
+                        isinstance(cur, dict)
+                        and isinstance(cur.get("modelName"), str)
+                        and cur["modelName"]
+                    ):
+                        last = cur["modelName"]
+    return last
+
+
+def find_cursor_store_candidates(
+    home: HomeSpec, *, cache_root: Path | None = None
+) -> Iterator[Session]:
+    """Yield a Session per Cursor CLI/agent store.db, synthesizing an NDJSON transcript.
+
+    ``home.path`` is the Cursor home (holds ``chats/`` and/or ``acp-sessions/``). Each
+    session is materialized to ``<cache_root>/<home_label>/<session-uuid>.jsonl`` — a
+    ``cursor_store_session`` header line, then one line per message verbatim — and that
+    file becomes the Session's ``abs_path``, mirroring ``find_opencode_candidates``.
+    Sessions with zero messages are skipped (nothing useful to replay).
+    """
+    root = (cache_root or cursor_store_cache_root()) / home.label
+    for db_path in _find_cursor_store_dbs(home.path):
+        result = _cursor_read_store_db(db_path)
+        if result is None:
+            continue
+        header, messages = result
+        if not messages:
+            continue
+        session_id = header.get("agentId") or db_path.parent.name
+        if not header.get("model"):
+            msg_model = _cursor_last_message_model(messages)
+            if msg_model:
+                header = {**header, "model": msg_model}
+        # Path-traversal-safe cache naming, same guard as opencode's project_id/session id.
+        rel = Path(f"{_safe_component(session_id, 'session')}.jsonl")
+        abs_path = root / rel
+        record = {"type": "cursor_store_session", **header}
+        lines = [json.dumps(record, separators=(",", ":"))]
+        lines.extend(json.dumps(m, separators=(",", ":")) for m in messages)
+        data = ("\n".join(lines) + "\n").encode()
+        try:
+            abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Only write when the bytes actually differ. Other readers use
+            # each file's MTIME as the session's timestamp, so an unconditional
+            # rewrite would make every materialized Cursor session look newer
+            # than it is and re-process the entire cache on every run.
+            # Prior mtime captured before any write, for the undated case
+            # below — same contract as the composer and OpenCode materializers.
+            try:
+                prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
+            except OSError:
+                prior_mtime = None
+            if not (abs_path.is_file() and abs_path.read_bytes() == data):
+                # Atomic, like its siblings: with the unchanged-content skip
+                # above, a .jsonl truncated by a crash mid-write would never be
+                # rewritten.
+                tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                _write_bytes_private(tmp_path, data)
+                os.replace(tmp_path, abs_path)
+            # Stamp with the STORE's own activity time, not "now" — and do it
+            # whether or not we just wrote.
+            #
+            # Readers take st_mtime as the session's timestamp and apply a
+            # `--hours` look-back against it. A
+            # file left at the filesystem clock makes a months-old Cursor session
+            # look like it happened this minute: it slips through the look-back
+            # and drags the high-water mark forward, which then hides everything
+            # genuinely older.
+            #
+            # Applied OUTSIDE the fresh-write branch on purpose: a cache file
+            # whose bytes are unchanged but whose mtime is wrong is corrected
+            # too, since the unchanged-content guard would otherwise never
+            # revisit it. `os.utime` on an already-correct file is a no-op for
+            # mtime, so this stays idempotent.
+            stamp_ms = header.get("updatedAt") or header.get("createdAt") or 0
+            # Through the verifying helper, like the other two materializers:
+            # a bare `os.utime` that silently no-ops would leave the write time
+            # in place. Both fields here are raw record ints, where 0 means
+            # unset, so the composer path's epoch-zero distinction does not
+            # apply to this materializer.
+            if not stamp_ms:
+                # Undatable: keep the timestamp the file already carried rather
+                # than letting a rewrite advance it to "now".
+                if prior_mtime is not None and not _pin_cache_mtime(abs_path, prior_mtime * 1000):
+                    logger.debug(
+                        "cursor_store: could not restore the previous cache "
+                        "mtime for %s; this undated session will be re-read "
+                        "on the next run until it can",
+                        abs_path,
+                    )
+            elif not _pin_cache_mtime(abs_path, stamp_ms):
+                logger.debug(
+                    "cursor_store: could not pin cache mtime for %s; this "
+                    "session will be re-read on the next run until it can",
+                    abs_path,
+                )
+        except OSError as exc:
+            logger.debug("cursor_store materialize failed %s: %s", abs_path, exc)
+            continue
+        try:
+            st = abs_path.stat()
+        except OSError:
+            continue
+
+        cwd = header.get("cwd")
+        mtime_ms = header.get("updatedAt") or header.get("createdAt") or 0
+        try:
+            mtime = datetime.fromtimestamp(mtime_ms / 1000, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            # updatedAt comes from a hand-rolled protobuf walk of a possibly
+            # hot/corrupt db — an insane value must not abort ALL discovery.
+            mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+        yield Session(
+            agent=AgentKind.CURSOR,
+            home_label=home.label,
+            abs_path=abs_path,
+            rel_path=rel,
+            size_bytes=st.st_size,
+            mtime=mtime,
+            cwd=Path(cwd) if cwd else None,
+            secret_findings=[],
+        )
+
+
+# ----- Discovery: Cursor IDE composers (state.vscdb) -------------------------
+#
+# The IDE keeps composer chats in its global ``state.vscdb`` rather than in a
+# per-session store.db. They are synthesized into the same NDJSON shape as
+# store.db (``cursor_store_session`` header + messages) so one parser handles both.
+
+def cursor_composer_cache_root() -> Path:
+    return cache_root() / "cursor-composer"
+_CURSOR_COMPOSER_HOME_LABEL = "cursor-ide"
+
+
+def _default_cursor_state_db() -> Path:
+    """Cursor's global ``state.vscdb``."""
+    return _default_state_db_path()
+
+
+def _cursor_composer_cwd(composer: dict) -> str | None:
+    """Workspace path from ``workspaceIdentifier.uri``, if present."""
+    ws = composer.get("workspaceIdentifier")
+    if not isinstance(ws, dict):
+        return None
+    uri = ws.get("uri")
+    if isinstance(uri, dict):
+        for key in ("fsPath", "path"):
+            val = uri.get(key)
+            if isinstance(val, str) and val:
+                return val
+        external = uri.get("external")
+        if isinstance(external, str) and external:
+            return _cursor_uri_to_path(external)
+    elif isinstance(uri, str) and uri:
+        return _cursor_uri_to_path(uri)
+    return None
+
+
+_CURSOR_CONTEXT_PATH_CAP = 200
+
+
+def _cursor_composer_context_paths(composer: dict) -> list[str]:
+    """Structured file paths an IDE composer record references, for repo attribution.
+
+    Composer chats rarely run ``git remote`` and rarely open a PR, and their
+    transcripts carry few tool-call file paths - so all three git-free resolver tiers
+    miss and the session ends up unattributed. Cursor does record real paths, just
+    never anywhere the parser looks, and far more composer records carry one of
+    these than carry a ``workspaceIdentifier`` cwd.
+
+    Collected here, most-trustworthy first:
+
+    * ``trackedGitRepos[].repoPath`` and ``gitWorktree`` roots — literal repo
+      roots, so a leaf match is as good as a git remote;
+    * ``newlyCreatedFiles[].uri`` — the dominant carrier in practice;
+    * ``context.selections[].uri`` — files the user explicitly attached;
+    * ``originalFileStates`` — whose dict KEYS are ``file://`` URIs of every
+      file the session edited;
+    * ``workspaceIdentifier.uri``, the same value ``_cursor_composer_cwd``
+      returns, included because repo attribution reads file paths, not ``cwd``.
+
+    For the same reason these travel as their own header field rather than being
+    folded into ``cwd``.
+
+    Ordering is preserved and duplicates dropped, so the strongest signal leads
+    and the downstream tally sees each path once. Capped at
+    ``_CURSOR_CONTEXT_PATH_CAP`` because ``originalFileStates`` grows with the
+    session and the header must stay a single NDJSON line.
+
+    Args:
+        composer: One decoded ``composerData:`` record.
+
+    Returns:
+        Absolute path strings (``file://`` scheme stripped, percent-decoded), or
+        ``[]`` when the record references none. A Windows URI decodes with a
+        leading slash before the drive (``/C:/Users/...``); harmless here because
+        the consuming tier matches path SEGMENTS, not prefixes.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def each(node: object) -> list:
+        """Iterate only a genuine list.
+
+        ``x or []`` still hands a truthy SCALAR straight to ``for``, and the
+        resulting TypeError escapes ``_cursor_read_composers`` — which catches
+        only OSError/sqlite3.Error — so one malformed record would abort composer
+        discovery for the whole machine, not just skip itself.
+        """
+        return node if isinstance(node, list) else []
+
+    def add(value: object) -> None:
+        if not isinstance(value, str) or not value:
+            return
+        path = _cursor_uri_to_path(value) if value.startswith("file://") else value
+        if not path or path in seen:
+            return
+        seen.add(path)
+        out.append(path)
+
+    def add_uri(node: object) -> None:
+        """A vscode URI, stored either as an object or a bare string."""
+        if isinstance(node, dict):
+            for key in ("fsPath", "path", "external"):
+                if isinstance(node.get(key), str) and node[key]:
+                    add(node[key])
+                    return
+        elif isinstance(node, str):
+            add(node)
+
+    for repo in each(composer.get("trackedGitRepos")):
+        if isinstance(repo, dict):
+            add(repo.get("repoPath"))
+    worktree = composer.get("gitWorktree")
+    if isinstance(worktree, dict):
+        add(worktree.get("worktreePath"))
+        add(worktree.get("mainWorktreePath"))
+    for created in each(composer.get("newlyCreatedFiles")):
+        if isinstance(created, dict):
+            add_uri(created.get("uri"))
+    context = composer.get("context")
+    if isinstance(context, dict):
+        for selection in each(context.get("selections")):
+            if isinstance(selection, dict):
+                add_uri(selection.get("uri"))
+    states = composer.get("originalFileStates")
+    if isinstance(states, dict):
+        for key in states:
+            add(key)
+    workspace = composer.get("workspaceIdentifier")
+    if isinstance(workspace, dict):
+        add_uri(workspace.get("uri"))
+
+    return out[:_CURSOR_CONTEXT_PATH_CAP]
+
+
+def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
+    """One IDE bubble → zero-or-more NDJSON messages the store parser understands.
+
+    The bubble's ``createdAt`` (an ISO-8601 UTC string in real state.vscdb data,
+    e.g. ``"2025-10-02T06:43:45.379Z"``) is forwarded onto every emitted message
+    because it is the only per-message timestamp Cursor persists, and the parser
+    times each turn from it. Store.db (CLI/ACP) messages carry no equivalent.
+    """
+    btype = bubble.get("type")
+    text = bubble.get("text") if isinstance(bubble.get("text"), str) else ""
+    bubble_id = bubble.get("bubbleId")
+    created_at = bubble.get("createdAt") if isinstance(bubble.get("createdAt"), str) else None
+    model = None
+    mi = bubble.get("modelInfo")
+    if isinstance(mi, dict) and isinstance(mi.get("modelName"), str):
+        model = mi["modelName"]
+    provider = {"cursor": {"modelName": model}} if model else None
+
+    out: list[dict] = []
+    if btype == 1:  # user
+        msg: dict = {"role": "user", "content": text}
+        if bubble_id:
+            msg["id"] = bubble_id
+        if created_at:
+            msg["createdAt"] = created_at
+        if provider:
+            msg["providerOptions"] = provider
+        out.append(msg)
+        return out
+
+    # assistant (type 2) and anything else with signal
+    tfd = bubble.get("toolFormerData")
+    parts: list[dict] = []
+    if text:
+        parts.append({"type": "text", "text": text})
+    tool_name = None
+    tool_call_id = None
+    tool_args: dict | str = {}
+    tool_result = None
+    tool_error = False
+    if isinstance(tfd, dict) and tfd:
+        name = tfd.get("name") or tfd.get("toolName")
+        if isinstance(name, str) and name:
+            tool_name = name
+            tool_call_id = tfd.get("toolCallId") or f"call-{bubble_id or 'x'}"
+            raw_args = tfd.get("params") if tfd.get("params") is not None else tfd.get("rawArgs")
+            if isinstance(raw_args, dict):
+                tool_args = raw_args
+            elif isinstance(raw_args, str) and raw_args:
+                try:
+                    parsed = json.loads(raw_args)
+                    tool_args = parsed if isinstance(parsed, dict) else {"raw": raw_args}
+                except (TypeError, ValueError):
+                    tool_args = {"raw": raw_args}
+            parts.append(
+                {
+                    "type": "tool-call",
+                    "toolCallId": tool_call_id,
+                    "toolName": tool_name,
+                    "args": tool_args,
+                }
+            )
+            result = tfd.get("result")
+            if result is not None:
+                tool_result = result if isinstance(result, str) else json.dumps(result)
+            status = tfd.get("status") or tfd.get("state")
+            if (
+                (
+                    isinstance(status, str)
+                    and ("error" in status.lower() or "fail" in status.lower())
+                )
+                or tfd.get("error")
+                or tfd.get("isError")
+            ):
+                tool_error = True
+
+    if not parts and not tool_name:
+        return out
+
+    asst: dict = {"role": "assistant", "content": parts}
+    if bubble_id:
+        asst["id"] = bubble_id
+    if created_at:
+        asst["createdAt"] = created_at
+    if provider:
+        asst["providerOptions"] = provider
+    out.append(asst)
+
+    if tool_name and tool_call_id is not None and tool_result is not None:
+        tool_msg: dict = {
+            "role": "tool",
+            "content": [
+                {
+                    "type": "tool-result",
+                    "toolCallId": tool_call_id,
+                    "result": tool_result,
+                    "isError": tool_error,
+                }
+            ],
+        }
+        if created_at:
+            tool_msg["createdAt"] = created_at
+        out.append(tool_msg)
+    return out
+
+
+def _cursor_like_escape(value: str) -> str:
+    r"""Escape LIKE wildcards (% _ \) so a composer id is matched literally.
+
+    Extracted (not inlined in an f-string) — Python 3.11 forbids backslash
+    escapes inside f-string expressions.
+    """
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _cursor_read_composers(
+    db_path: Path,
+) -> list[tuple[dict, list[dict]]]:
+    """Read every composer with ≥1 bubble from ``state.vscdb``. Never raises."""
+    if not db_path.is_file():
+        return []
+    try:
+        with contextlib.ExitStack() as stack:
+            # Read the LIVE store, read-only, rather than copying it: the file
+            # can be gigabytes, and copying the db and its WAL seconds apart can
+            # produce a torn pair on a busy Cursor. A deferred read transaction
+            # on WAL is a genuine snapshot and never blocks Cursor's own writers.
+            try:
+                con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+                con.execute("BEGIN DEFERRED")
+            except sqlite3.Error:
+                # Some filesystems and older SQLite builds refuse a read-only
+                # URI open of a WAL database. Snapshot it the old way rather
+                # than losing the whole Cursor surface.
+                tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="cursor_composer_"))
+                copy = Path(tmp) / "state.vscdb"
+                shutil.copy2(db_path, copy)
+                for suffix in ("-wal", "-shm"):
+                    side = Path(str(db_path) + suffix)
+                    if side.is_file():
+                        shutil.copy2(side, Path(str(copy) + suffix))
+                con = sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)
+            try:
+                try:
+                    rows = con.execute(
+                        "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'"
+                    ).fetchall()
+                except sqlite3.Error:
+                    return []
+                results: list[tuple[dict, list[dict]]] = []
+                for key, value in rows:
+                    if not isinstance(key, str) or not key.startswith("composerData:"):
+                        continue
+                    composer_id = key.split(":", 1)[1]
+                    if not composer_id or composer_id == "empty-state-draft":
+                        continue
+                    try:
+                        raw = value.decode() if isinstance(value, bytes) else value
+                        composer = json.loads(raw)
+                    except (TypeError, ValueError, UnicodeDecodeError):
+                        continue
+                    if not isinstance(composer, dict):
+                        continue
+                    try:
+                        # Range, not LIKE. `ESCAPE` disables SQLite's LIKE
+                        # optimisation outright, and the default
+                        # case_sensitive_like=off disqualifies the BINARY
+                        # autoindex anyway — so every one of these planned as a
+                        # full table SCAN, 239 of them, ~9.9s per run. The
+                        # prefix ends in ':' (0x3A), so ';' (0x3B) is exactly
+                        # the next possible key: identical rows, via SEARCH.
+                        prefix = f"bubbleId:{composer_id}:"
+                        bubble_rows = con.execute(
+                            "SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ?",
+                            (prefix, prefix[:-1] + ";"),
+                        ).fetchall()
+                    except sqlite3.Error:
+                        continue
+                    bubbles: list[dict] = []
+                    for (bval,) in bubble_rows:
+                        try:
+                            braw = bval.decode() if isinstance(bval, bytes) else bval
+                            bubble = json.loads(braw)
+                        except (TypeError, ValueError, UnicodeDecodeError):
+                            continue
+                        if isinstance(bubble, dict):
+                            bubbles.append(bubble)
+                    if not bubbles:
+                        continue
+                    bubbles.sort(key=lambda b: b.get("createdAt") or "")
+
+                    model = None
+                    mc = composer.get("modelConfig")
+                    if isinstance(mc, dict) and isinstance(mc.get("modelName"), str):
+                        model = mc["modelName"]
+                    created = composer.get("createdAt")
+                    updated = _cursor_composer_last_activity_ms(composer, bubbles)
+                    header: dict = {
+                        "agentId": composer_id,
+                        "name": composer.get("name")
+                        if isinstance(composer.get("name"), str)
+                        else None,
+                        "createdAt": created if isinstance(created, int) else None,
+                        "updatedAt": updated if isinstance(updated, int) else None,
+                        "surface": "ide",
+                        "timezone": None,
+                        "cwd": _cursor_composer_cwd(composer),
+                        # Absent (not empty) when this composer referenced no
+                        # files, so a reader can tell "no paths" from "old CLI".
+                        **(
+                            {"contextFiles": _ctx_paths}
+                            if (_ctx_paths := _cursor_composer_context_paths(composer))
+                            else {}
+                        ),
+                        "contextUsed": composer.get("contextTokensUsed")
+                        if isinstance(composer.get("contextTokensUsed"), int)
+                        else None,
+                        "contextWindow": composer.get("contextTokenLimit")
+                        if isinstance(composer.get("contextTokenLimit"), int)
+                        else None,
+                    }
+                    if model:
+                        header["model"] = model
+
+                    messages: list[dict] = []
+                    for bubble in bubbles:
+                        messages.extend(_cursor_bubble_to_messages(bubble))
+                    if not messages:
+                        continue
+                    results.append((header, messages))
+                return results
+            finally:
+                con.close()
+    except (OSError, sqlite3.Error) as exc:
+        _warn_unreadable_db("cursor_composer", db_path, exc)
+        return []
+
+
+def _cursor_composer_last_activity_ms(composer: dict, bubbles: list[dict]) -> int | None:
+    """Epoch-ms of a composer's newest real MESSAGE.
+
+    The record-level ``lastUpdatedAt`` is not per-message truth. It is absent
+    on most composer records, and it drifts in BOTH directions against the
+    conversation's own messages: bumped without any message changing, and
+    observed running days behind bubbles that kept arriving. Either direction
+    makes it useless as a freshness signal.
+
+    Bubble ``createdAt`` is the only per-message timestamp Cursor persists, so
+    it is what "when did this session last do work" has to mean. Note the type
+    split: bubbles carry an ISO-8601 STRING while the composer record carries
+    epoch MILLISECONDS, which is why this returns ms and parses accordingly.
+
+    Args:
+        composer: The decoded ``composerData:`` record.
+        bubbles: Its decoded ``bubbleId:`` records, in any order.
+
+    Returns:
+        Epoch milliseconds of the newest datable bubble; failing that the
+        record's own fields, so a conversation whose bubbles carry no parseable
+        timestamp still resolves to something real. None when nothing is
+        datable at all — the caller must not substitute "now".
+    """
+    # None-sentinel, not 0: a bubble parsed as exactly epoch
+    # zero is a real — if bizarre — timestamp, and a zero sentinel would
+    # conflate it with "no datable bubble at all" and skip this branch.
+    newest: int | None = None
+    for bubble in bubbles:
+        value = bubble.get("createdAt")
+        if not isinstance(value, str) or not value:
+            continue
+        try:
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        ts = int(when.timestamp() * 1000)
+        newest = ts if newest is None else max(newest, ts)
+    if newest is not None:
+        return newest
+    for key in ("lastUpdatedAt", "conversationCheckpointLastUpdatedAt", "createdAt"):
+        value = composer.get(key)
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
+
+
+def find_cursor_composer_candidates(
+    *,
+    state_db: Path | None = None,
+    cache_root: Path | None = None,
+) -> Iterator[Session]:
+    """Yield Sessions for IDE composer chats in ``state.vscdb``.
+
+    Materializes the same ``cursor_store_session`` NDJSON shape as
+    :func:`find_cursor_store_candidates`.
+    """
+    db_path = state_db or _default_cursor_state_db()
+    composers = _cursor_read_composers(db_path)
+    if not composers:
+        return
+
+    root = (cache_root or cursor_composer_cache_root()) / _CURSOR_COMPOSER_HOME_LABEL
+    for header, messages in composers:
+        session_id = header.get("agentId") or "session"
+        if not header.get("model"):
+            msg_model = _cursor_last_message_model(messages)
+            if msg_model:
+                header = {**header, "model": msg_model}
+
+        rel = Path(f"{_safe_component(session_id, 'session')}.jsonl")
+        abs_path = root / rel
+        record = {"type": "cursor_store_session", **header}
+        lines = [json.dumps(record, separators=(",", ":"))]
+        lines.extend(json.dumps(m, separators=(",", ":")) for m in messages)
+        data = ("\n".join(lines) + "\n").encode()
+        cwd = header.get("cwd")
+        # Split semantics: `updatedAt` is derived by
+        # `_cursor_composer_last_activity_ms`, which already distinguishes
+        # "no datable bubble" (None) from a genuine epoch-zero bubble (0) — so
+        # it is read None-aware and a 0 is pinned as a real timestamp. Raw
+        # record ints are different: a `createdAt: 0` means the field was
+        # unset, exactly the way the derivation's own `> 0` gates read record
+        # fields, so the fallback keeps the truthy gate.
+        mtime_ms = header.get("updatedAt")
+        if mtime_ms is None:
+            mtime_ms = header.get("createdAt") or None
+
+        # Readers take this file's FILESYSTEM mtime as the session's
+        # timestamp, so rewriting every composer on every run would stamp all
+        # of them "now" and re-qualify year-old conversations for the
+        # look-back window. Skip the write when the bytes are identical, then
+        # pin the mtime to the conversation's newest message.
+        #
+        # `prior_mtime` covers a conversation with no datable bubble AND no
+        # record timestamp: there is nothing to pin to, so a later content
+        # change would otherwise stamp it "now" and pull an undated
+        # conversation into the look-back window. Keeping the timestamp the
+        # file already had is the only honest choice.
+        try:
+            prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
+        except OSError:
+            prior_mtime = None
+        try:
+            unchanged = (
+                abs_path.is_file()
+                and abs_path.stat().st_size == len(data)
+                and abs_path.read_bytes() == data
+            )
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            try:
+                abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # Atomic: unchanged files are never rewritten, so a .jsonl
+                # truncated by a crash mid-write would otherwise be permanent.
+                tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                _write_bytes_private(tmp_path, data)
+                os.replace(tmp_path, abs_path)
+            except OSError as exc:
+                logger.debug("cursor_composer materialize failed %s: %s", abs_path, exc)
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink()
+                continue
+        if mtime_ms is None:
+            # Undatable. Restore the timestamp the file already carried rather
+            # than letting a rewrite advance it; a brand-new undated cache has
+            # no prior evidence, so it keeps the write time and ages out of the
+            # window normally instead of returning on every build.
+            if prior_mtime is not None:
+                # Through the verifying helper, not a bare suppressed utime.
+                # An unverified restore has the same failure mode as an
+                # unverified pin: the file silently keeps its write time and
+                # the session re-qualifies on every build.
+                if not _pin_cache_mtime(abs_path, prior_mtime * 1000):
+                    logger.debug(
+                        "cursor_composer: could not restore the previous cache "
+                        "mtime for %s; this undated session will be re-read "
+                        "on the next run until it can",
+                        abs_path,
+                    )
+            else:
+                logger.debug(
+                    "cursor_composer: %s carries no datable message or record "
+                    "timestamp; its cache keeps the write time",
+                    abs_path,
+                )
+        elif not _pin_cache_mtime(abs_path, mtime_ms):
+            # Do not skip the next write for a file whose timestamp we could
+            # not pin. Silently continuing leaves the just-written mtime, which
+            # is "now", and the unchanged-content guard would then make sure
+            # this file is never revisited to correct it. Yield the session (the data is fine) but say so,
+            # so a machine that cannot pin timestamps is diagnosable instead of
+            # quietly leaving every session looking changed on each run.
+            logger.debug(
+                "cursor_composer: could not pin cache mtime for %s; this "
+                "session will be re-read on the next run until it can",
+                abs_path,
+            )
+        try:
+            st = abs_path.stat()
+        except OSError:
+            continue
+        try:
+            # None = undated: the file's own (kept/restored) mtime is the only
+            # evidence there is — and it is truer than the old `0 → 1970`
+            # collapse this replaces.
+            mtime = (
+                datetime.fromtimestamp(mtime_ms / 1000, tz=UTC)
+                if mtime_ms is not None
+                else datetime.fromtimestamp(st.st_mtime, tz=UTC)
+            )
+        except (OverflowError, OSError, ValueError):
+            mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+        yield Session(
+            agent=AgentKind.CURSOR,
+            home_label=_CURSOR_COMPOSER_HOME_LABEL,
+            abs_path=abs_path,
+            rel_path=rel,
+            size_bytes=st.st_size,
+            mtime=mtime,
+            cwd=Path(cwd) if cwd else None,
+            secret_findings=[],
+        )
+
+
+#
+# A Kiro session is a DIRECTORY, not a file: sessions/<ws-hash>/<session-id>/ holds
+# session.json (metadata) + messages.jsonl (event log), and sub-agent runs land in
+# sub-executions/<execution-id>.jsonl. We synthesize one NDJSON per session — a
+# `kiro_session` header line then the raw events, merged by timestamp — mirroring
+# the cursor_store/opencode pattern so scan, redaction, and dedup are all
+# unchanged downstream. Agent detection sniffs the header type.
+
+def kiro_cache_root() -> Path:
+    return cache_root() / "kiro"
+
+
+def _count_kiro_sessions(home: Path) -> int:
+    """Count session dirs under <home>/sessions/<ws-hash>/<session-id>/ (0 if none)."""
+    sessions_root = home / "sessions"
+    if not sessions_root.is_dir():
+        return 0
+    n = 0
+    try:
+        for ws_hash_dir in sessions_root.iterdir():
+            if not ws_hash_dir.is_dir():
+                continue
+            for session_dir in ws_hash_dir.iterdir():
+                if session_dir.is_dir() and (session_dir / "session.json").is_file():
+                    n += 1
+    except OSError:
+        return n
+    return n
+
+
+def _kiro_cwd(session_meta: dict) -> Path | None:
+    """The session's primary workspace root (``workspacePaths[0]``), else None.
+
+    None means the session records no workspace, so it carries no cwd.
+    """
+    paths = session_meta.get("workspacePaths")
+    if isinstance(paths, list) and paths:
+        first = paths[0]
+        if isinstance(first, str) and first.strip():
+            return Path(first)
+    return None
+
+
+def _kiro_read_events(path: Path) -> list[dict]:
+    """Parse one Kiro JSONL event log; unparseable/non-dict lines are dropped."""
+    events: list[dict] = []
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return events
+    for raw_line in data.split(b"\n"):
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            obj = json.loads(raw_line)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(obj, dict):
+            events.append(obj)
+    return events
+
+
+def _kiro_source_mtime(messages_mtime: float, session_dir: Path) -> float:
+    """Latest mtime across every file `_kiro_synthesize` reads for this session.
+
+    That is ``messages.jsonl`` plus any ``sub-executions/*.jsonl``. The cache
+    freshness guard compares against this so a sub-agent file updated after
+    ``messages.jsonl`` still triggers re-synthesis — comparing against
+    ``messages.jsonl`` alone would serve a cache missing those sub-agent events.
+    A missing/unreadable ``sub-executions/`` dir falls back to ``messages_mtime``.
+    """
+    latest = messages_mtime
+    sub_exec_dir = session_dir / "sub-executions"
+    if sub_exec_dir.is_dir():
+        try:
+            for sub_file in sub_exec_dir.iterdir():
+                if sub_file.suffix != ".jsonl":
+                    continue
+                with contextlib.suppress(OSError):
+                    latest = max(latest, sub_file.stat().st_mtime)
+        except OSError:
+            pass
+    return latest
+
+
+def _kiro_synthesize(session_meta: dict, messages_path: Path, session_dir: Path) -> bytes | None:
+    """Build one session's NDJSON: `kiro_session` header + events, merged by timestamp.
+
+    Sub-execution (sub-agent) events are merged inline so the whole conversation —
+    including sub-agent tool calls - travels as a single file.
+
+    Returns None when the session has no ``turn_end`` event: an empty or
+    metadata-only session has nothing worth replaying.
+    """
+    events = _kiro_read_events(messages_path)
+    sub_exec_dir = session_dir / "sub-executions"
+    if sub_exec_dir.is_dir():
+        try:
+            sub_files = sorted(p for p in sub_exec_dir.iterdir() if p.suffix == ".jsonl")
+        except OSError:
+            sub_files = []
+        for sub_file in sub_files:
+            events.extend(_kiro_read_events(sub_file))
+
+    # Stable sort on timestamp: equal/absent timestamps keep file order (main
+    # stream first, then each sub-execution in name order).
+    events.sort(key=lambda e: str(e.get("timestamp") or ""))
+
+    has_turns = any(
+        isinstance(e.get("payload"), dict) and e["payload"].get("type") == "turn_end"
+        for e in events
+    )
+    if not has_turns:
+        return None
+
+    # Marker key LAST so it always wins: if a future session.json carries its own
+    # `type`, spreading it after would clobber the `kiro_session` marker and the
+    # agent detection would fail to recognise the transcript (dropping it).
+    header = {**session_meta, "type": "kiro_session"}
+    lines = [json.dumps(header, separators=(",", ":"))]
+    lines.extend(json.dumps(e, separators=(",", ":")) for e in events)
+    return ("\n".join(lines) + "\n").encode()
+
+
+def find_kiro_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> Iterator[Session]:
+    """Yield a Session per Kiro session, synthesizing an NDJSON transcript.
+
+    ``home.path`` is the Kiro home (holds ``sessions/``). Each session is materialized
+    to ``<cache_root>/<ws-hash>/<session-id>.jsonl`` and that file becomes the Session's
+    ``abs_path``, mirroring ``find_cursor_store_candidates``.
+
+    The cache is only rewritten when ``messages.jsonl`` is newer than it, so a re-run
+    over unchanged sessions costs a stat() rather than a full re-synthesis.
+    """
+    sessions_root = home.path / "sessions"
+    if not sessions_root.is_dir():
+        logger.debug("kiro: no sessions dir under %s", home.path)
+        return
+    root = cache_root or kiro_cache_root()
+    try:
+        ws_hash_dirs = sorted(p for p in sessions_root.iterdir() if p.is_dir())
+    except OSError as exc:
+        logger.debug("kiro: cannot list %s: %s", sessions_root, exc)
+        return
+
+    for ws_hash_dir in ws_hash_dirs:
+        ws_hash = _safe_component(ws_hash_dir.name, "unknown")
+        try:
+            session_dirs = sorted(p for p in ws_hash_dir.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for session_dir in session_dirs:
+            session_json_path = session_dir / "session.json"
+            messages_path = session_dir / "messages.jsonl"
+            if not session_json_path.is_file() or not messages_path.is_file():
+                continue
+            try:
+                session_meta = json.loads(session_json_path.read_bytes())
+            except (OSError, json.JSONDecodeError, ValueError):
+                logger.debug("kiro: bad session.json in %s", session_dir)
+                continue
+            if not isinstance(session_meta, dict):
+                continue
+            try:
+                messages_mtime = messages_path.stat().st_mtime
+            except OSError:
+                continue
+            # Freshness is judged against every file the synthesis reads — not
+            # just messages.jsonl. Sub-executions are merged in too, and a
+            # sub-agent file updated after messages.jsonl would otherwise leave
+            # the cache "fresh" while missing those events.
+            source_mtime = _kiro_source_mtime(messages_mtime, session_dir)
+
+            session_id = _safe_component(session_meta.get("id") or session_dir.name, "session")
+            rel = Path(ws_hash) / f"{session_id}.jsonl"
+            abs_path = root / rel
+            cwd = _kiro_cwd(session_meta)
+
+            fresh = False
+            with contextlib.suppress(OSError):
+                fresh = abs_path.stat().st_mtime >= source_mtime
+            if not fresh:
+                data = _kiro_synthesize(session_meta, messages_path, session_dir)
+                if data is None:
+                    continue
+                # Atomic: freshness is judged by mtime, so a torn write would
+                # otherwise look fresh and never be rewritten.
+                tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                try:
+                    abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    _write_bytes_private(tmp_path, data)
+                    os.replace(tmp_path, abs_path)
+                except OSError as exc:
+                    logger.debug("kiro materialize failed %s: %s", abs_path, exc)
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
+                    continue
+            try:
+                st = abs_path.stat()
+            except OSError:
+                continue
+            yield Session(
+                agent=AgentKind.KIRO,
+                home_label=home.label,
+                abs_path=abs_path,
+                rel_path=rel,
+                size_bytes=st.st_size,
+                # messages.jsonl mtime, not the cache file's: the cache is rewritten
+                # on re-synthesis and would otherwise report every session as "just now".
+                mtime=datetime.fromtimestamp(messages_mtime, tz=UTC),
+                cwd=cwd,
+                secret_findings=[],
+            )
+
+
+# ----- Discovery: GitHub Copilot CLI -----------------------------------------
+# Copilot CLI writes one JSONL event log per session, so unlike Cursor / Kiro /
+# opencode nothing is synthesized: the on-disk file IS the transcript the parser's
+# `parse_copilot` reads.
+#   <home>/session-state/<session-id>/events.jsonl        Copilot CLI >= 1.0.11
+#   <home>/session-state/<session-id>.jsonl               legacy flat layout
+# Copilot creates the session directory (and an events.jsonl holding only
+# `session.start` + a model-change line) the moment the binary starts, so most
+# session folders on a machine never held a prompt; those are skipped.
+
+
+
+# ----- Discovery: Trae (ByteDance IDE) ---------------------------------------
+# Trae keeps its agent conversations in a SQLCipher-encrypted SQLite store
+# (`ModularData/ai-agent/database.db`) that cannot be read offline, BUT the
+# per-workspace `User/workspaceStorage/<hash>/state.vscdb` (plain SQLite) holds
+# a `memento/icube-ai-agent-storage` key whose value is a JSON blob:
+#
+#     {"list": [{"sessionId", "createdAt": ms, "updatedAt": ms,
+#                "messages": [{"role", "content", "turnIndex",
+#                              "agentTaskContent": {"proposal",
+#                               "guideline": {"planItems":
+#                                [{"toolName", "thought"}]}}}]}],
+#      "currentSessionId"}
+#
+# We synthesize one NDJSON per session — a `trae_session` header line then
+# `{timestamp, payload}` events — mirroring the kiro pattern so scan,
+# redaction, and dedup are all unchanged downstream. Agent detection sniffs
+# the header type. Plan items become `tool_call` payloads (Trae's blob records
+# the plan without its results, so a call closes immediately; `finish` is
+# kept as the terminal task tool).
+
+TRAE_MEMENTO_KEY = "memento/icube-ai-agent-storage"
+
+
+def trae_cache_root() -> Path:
+    return cache_root() / "trae"
+
+
+def _trae_workspace_path(ws_dir: Path) -> str | None:
+    """The workspace root from `workspaceStorage/<hash>/workspace.json`.
+
+    Best-effort: VS Code writes `{"folder": "file:///d%3A/..."}` (URI-encoded)
+    or `{"workspace": ...}` for multi-root workspaces. None when absent.
+    """
+    path = ws_dir / "workspace.json"
+    try:
+        body = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    raw = body.get("folder")
+    if not isinstance(raw, str) or not raw:
+        return None
+    from urllib.parse import unquote, urlparse
+
+    parsed = urlparse(raw)
+    if parsed.scheme == "file":
+        return unquote(parsed.path).lstrip("/") or None
+    return unquote(raw) or None
+
+
+def _trae_read_blob(db_path: Path) -> list[dict] | None:
+    """Read the icube agent-storage blob from a COPY of one state.vscdb.
+
+    The live db is WAL-journaled and often locked by the running IDE, so the
+    db (+ its -wal/-shm sidecars) is copied to a temp dir first — the same
+    copy-then-read discipline the Cursor store reader uses. Returns the blob's
+    `list` of sessions — empty when the workspace simply never used the panel —
+    or None when the db could not be read. Callers must not treat the two the
+    same: "unreadable" is transient and must stay unstamped so it is retried.
+    """
+    if not db_path.is_file():
+        return None
+    with tempfile.TemporaryDirectory(prefix="agentplay-trae-") as tmp:
+        tmp_dir = Path(tmp)
+        copy = tmp_dir / "state.vscdb"
+        try:
+            shutil.copyfile(db_path, copy)
+            for suffix in ("-wal", "-shm"):
+                sidecar = db_path.with_name(db_path.name + suffix)
+                if sidecar.is_file():
+                    shutil.copyfile(sidecar, tmp_dir / ("state.vscdb" + suffix))
+        except OSError as exc:
+            _warn_unreadable_db("trae", db_path, exc)
+            return None
+        try:
+            con = sqlite3.connect(str(copy))
+            try:
+                row = con.execute(
+                    "SELECT value FROM ItemTable WHERE key = ?", (TRAE_MEMENTO_KEY,)
+                ).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as exc:
+            _warn_unreadable_db("trae", db_path, exc)
+            return None
+    if not row or not isinstance(row[0], str):
+        return []  # no key: the panel was never opened in this workspace
+    try:
+        blob = json.loads(row[0])
+    except ValueError:
+        return None
+    if not isinstance(blob, dict):
+        return None
+    listing = blob.get("list")
+    if listing is None:
+        return []
+    if not isinstance(listing, list):
+        return None
+    return [s for s in listing if isinstance(s, dict)]
+
+
+def _trae_ms_to_iso(value: object) -> str:
+    """Epoch-millis int (or ISO string passthrough) -> ISO 8601 UTC, "" on junk."""
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, int | float):
+        if isinstance(value, float) and not math.isfinite(value):
+            return ""
+        try:
+            return datetime.fromtimestamp(value / 1000, tz=UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return ""
+    if isinstance(value, str) and value:
+        return value
+    return ""
+
+
+def _trae_synthesize(session: dict, workspace_path: str | None) -> bytes | None:
+    """One session's NDJSON: `trae_session` header + events. None when empty."""
+    messages = session.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return None
+
+    lines: list[str] = [
+        json.dumps(
+            {
+                "type": "trae_session",
+                "id": session.get("sessionId"),
+                "createdAt": _trae_ms_to_iso(session.get("createdAt")),
+                "updatedAt": _trae_ms_to_iso(session.get("updatedAt")),
+                "workspacePath": workspace_path,
+            },
+            separators=(",", ":"),
+        )
+    ]
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        ts = _trae_ms_to_iso(message.get("timestamp")) or _trae_ms_to_iso(
+            session.get("updatedAt")
+        )
+        role = message.get("role")
+        if role == "user":
+            content = message.get("content")
+            lines.append(
+                json.dumps(
+                    {"timestamp": ts, "payload": {"type": "user", "content": content}},
+                    separators=(",", ":"),
+                )
+            )
+            continue
+        if role != "assistant":
+            continue
+        # Trae's assistant text often lives in `agentTaskContent.proposal`,
+        # not `content` (which is usually "").
+        task = message.get("agentTaskContent")
+        task = task if isinstance(task, dict) else {}
+        content = message.get("content")
+        if not (isinstance(content, str) and content):
+            content = task.get("proposal")
+        if isinstance(content, str) and content:
+            lines.append(
+                json.dumps(
+                    {"timestamp": ts, "payload": {"type": "assistant", "content": content}},
+                    separators=(",", ":"),
+                )
+            )
+        guideline = task.get("guideline")
+        guideline = guideline if isinstance(guideline, dict) else {}
+        plan_items = guideline.get("planItems")
+        if isinstance(plan_items, list):
+            for item in plan_items:
+                if not isinstance(item, dict):
+                    continue
+                tool_name = item.get("toolName")
+                if not isinstance(tool_name, str) or not tool_name:
+                    continue
+                lines.append(
+                    json.dumps(
+                        {
+                            "timestamp": ts,
+                            "payload": {
+                                "type": "tool_call",
+                                "toolName": tool_name,
+                                "args": {"thought": item.get("thought", "")},
+                                "status": "done",
+                            },
+                        },
+                        separators=(",", ":"),
+                    )
+                )
+    return ("\n".join(lines) + "\n").encode() if len(lines) > 1 else None
+
+
+def find_trae_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> Iterator[Session]:
+    """Yield a Session per Trae session decoded from workspaceStorage state.vscdbs.
+
+    ``home.path`` is the Trae data dir (holds ``User/workspaceStorage/``). Each
+    session is materialized to ``<cache_root>/<home-label>/<session-id>.jsonl``.
+    The cache is only rewritten when the source db is newer than it.
+    """
+    ws_root = home.path / "User" / "workspaceStorage"
+    if not ws_root.is_dir():
+        logger.debug("trae: no workspaceStorage under %s", home.path)
+        return
+    root = cache_root or trae_cache_root()
+    try:
+        ws_dirs = sorted(p for p in ws_root.iterdir() if p.is_dir())
+    except OSError as exc:
+        logger.debug("trae: cannot list %s: %s", ws_root, exc)
+        return
+
+    for ws_dir in ws_dirs:
+        db_path = ws_dir / "state.vscdb"
+        try:
+            db_stat = db_path.stat()
+        except OSError:
+            continue
+        db_mtime = db_stat.st_mtime
+        workspace_path = _trae_workspace_path(ws_dir)
+        ws_label = _safe_component(ws_dir.name, "workspace")
+        out_dir = root / home.label / ws_label
+        stamp_path = out_dir / ".stamp"
+        db_stamp = f"{int(db_mtime)}:{db_stat.st_size}"
+
+        # Warm cache: the stamp records which db version the cached NDJSON came
+        # from AND which files it produced, so an unchanged db is never decoded
+        # again. Reading the db first (the old order) copied and decoded every
+        # workspace on every run, which is what made the "incremental" build
+        # quadratic in workspace count — and most workspaces never opened the
+        # agent panel, so a stamp that was only written when sessions existed
+        # never covered them.
+        expected = _read_stamp(stamp_path, db_stamp)
+        if expected is not None:
+            cached = {p.name for p in out_dir.glob("*.jsonl")}
+            stale = cached - expected
+            if stale:
+                # Files this db version did not produce: a session that was
+                # deleted, or a rewrite that shrank the db. Left in place they
+                # make the set comparison below fail on every run, so the
+                # workspace is decoded again forever.
+                for name in stale:
+                    with contextlib.suppress(OSError):
+                        (out_dir / name).unlink()
+                cached -= stale
+            if cached == expected:
+                for name in sorted(cached):
+                    abs_path = out_dir / name
+                    try:
+                        st = abs_path.stat()
+                    except OSError:
+                        continue
+                    yield Session(
+                        agent=AgentKind.TRAE,
+                        home_label=home.label,
+                        abs_path=abs_path,
+                        rel_path=Path(home.label) / ws_label / name,
+                        size_bytes=st.st_size,
+                        mtime=datetime.fromtimestamp(db_mtime, tz=UTC),
+                        cwd=Path(workspace_path) if workspace_path else None,
+                        secret_findings=[],
+                    )
+                continue
+
+        sessions = _trae_read_blob(db_path)
+        if sessions is None:
+            # Unreadable (locked, hot, or a shape we do not recognise) is not
+            # the same as "this workspace has no sessions". Stamping it would
+            # hide those sessions until the db changes again.
+            logger.debug("trae: could not read %s; leaving it unstamped", db_path)
+            continue
+        produced: list[str] = []
+        failed = False
+        for session in sessions:
+            session_id = _safe_component(session.get("sessionId"), "session")
+            rel = Path(home.label) / ws_label / f"{session_id}.jsonl"
+            abs_path = root / rel
+            fresh = False
+            with contextlib.suppress(OSError):
+                fresh = abs_path.stat().st_mtime >= db_mtime
+            if not fresh:
+                data = _trae_synthesize(session, workspace_path)
+                if data is None:
+                    continue
+                _write_private(abs_path, data)
+                # `_write_private` swallows its own errors, and a previous
+                # copy of the file is still there when it does: "a file
+                # exists" proves nothing. The bytes are deterministic for a
+                # given db, so a size mismatch means this write did not land.
+                try:
+                    wrote = abs_path.stat().st_size == len(data)
+                except OSError:
+                    wrote = False
+                if not wrote:
+                    # Skip this session, keep the rest of the workspace, and
+                    # suppress the stamp below so it is retried next run.
+                    failed = True
+                    continue
+            produced.append(abs_path.name)
+            try:
+                st = abs_path.stat()
+            except OSError:
+                continue
+            yield Session(
+                agent=AgentKind.TRAE,
+                home_label=home.label,
+                abs_path=abs_path,
+                rel_path=rel,
+                size_bytes=st.st_size,
+                mtime=datetime.fromtimestamp(db_mtime, tz=UTC),
+                cwd=Path(workspace_path) if workspace_path else None,
+                secret_findings=[],
+            )
+        if failed:
+            continue
+        _write_stamp(stamp_path, db_stamp, produced)

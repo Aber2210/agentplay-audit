@@ -1,0 +1,19 @@
+{
+  "id": "conv-fixture",
+  "summary": "Fix the parser",
+  "model": "claude-sonnet",
+  "created_at": "2026-07-17T09:00:00Z",
+  "updated_at": "2026-07-17T09:10:00Z",
+  "messages": [
+    {"role": "user", "content": [{"type": "text", "text": "Fix it"}]},
+    {
+      "role": "assistant",
+      "content": [
+        {"type": "text", "text": "Reading the file."},
+        {"type": "tool_use", "id": "t9", "name": "read_file", "input": {"path": "x.py"}}
+      ]
+    },
+    {"role": "tool", "content": {"tool_call_id": "t9", "type": "tool_result", "output": "body"}},
+    {"role": "assistant", "content": [{"type": "text", "text": "Done"}]}
+  ]
+}

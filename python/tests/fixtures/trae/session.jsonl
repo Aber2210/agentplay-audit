@@ -1,0 +1,6 @@
+{"type":"trae_session","id":"session-fixture","createdAt":"2026-08-01T10:00:00+00:00","updatedAt":"2026-08-01T10:05:00+00:00","workspacePath":"d:/work/app"}
+{"timestamp":"2026-08-01T10:00:00+00:00","payload":{"type":"user","content":"搭一个 React 项目"}}
+{"timestamp":"2026-08-01T10:01:00+00:00","payload":{"type":"tool_call","toolName":"create_file","args":{"thought":"创建 package.json"},"status":"done"}}
+{"timestamp":"2026-08-01T10:01:00+00:00","payload":{"type":"tool_call","toolName":"create_file","args":{"thought":"创建 package.json"},"status":"done"}}
+{"timestamp":"2026-08-01T10:02:00+00:00","payload":{"type":"assistant","content":"项目已创建"}}
+{"timestamp":"2026-08-01T10:03:00+00:00","payload":{"type":"tool_call","toolName":"finish","args":{"thought":"done"},"status":"done"}}
