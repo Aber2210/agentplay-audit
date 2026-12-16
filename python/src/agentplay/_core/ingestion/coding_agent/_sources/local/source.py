@@ -1618,8 +1618,9 @@ class LocalSource:
             zed_files = [
                 p
                 for sub in ("conversations", "threads")
+                if (home / sub).is_dir()
                 for p in (home / sub).rglob("*.json")
-                if (home / sub).is_dir() and p.is_file()
+                if p.is_file()
             ]
             for session_file in zed_files:
                 ref = self._index_zed_file(session_file, home=home)

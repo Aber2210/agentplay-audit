@@ -270,19 +270,24 @@ class Store:
             return index
         rebuilt, _ = self._scan_maps(candidates)
         added = {sid: row for sid, row in rebuilt.items() if sid not in index}
+        if not added:
+            return index
+        by_key: dict[str, list[str]] = {}
+        for existing_sid, existing_row in index.items():
+            if isinstance(existing_row, dict) and isinstance(existing_row.get("key"), str):
+                by_key.setdefault(existing_row["key"], []).append(existing_sid)
         for sid, row in added.items():
-            for other, old_row in list(index.items()):
-                if other != sid and isinstance(old_row, dict) and old_row.get("key") == row.get("key"):
+            key = row.get("key")
+            for other in by_key.get(key, []) if isinstance(key, str) else []:
+                if other != sid:
                     # Same file, two ids (hand-edited or foreign index): keep the id the
                     # map itself carries, or the session shows up twice and `put` never
                     # heals it (N-01).
-                    index.pop(other)
+                    index.pop(other, None)
                     print(
                         f"agentplay: dropped duplicate row {other} that pointed at the same map",
                         file=sys.stderr,
                     )
-        if not added:
-            return index
         index.update(added)
         print(f"agentplay: re-added {len(added)} map(s) that had no index row", file=sys.stderr)
         self._index = index

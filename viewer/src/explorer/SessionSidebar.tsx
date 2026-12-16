@@ -38,6 +38,7 @@ import {
   type TouchedGroup,
 } from '@/core/sessionLayout';
 import { TOUCH_COLOR } from '@/core/eventColors';
+import { DetailRows } from './SidePanels';
 
 const SIDEBAR_TAB_LABEL: Record<SidebarTab, string> = {
   errors: 'Errors',
@@ -717,16 +718,7 @@ export function SubagentFacts({
       'Spawned in',
       `${taskNoun(tasks).one.toLowerCase()} ${sub.parentTask}${parent ? ` · ${parent}` : ''}`,
     ]);
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 ds-text-body-xs-medium">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-ds-text-subtle">{k}</dt>
-          <dd className="text-right font-mono text-ds-text-darker">{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+  return <DetailRows rows={rows} />;
 }
 
 /** Inspector (right column) body for an open subagent. */

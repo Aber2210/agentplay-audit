@@ -30,7 +30,6 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     safe_parse_dt,
@@ -38,8 +37,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
-    arg_digest,
-    file_path_attribute,
+    build_tool_span,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -229,40 +227,11 @@ def parse_qoder(
     return trace, all_spans
 
 
+
 def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
-    raw_name = (call or {}).get("name")
-    raw_name = raw_name if isinstance(raw_name, str) and raw_name else "unknown"
-    tool_name = _TOOL_ALIASES.get(raw_name, raw_name)
-
-    args = (call or {}).get("input", {})
-    if not isinstance(args, dict):
-        args = {"input": args}
-    input_value = args if isinstance(args, str) else json.dumps(args)
-
-    output_value = (result or {}).get("output", "")
-    if not isinstance(output_value, str):
-        output_value = json.dumps(output_value)
-    is_error = bool((result or {}).get("is_error"))
-
-    call_id = (call or {}).get("id") or f"{turn_id}:{start.isoformat()}:{arg_digest(input_value)}"
-    return SpanData(
-        span_id=f"{trace_id}:tool:{call_id}",
-        trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
-        start_time=start,
-        end_time=end,
-        attributes={
-            "tool.name": tool_name,
-            "code.edit_evidence": extract_edit_evidence(
-                tool_name, input_value, successful=result is not None and not is_error
-            ),
-            "input.value": input_value[:TRUNCATE],
-            "output.value": output_value[:TRUNCATE],
-            **file_path_attribute(args),
-        },
+    """Thin alias wrapper: the span skeleton lives in `_common.build_tool_span`."""
+    return build_tool_span(
+        trace_id, turn_id, call, result, start, end, aliases=_TOOL_ALIASES
     )
 
 

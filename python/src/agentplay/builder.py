@@ -2068,19 +2068,38 @@ class MapBuilder:
                 pr["seq"] = ev_ref["seq"]
                 kept.append(pr)
         self.prs_created = kept
+        by_agent: dict[str, list[dict[str, Any]]] = {}
+        kind_counts: dict[str, int] = {}
+        action_counts: dict[tuple[str, Any], int] = {}
+        outcomes_by_number: dict[Any, list[dict[str, Any]]] = {}
+        for e in evs:
+            by_agent.setdefault(e["agent"], []).append(e)
+            kind = e["kind"]
+            kind_counts[kind] = kind_counts.get(kind, 0) + 1
+            if kind in ("ticket", "skill_write"):
+                action_counts[(kind, e.get("action"))] = action_counts.get((kind, e.get("action")), 0) + 1
+            if kind in ("pr_merge", "pr_close"):
+                outcomes_by_number.setdefault(e.get("number"), []).append(e)
         for a in self.agents:
-            mine = [e for e in evs if e["agent"] == a["id"]]
+            mine = by_agent.get(a["id"])
             if not mine:
                 continue
+            calls = requests = tokens = 0
+            cost_total = 0.0
+            for e in mine:
+                if e["kind"] not in _NON_CALL_KINDS:
+                    calls += 1
+                if e["kind"] == "llm":
+                    requests += 1
+                tokens += e.get("in", 0) + e.get("cw", 0) + e.get("cr", 0) + e.get("out", 0)
+                cost_total += e.get("cost", 0.0)
             a.update(
                 start=mine[0]["t"],
                 end=mine[-1]["t"],
-                calls=sum(1 for e in mine if e["kind"] not in _NON_CALL_KINDS),
-                requests=sum(1 for e in mine if e["kind"] == "llm"),
-                tokens=sum(
-                    e.get("in", 0) + e.get("cw", 0) + e.get("cr", 0) + e.get("out", 0) for e in mine
-                ),
-                cost=round(sum(e.get("cost", 0.0) for e in mine), 4),
+                calls=calls,
+                requests=requests,
+                tokens=tokens,
+                cost=round(cost_total, 4),
                 outcome=classify_outcome(mine, self.last_agent_text.get(a["id"], "")),
             )
         agents = [a for a in self.agents if "start" in a]
@@ -2089,9 +2108,7 @@ class MapBuilder:
         created_numbers = [pr["number"] for pr in prs]
         for pr in prs:
             pr["state"] = "open"
-            for e in evs:
-                if e["kind"] not in ("pr_merge", "pr_close") or e.get("number") != pr["number"]:
-                    continue
+            for e in outcomes_by_number.get(pr["number"], []):
                 if e.get("repo"):
                     if str(e["repo"]).lower() != str(pr["repo"]).lower():
                         continue  # same number in another repo: not this PR
@@ -2099,11 +2116,6 @@ class MapBuilder:
                     continue  # a repo-less outcome is only attributable when unambiguous
                 pr["state"] = "merged" if e["kind"] == "pr_merge" else "closed"
         users = [e for e in evs if e["kind"] == "user" and e["agent"] == "main"]
-
-        def _n(kind: str, **match: Any) -> int:
-            return sum(
-                1 for e in evs if e["kind"] == kind and all(e.get(k) == v for k, v in match.items())
-            )
 
         doc = {
             "schema": SCHEMA,
@@ -2131,16 +2143,16 @@ class MapBuilder:
                 "filesDeleted": sum(1 for f in self.files.values() if f.get("op") == "delete"),
                 **_signal_totals(evs),
                 "tasks": len(tasks),
-                "commits": _n("commit"),
-                "prsMerged": _n("pr_merge"),
-                "prsClosed": _n("pr_close"),
-                "prComments": _n("pr_comment"),
-                "ticketsCreated": _n("ticket", action="create"),
-                "ticketsUpdated": _n("ticket", action="update"),
-                "artifacts": _n("artifact"),
-                "skillsCreated": _n("skill_write", action="create"),
-                "skillsUpdated": _n("skill_write", action="update"),
-                "modelSwitches": _n("model_switch"),
+                "commits": kind_counts.get("commit", 0),
+                "prsMerged": kind_counts.get("pr_merge", 0),
+                "prsClosed": kind_counts.get("pr_close", 0),
+                "prComments": kind_counts.get("pr_comment", 0),
+                "ticketsCreated": action_counts.get(("ticket", "create"), 0),
+                "ticketsUpdated": action_counts.get(("ticket", "update"), 0),
+                "artifacts": kind_counts.get("artifact", 0),
+                "skillsCreated": action_counts.get(("skill_write", "create"), 0),
+                "skillsUpdated": action_counts.get(("skill_write", "update"), 0),
+                "modelSwitches": kind_counts.get("model_switch", 0),
                 "promptChars": sum(int(e.get("chars") or 0) for e in users),
                 "promptImages": sum(int(e.get("images") or 0) for e in users),
                 "promptUrls": sum(int(e.get("urls") or 0) for e in users),

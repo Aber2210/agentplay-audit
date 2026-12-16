@@ -580,7 +580,7 @@ function OutcomeLine({ map }: { map: SessionMap }) {
   );
 }
 
-function DetailRows({ rows }: { rows: [string, string][] }) {
+export function DetailRows({ rows }: { rows: [string, string][] }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 ds-text-body-xs-medium">
       {rows.map(([k, v]) => (
