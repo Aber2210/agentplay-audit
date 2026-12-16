@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .prompt_images import Unavailable
+from .prompt_images import Unavailable, stat_or_gone, unavailable_not_found
 
 MAX_CHARS = 4000
 """Longest message or command returned, in characters."""
@@ -29,16 +29,8 @@ MAX_CHARS = 4000
 _HOOK_ERRORS = ("hook_blocking_error", "hook_non_blocking_error")
 
 def _not_found() -> Unavailable:
-    return Unavailable(404, "not_found", "We couldn't find that hook failure.")
+    return unavailable_not_found("hook failure")
 
-def _gone() -> Unavailable:
-    return Unavailable(410, "gone", "The transcript for this session is no longer on this machine.")
-
-def _stat(path: str) -> os.stat_result:
-    try:
-        return os.stat(path)
-    except FileNotFoundError:
-        raise _gone() from None
 
 def _hook_attachment(rec: Any) -> dict[str, Any] | None:
     att = rec.get("attachment") if isinstance(rec, dict) else None
@@ -99,7 +91,7 @@ def read_hook_detail(path: str, uuid: str) -> tuple[str | None, str | None]:
         Unavailable: 410 if the transcript is gone; 404 if no hook error record
             has that uuid.
     """
-    _stat(path)
+    stat_or_gone(path)
     for f in _transcripts(path):
         try:
             st = os.stat(f)

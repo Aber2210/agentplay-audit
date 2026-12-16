@@ -46,12 +46,23 @@ class Unavailable(Exception):
         self.message = message
 
 
-def _not_found() -> Unavailable:
-    return Unavailable(404, "not_found", "We couldn't find that image.")
+def unavailable_not_found(what: str = "image") -> Unavailable:
+    return Unavailable(404, "not_found", f"We couldn't find that {what}.")
 
 
-def _gone() -> Unavailable:
+def transcript_gone() -> Unavailable:
     return Unavailable(410, "gone", "The transcript for this session is no longer on this machine.")
+
+
+def stat_or_gone(path: str) -> os.stat_result:
+    try:
+        return os.stat(path)
+    except FileNotFoundError:
+        raise transcript_gone() from None
+
+
+def _not_found() -> Unavailable:
+    return unavailable_not_found("image")
 
 
 def _invalid() -> Unavailable:
@@ -123,13 +134,6 @@ def _paste_ids(rec: dict[str, Any], count: int) -> list[int | None]:
     return [None] * count
 
 
-def _stat(path: str) -> os.stat_result:
-    try:
-        return os.stat(path)
-    except FileNotFoundError:
-        raise _gone() from None
-
-
 @functools.lru_cache(maxsize=16)
 def _scan(path: str, mtime_ns: int, size: int) -> tuple[_Turn, ...]:
     """Metadata for every turn with an image block. Holds no image data.
@@ -161,11 +165,11 @@ def _scan(path: str, mtime_ns: int, size: int) -> tuple[_Turn, ...]:
 
 
 def _scan_file(path: str) -> tuple[_Turn, ...]:
-    st = _stat(path)
+    st = stat_or_gone(path)
     try:
         return _scan(path, st.st_mtime_ns, st.st_size)
     except FileNotFoundError:
-        raise _gone() from None
+        raise transcript_gone() from None
     except OSError:
         raise _not_found() from None
 
@@ -212,7 +216,7 @@ def read_image(path: str, turn: int, index: int) -> tuple[str, bytes]:
         with open(path, encoding="utf-8", errors="replace") as fh:
             line = next(itertools.islice(fh, entry.line, None), "")
     except FileNotFoundError:
-        raise _gone() from None
+        raise transcript_gone() from None
     except OSError:
         raise _not_found() from None
     try:
