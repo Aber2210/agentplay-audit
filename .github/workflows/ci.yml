@@ -1,0 +1,98 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python-and-viewer:
+    name: lint + test + build (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python env
+        working-directory: python
+        run: uv sync --frozen --extra dev
+
+      - name: Ruff
+        working-directory: python
+        run: uv run --frozen --no-sync ruff check src tests
+
+      - name: Pytest
+        working-directory: python
+        run: uv run --frozen --no-sync pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Install viewer deps
+        working-directory: viewer
+        run: pnpm install --frozen-lockfile
+
+      - name: Viewer typecheck
+        working-directory: viewer
+        run: pnpm run typecheck
+
+      - name: Viewer tests
+        working-directory: viewer
+        run: pnpm test
+
+      - name: Build viewer and bundle into the python package
+        run: |
+          (cd viewer && pnpm run build)
+          rm -rf python/src/agentplay/viewer
+          cp -r viewer/dist python/src/agentplay/viewer
+          diff -r viewer/dist python/src/agentplay/viewer
+
+      - name: Clean-tree guard
+        run: python3 scripts/check_clean.py
+
+      - name: CLI smoke
+        run: |
+          cd python && uv run --frozen --no-sync agentplay --version
+
+  windows:
+    name: lint + test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python env
+        working-directory: python
+        run: uv sync --frozen --extra dev
+
+      - name: Ruff
+        working-directory: python
+        run: uv run --frozen --no-sync ruff check src tests
+
+      - name: Pytest
+        working-directory: python
+        run: uv run --frozen --no-sync pytest -q
+
+      - name: Clean-tree guard
+        run: python scripts/check_clean.py
