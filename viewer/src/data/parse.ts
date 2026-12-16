@@ -20,8 +20,20 @@ export function dedupeSessions<T extends { sessionId: string }>(
 
 const isGzip = (b: Uint8Array) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 
-/** Inflate gzip bytes with the browser's own `DecompressionStream`. */
-export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
+/** Caps mirroring the CLI's import limits (`cli.py`), so a dropped file or a
+ * gzip bomb cannot exhaust the tab's memory. */
+export const MAX_IMPORT_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_IMPORT_DOC_BYTES = 256 * 1024 * 1024;
+
+const tooLarge = () =>
+  new SessionExplorerError('map is too large to open', 'too_large');
+
+/** Inflate gzip bytes with the browser's own `DecompressionStream`.
+ * Aborts as soon as the decompressed output passes `maxBytes`. */
+export async function gunzip(
+  bytes: Uint8Array,
+  maxBytes = MAX_IMPORT_DOC_BYTES
+): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new SessionExplorerError(
       'gzip is not supported by this browser',
@@ -31,12 +43,47 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   const stream = new Response(bytes as BodyInit).body!.pipeThrough(
     new DecompressionStream('gzip')
   );
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+export interface ParseLimits {
+  maxFileBytes?: number;
+  maxDocBytes?: number;
 }
 
 /** Bytes (plain or gzipped JSON) to a validated map document. */
-export async function parseMapBytes(bytes: Uint8Array): Promise<SessionMap> {
-  const raw = isGzip(bytes) ? await gunzip(bytes) : bytes;
+export async function parseMapBytes(
+  bytes: Uint8Array,
+  limits: ParseLimits = {}
+): Promise<SessionMap> {
+  const maxFile = limits.maxFileBytes ?? MAX_IMPORT_FILE_BYTES;
+  const maxDoc = limits.maxDocBytes ?? MAX_IMPORT_DOC_BYTES;
+  if (bytes.byteLength > maxFile) throw tooLarge();
+  const raw = isGzip(bytes) ? await gunzip(bytes, maxDoc) : bytes;
+  if (raw.byteLength > maxDoc) throw tooLarge();
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder().decode(raw));

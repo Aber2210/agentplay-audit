@@ -12,7 +12,8 @@ import {
   agentLabel,
   catLabel,
   clockAt,
-  countersAt,
+  buildCountersIndex,
+  countersAtIndex,
   describeEvent,
   errClassLabel,
   errClassOf,
@@ -844,7 +845,8 @@ function CountersCard({
   p: number;
   ctxNow: number;
 }) {
-  const c = useMemo(() => countersAt(map.events, p), [map.events, p]);
+  const counters = useMemo(() => buildCountersIndex(map.events), [map.events]);
+  const c = useMemo(() => countersAtIndex(counters, p), [counters, p]);
   const pct = map.events.length
     ? Math.round((100 * (p + 1)) / map.events.length)
     : 0;

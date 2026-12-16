@@ -473,6 +473,96 @@ def _workbuddy_turn_titles(path: str, limit: int = _TASK_TITLE_MAX) -> list[str 
     return titles or None
 
 
+def _claude_head_titles(path: str) -> tuple[str | None, list[str | None] | None]:
+    """Title and task labels for a Claude Code JSONL, in one pass over its head.
+
+    Reads at most 4001 lines once: the title rules and the positional task
+    labels share the parse instead of opening and decoding the file twice.
+    """
+    title: str | None = None
+    first_prompt: str | None = None
+    turns: list[tuple[float, str]] = []
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for i, line in enumerate(islice(fh, 4001)):
+            if i > 4000:
+                break
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            kind = rec.get("type")
+            if title is None and kind in ("ai-title", "summary"):
+                t = _clean_title(rec.get("title") or rec.get("summary") or "")
+                if t:
+                    title = t
+            if first_prompt is None and kind == "user" and not rec.get("isMeta"):
+                msg = rec.get("message") or {}
+                content = msg.get("content")
+                if isinstance(content, list):
+                    content = " ".join(
+                        b["text"] for b in content
+                        if isinstance(b, dict) and b.get("type") == "text"
+                        and isinstance(b.get("text"), str)
+                    )
+                if isinstance(content, str):
+                    first_prompt = _clean_title(content)
+            text = builder.user_turn_text(rec)
+            if text is not None:
+                turns.append((builder._parse_ts(rec.get("timestamp")) or 0.0, text))
+    turns.sort(key=lambda t: t[0])
+    task_titles = [_clean_title(text, _TASK_TITLE_MAX) for _, text in turns] or None
+    return (title if title is not None else first_prompt), task_titles
+
+
+def local_titles(c: Candidate, source: Any | None = None) -> tuple[str | None, list[str | None] | None]:
+    """``(title, task_titles)`` for one session, reading its transcript once.
+
+    Shows one code path for both values so a new session pays for a single
+    head scan (Claude Code / WorkBuddy) or a single cached span lookup, instead
+    of separate `local_title` and `local_task_titles` passes. Titles live only
+    in the local index and never enter a map document.
+    """
+    with captured():
+        if c.agent == "claude-code" and c.path.endswith(".jsonl"):
+            return _claude_head_titles(c.path)
+        if c.agent == "workbuddy" and c.path.endswith(".jsonl"):
+            # Read the raw message: the turn's `input.value` is truncated before
+            # the `<user_query>` block that carries the prompt.
+            tasks = _workbuddy_turn_titles(c.path)
+            title = next((t for t in tasks if t), None) if tasks else None
+            if title:
+                return title, tasks
+            return _title_from_spans(c, source), tasks
+        title = _title_from_spans(c, source)
+        tasks = None
+        if source is not None:
+            # `build_map_from_spans` emits a user event only for a turn that carries
+            # a prompt, so a turn without one takes no slot here either.
+            prompts = [
+                s.attributes.get("input.value")
+                for s in source.get_spans_by_session(c.session_id)
+                if str(getattr(s, "name", "")).startswith("Turn ")
+            ]
+            prompts = [p for p in prompts if p]
+            if prompts:
+                tasks = [_clean_title(str(p), _TASK_TITLE_MAX) for p in prompts]
+        return title, tasks
+
+
+def _title_from_spans(c: Candidate, source: Any | None) -> str | None:
+    """First clean Turn prompt from the source's spans (None without a source)."""
+    if source is None:
+        return None
+    for s in source.get_spans_by_session(c.session_id):
+        if str(getattr(s, "name", "")).startswith("Turn "):
+            t = _clean_title(s.attributes.get("input.value") or "")
+            if t:
+                return t
+    return None
+
+
 def local_title(c: Candidate, source: Any | None = None) -> str | None:
     """A human title for the local session list: Claude Code's own ``ai-title`` /
     ``summary`` record when present, else the first real user prompt.
@@ -480,63 +570,11 @@ def local_title(c: Candidate, source: Any | None = None) -> str | None:
     Titles live only in the local index on this machine. They are never written
     into a map document, which stays free of prompt text by contract.
     """
-    with captured():
-        if c.agent == "claude-code" and c.path.endswith(".jsonl"):
-            first_prompt = None
-            with open(c.path, encoding="utf-8", errors="replace") as fh:
-                for i, line in enumerate(fh):
-                    if i > 4000:
-                        break
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(rec, dict):
-                        continue
-                    kind = rec.get("type")
-                    if kind in ("ai-title", "summary"):
-                        t = _clean_title(rec.get("title") or rec.get("summary") or "")
-                        if t:
-                            return t
-                    if first_prompt is None and kind == "user" and not rec.get("isMeta"):
-                        msg = rec.get("message") or {}
-                        content = msg.get("content")
-                        if isinstance(content, list):
-                            content = " ".join(
-                                b["text"] for b in content
-                                if isinstance(b, dict) and b.get("type") == "text"
-                                and isinstance(b.get("text"), str)
-                            )
-                        if isinstance(content, str):
-                            first_prompt = _clean_title(content)
-            return first_prompt
-        if c.agent == "workbuddy" and c.path.endswith(".jsonl"):
-            # Read the raw message: the turn's `input.value` is truncated before
-            # the `<user_query>` block that carries the prompt.
-            title = _first_workbuddy_prompt(c.path)
-            if title:
-                return title
-        if source is not None:
-            for s in source.get_spans_by_session(c.session_id):
-                if s.name.startswith("Turn "):
-                    t = _clean_title(s.attributes.get("input.value") or "")
-                    if t:
-                        return t
-    return None
+    return local_titles(c, source)[0]
 
 
 def local_task_titles(c: Candidate, source: Any | None = None) -> list[str | None] | None:
     """One short label per user turn, for the task list, in turn order.
-
-    A task window starts at a user turn, so the turn's own prompt is the only
-    thing on the machine that says what the task was. Without this every task
-    renders as "Task 3", which is why the task list cannot be used to pick what
-    to review.
-
-    Same contract as :func:`local_title`, and the same ``--no-titles`` switch:
-    these live only in the local index on this machine and are merged into a map
-    when it is *served*, never when it is built or exported. A map document on
-    disk stays free of prompt text, so ``agentplay export`` is unaffected.
 
     The list is positional: a task is labelled by its ``firstTurn``, which counts
     the ``user`` events the builder emitted. So this walks records with the
@@ -546,26 +584,4 @@ def local_task_titles(c: Candidate, source: Any | None = None) -> list[str | Non
     entry may still be ``None`` when the prompt cleans down to nothing; that
     leaves the task unlabelled without moving its neighbours.
     """
-    with captured():
-        if c.agent == "claude-code" and c.path.endswith(".jsonl"):
-            with open(c.path, encoding="utf-8", errors="replace") as fh:
-                turns = builder.user_turns(islice(fh, 4001))
-            return [_clean_title(text, _TASK_TITLE_MAX) for _, _, text in turns] or None
-        if c.agent == "workbuddy" and c.path.endswith(".jsonl"):
-            # Same positional rule, but read from the raw records: the turn's
-            # truncated `input.value` hides the `<user_query>` block.
-            return _workbuddy_turn_titles(c.path)
-        if source is not None:
-            # `build_map_from_spans` emits a user event only for a turn that carries
-            # a prompt, so a turn without one takes no slot here either.
-            prompts = [
-                s.attributes.get("input.value")
-                for s in source.get_spans_by_session(c.session_id)
-                if s.name.startswith("Turn ")
-            ]
-            prompts = [p for p in prompts if p]
-            if prompts:
-                return [_clean_title(str(p), _TASK_TITLE_MAX) for p in prompts]
-    return None
-
-
+    return local_titles(c, source)[1]

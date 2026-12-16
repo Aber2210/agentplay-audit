@@ -365,3 +365,68 @@ def test_static_assets_cache_immutable_and_html_revalidates(tmp_path, monkeypatc
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ---------------------------------------------------------------- store concurrency
+
+
+def test_save_index_merges_rows_written_by_another_store(tmp_path) -> None:
+    base = tmp_path / "store"
+    a, b = Store(base), Store(base)
+    assert a.index == {} and b.index == {}  # both loaded before either save
+    a.put({"session": {"id": "s-a"}}, {"sessionId": "s-a"})
+    a.save_index()
+    b.put({"session": {"id": "s-b"}}, {"sessionId": "s-b"})
+    b.save_index()
+    assert set(Store(base).index) == {"s-a", "s-b"}
+
+
+def test_concurrent_saves_from_separate_stores_keep_every_row(tmp_path) -> None:
+    base = tmp_path / "store"
+    n = 8
+    stores = [Store(base) for _ in range(n)]
+    for st in stores:
+        assert st.index == {}
+    for i, st in enumerate(stores):
+        st.put({"session": {"id": f"s-{i}"}}, {"sessionId": f"s-{i}"})
+    barrier = threading.Barrier(n)
+    errors: list[BaseException] = []
+
+    def save(st: Store) -> None:
+        try:
+            barrier.wait(timeout=5)
+            st.save_index()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=save, args=(st,)) for st in stores]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert not errors
+    assert set(Store(base).index) == {f"s-{i}" for i in range(n)}
+
+
+def test_lazy_index_load_is_safe_under_concurrent_threads(tmp_path) -> None:
+    base = tmp_path / "store"
+    seed = Store(base)
+    seed.put({"session": {"id": "s1"}}, {"sessionId": "s1"})
+    seed.save_index()
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            for _ in range(25):
+                st = Store(base)
+                st._index = None  # force the lazy load path repeatedly
+                assert "s1" in st.index
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert not errors

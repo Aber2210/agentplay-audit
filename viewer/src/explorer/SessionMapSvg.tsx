@@ -8,7 +8,7 @@ import {
   leafCount,
   litSet,
   nextTouchOf,
-  stateAt,
+  createStateWalker,
   touchesOfFile,
   type NodeRef,
   type NodeState,
@@ -239,7 +239,8 @@ export function SessionMapSvg({
   // last event instead of the live playhead; playing still animates the
   // reveal from `p` as before.
   const stP = !playing && narrowsView(selected) ? focusRefs.length - 1 : p;
-  const st = useMemo(() => stateAt(focusRefs, stP), [focusRefs, stP]);
+  const stateWalker = useMemo(() => createStateWalker(focusRefs), [focusRefs]);
+  const st = useMemo(() => stateWalker.at(stP), [stateWalker, stP]);
   // Also on stP, not the live p: `active` gates label visibility below
   // (line ~464) regardless of playing state, so a paused, narrowed view
   // needs it walking back from the full session too, or the dots light up

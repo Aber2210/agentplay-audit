@@ -13,12 +13,15 @@ changed since the stored build (or ``--rebuild`` is passed).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -28,6 +31,68 @@ INDEX_VERSION = 1
 
 def root() -> Path:
     return Path(os.environ.get("AGENTPLAY_HOME") or Path.home() / ".agentplay")
+
+
+# Serializes index writers inside one process (file locks are not reliable for
+# two handles of the same process on Windows); the OS file lock below covers
+# other processes.
+_PROCESS_INDEX_LOCK = threading.RLock()
+_LOCK_TIMEOUT_S = 10.0
+
+
+def _try_lock(fh: Any) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(fh: Any) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def _exclusive_index_lock(base: Path, timeout: float = _LOCK_TIMEOUT_S):
+    """Advisory lock over ``<base>/index.lock`` shared by every writer process.
+
+    A dedicated lock file rather than the index itself: the index is replaced
+    atomically (new inode) on every save, which would strand a lock on the old file.
+    """
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_path = base / "index.lock"
+    fh = open(lock_path, "a+b")  # noqa: SIM115 - held across the yield
+    locked = False
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _try_lock(fh)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise OSError(f"could not lock {lock_path} within {timeout}s") from None
+                time.sleep(0.05)
+        yield
+    finally:
+        try:
+            if locked:
+                _unlock(fh)
+        finally:
+            fh.close()
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -80,6 +145,8 @@ class Store:
         self.index_path = self.base / "index.json"
         self._index: dict[str, dict[str, Any]] | None = None
         self._index_stamp: tuple[int, int] | None = None
+        # Guards this instance's lazy load / rebuild / row updates.
+        self._lock = threading.RLock()
         # Set when the index file was unusable and the rows came from maps/.
         # Callers that report "you have no sessions" must not do so after a rebuild
         # that found nothing: empty index + non-empty maps/ is a data problem, not
@@ -90,34 +157,35 @@ class Store:
     # ------------------------------------------------------------------ index
     @property
     def index(self) -> dict[str, dict[str, Any]]:
-        index = self._index
-        if index is None:
-            repaired = False
-            try:
-                raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-                version = raw.get("version") if isinstance(raw, dict) else None
-                if version != INDEX_VERSION:
-                    # Unknown version is not "no sessions"; treat it as damage, or
-                    # every record silently disappears on the next read.
-                    raise ValueError(f"unknown index version {version!r}")
-                sessions = raw.get("sessions", {})
-                if not isinstance(sessions, dict):
-                    raise ValueError("index 'sessions' is not an object")
-                index, repaired = self._drop_bad_rows(sessions)
-                index, merged = self._drop_alias_rows(index)
-                repaired = repaired or merged
-            except FileNotFoundError:
-                index = self._recover_missing_index()
-            except (OSError, ValueError, AttributeError) as exc:
-                index = self._rebuild_index(exc)
-            else:
-                index = self._reconcile_orphans(index)
-            self._index = index
-            self._index_stamp = self._disk_stamp()
-            if repaired:
-                # Persist once, or a hand-edited row warns on every single run.
-                self._save_rebuilt()
-        return index
+        with self._lock:
+            index = self._index
+            if index is None:
+                repaired = False
+                try:
+                    raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+                    version = raw.get("version") if isinstance(raw, dict) else None
+                    if version != INDEX_VERSION:
+                        # Unknown version is not "no sessions"; treat it as damage, or
+                        # every record silently disappears on the next read.
+                        raise ValueError(f"unknown index version {version!r}")
+                    sessions = raw.get("sessions", {})
+                    if not isinstance(sessions, dict):
+                        raise ValueError("index 'sessions' is not an object")
+                    index, repaired = self._drop_bad_rows(sessions)
+                    index, merged = self._drop_alias_rows(index)
+                    repaired = repaired or merged
+                except FileNotFoundError:
+                    index = self._recover_missing_index()
+                except (OSError, ValueError, AttributeError) as exc:
+                    index = self._rebuild_index(exc)
+                else:
+                    index = self._reconcile_orphans(index)
+                self._index = index
+                self._index_stamp = self._disk_stamp()
+                if repaired:
+                    # Persist once, or a hand-edited row warns on every single run.
+                    self._save_rebuilt()
+            return index
 
     def _drop_bad_rows(self, sessions: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], bool]:
         """Drop index rows that are not objects instead of crashing on them.
@@ -218,6 +286,9 @@ class Store:
         index.update(added)
         print(f"agentplay: re-added {len(added)} map(s) that had no index row", file=sys.stderr)
         self._index = index
+        # The file we read is the baseline: nothing was merged into it by another
+        # writer, so this repair save must replace it rather than merge old rows.
+        self._index_stamp = self._disk_stamp()
         self._save_rebuilt()
         return index
 
@@ -253,6 +324,7 @@ class Store:
         self.index_recovered = True
         self.index_files_skipped = skipped
         self._index = rebuilt  # so save_index() persists exactly what we derived
+        self._index_stamp = self._disk_stamp()
         saved = self._save_rebuilt()
         what = f"{self.index_path.name} is missing" if missing else f"index unreadable ({exc})"
         where = f"; damaged file kept as {backup.name}" if backup else ""
@@ -313,16 +385,29 @@ class Store:
         self._index = rebuilt
         self.index_recovered = True
         self.index_files_skipped = skipped
-        self._save_rebuilt()
+        self._save_rebuilt(merge=False)
         dropped = [sid for sid in previous if sid not in rebuilt]
         return len(rebuilt), skipped, len(dropped)
 
-    def _save_rebuilt(self) -> bool:
+    def _save_rebuilt(self, *, merge: bool = True) -> bool:
         try:
-            self.save_index()
+            self.save_index(merge=merge)
         except OSError:
             return False
         return True
+
+    def _read_disk_rows(self) -> dict[str, dict[str, Any]]:
+        """Rows currently in ``index.json``, or ``{}`` when absent/unreadable/wrong version."""
+        try:
+            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, AttributeError):
+            return {}
+        if not isinstance(raw, dict) or raw.get("version") != INDEX_VERSION:
+            return {}
+        sessions = raw.get("sessions")
+        if not isinstance(sessions, dict):
+            return {}
+        return {sid: row for sid, row in sessions.items() if isinstance(sid, str) and isinstance(row, dict)}
 
     def _scan_maps(self, paths: list[Path] | None = None) -> tuple[dict[str, dict[str, Any]], int]:
         """Index rows for every readable map in `maps/`, plus an unreadable count.
@@ -382,18 +467,36 @@ class Store:
         before a single `save_index`, and reloading between them would discard
         every pending row.
         """
-        if self._index is None:
-            return False
-        stamp = self._disk_stamp()
-        if stamp is None or stamp == self._index_stamp:
-            return False
-        self._index = None
-        return True
+        with self._lock:
+            if self._index is None:
+                return False
+            stamp = self._disk_stamp()
+            if stamp is None or stamp == self._index_stamp:
+                return False
+            self._index = None
+            return True
 
-    def save_index(self) -> None:
-        body = json.dumps({"version": INDEX_VERSION, "sessions": self.index}, separators=(",", ":"))
-        _atomic_write(self.index_path, body.encode("utf-8"))
-        self._index_stamp = self._disk_stamp()
+    def save_index(self, *, merge: bool = True) -> None:
+        """Persist the index under a thread and cross-process lock.
+
+        ``merge`` keeps rows another process wrote since this store loaded: a
+        background scan and a concurrent ``agentplay build`` must not erase each
+        other's sessions. Rows are merged only when the file on disk actually
+        changed since this store last read/saved it — otherwise a repair that
+        deliberately dropped bad or alias rows would read them straight back in.
+        ``reindex`` passes ``merge=False`` because replacing the index is its purpose.
+        """
+        with self._lock, _PROCESS_INDEX_LOCK, _exclusive_index_lock(self.base):
+            index = self.index
+            if merge and self._index_stamp != self._disk_stamp():
+                disk = self._read_disk_rows()
+                added = {sid: row for sid, row in disk.items() if sid not in index}
+                if added:
+                    index.update(added)
+                    self._index = index
+            body = json.dumps({"version": INDEX_VERSION, "sessions": index}, separators=(",", ":"))
+            _atomic_write(self.index_path, body.encode("utf-8"))
+            self._index_stamp = self._disk_stamp()
 
     def is_fresh(
         self, session_id: str, source_mtime: float, built_with: str | None = None, path_mode: str | None = None
@@ -445,7 +548,8 @@ class Store:
         file is fine and the index lost it, so only the index changes. Rewriting the
         map would reset its provenance for nothing.
         """
-        self.index[session_id] = {**row, "key": map_key(session_id)}
+        with self._lock:
+            self.index[session_id] = {**row, "key": map_key(session_id)}
 
     def put(self, doc: dict[str, Any], row: dict[str, Any]) -> None:
         """Store one map document and its index row."""
@@ -454,9 +558,10 @@ class Store:
         # Resolve the index *before* the map lands: reading it afterwards would see
         # the file we are about to write and mistake a first-run store for one that
         # needs a rebuild from maps/.
-        index = self.index
-        _atomic_write(self.maps_dir / f"{key}.json", _canonical(doc))
-        index[sid] = {**row, "key": key}
+        with self._lock:
+            index = self.index
+            _atomic_write(self.maps_dir / f"{key}.json", _canonical(doc))
+            index[sid] = {**row, "key": key}
 
     def get(self, session_id: str) -> dict[str, Any] | None:
         row = self.index.get(session_id)

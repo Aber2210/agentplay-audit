@@ -46,7 +46,13 @@ DEFAULT_SIGNUP_URL = (
 TIMEOUT_S = 8
 # The only hosts an email may go to over https: a Google Apps Script web app
 # (which answers from googleusercontent after a redirect) or Entelligence.
-TRUSTED_HOSTS = ("script.google.com", "script.googleusercontent.com", "entelligence.ai")
+# Exact hosts only: a wildcard subdomain would widen the SSRF surface.
+TRUSTED_HOSTS = (
+    "script.google.com",
+    "script.googleusercontent.com",
+    "entelligence.ai",
+    "api.entelligence.ai",
+)
 # \ufeff too: JavaScript's \s matches it and Python's does not, and the signup
 # endpoint (docs/signup-endpoint.md) checks with this same pattern in JavaScript.
 _EMAIL = re.compile(r"^[^@\s\ufeff]{1,64}@[^@\s\ufeff]+\.[^@\s\ufeff]{2,}$")
@@ -62,7 +68,13 @@ def signup_url() -> str:
 
 
 def _trusted_https(parts: Any, host: str) -> bool:
-    return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in TRUSTED_HOSTS)
+    if parts.scheme != "https" or host not in TRUSTED_HOSTS:
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return port in (None, 443)
 
 
 def _local_http(parts: Any, host: str) -> bool:

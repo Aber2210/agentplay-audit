@@ -682,6 +682,47 @@ export function stateAt(refs: NodeRef[][], p: number): Map<string, NodeState> {
   return st;
 }
 
+
+/** Apply one event's node refs onto ``st`` (the shared step of `stateAt`). */
+function applyRefs(st: Map<string, NodeState>, refs: NodeRef[], i: number) {
+  for (const x of refs) {
+    let s = st.get(x.id);
+    if (!s) {
+      s = { lvl: 1, cnt: 0, first: i, last: i, err: 0 };
+      st.set(x.id, s);
+    }
+    s.cnt++;
+    s.last = i;
+    if (x.failed) s.err++;
+    const lvl = x.lvl ?? 2;
+    if (lvl > s.lvl) s.lvl = lvl;
+  }
+}
+
+/**
+ * Incremental playhead state: forward playback applies each event once, so a
+ * whole replay is O(n) instead of O(n^2). Seeking backwards resets and
+ * replays from the start, which is bounded by the same single pass.
+ * `at(p)` returns a fresh Map (a shallow view of the current nodes) so React
+ * memo consumers still see a new identity per playhead change.
+ */
+export function createStateWalker(refs: NodeRef[][]) {
+  let cursor = -1;
+  let cur = new Map<string, NodeState>();
+  return {
+    at(p: number): Map<string, NodeState> {
+      const upto = Math.min(p, refs.length - 1);
+      if (upto < cursor) {
+        cursor = -1;
+        cur = new Map();
+      }
+      for (let i = cursor + 1; i <= upto; i++) applyRefs(cur, refs[i], i);
+      cursor = Math.max(cursor, upto);
+      return new Map(cur);
+    },
+  };
+}
+
 /** The ~`limit` most recently touched distinct nodes at the playhead. These
  * get full colour and labels; everything touched earlier renders gray. */
 export function activeSet(
@@ -917,6 +958,114 @@ export function countersAt(
   c.filesRead = reads.size;
   c.filesEdited = edits.size;
   return c;
+}
+
+/** Prefix counters: entry i holds the playhead totals after events [0..i]. */
+export interface CountersIndex {
+  calls: Float64Array;
+  requests: Float64Array;
+  tokens: Float64Array;
+  cost: Float64Array;
+  errors: Float64Array;
+  mcp: Float64Array;
+  skills: Float64Array;
+  subagents: Float64Array;
+  filesRead: Float64Array;
+  filesEdited: Float64Array;
+}
+
+/**
+ * One pass over the events; `countersAtIndex` then reads any playhead in O(1).
+ * Matches `countersAt(events, p)` exactly, including the order of the cost sum.
+ */
+export function buildCountersIndex(events: SessionMapEvent[]): CountersIndex {
+  const n = events.length;
+  const idx: CountersIndex = {
+    calls: new Float64Array(n),
+    requests: new Float64Array(n),
+    tokens: new Float64Array(n),
+    cost: new Float64Array(n),
+    errors: new Float64Array(n),
+    mcp: new Float64Array(n),
+    skills: new Float64Array(n),
+    subagents: new Float64Array(n),
+    filesRead: new Float64Array(n),
+    filesEdited: new Float64Array(n),
+  };
+  const reads = new Set<number>();
+  const edits = new Set<number>();
+  let calls = 0;
+  let requests = 0;
+  let tokens = 0;
+  let cost = 0;
+  let errors = 0;
+  let mcp = 0;
+  let skills = 0;
+  let subagents = 0;
+  for (let i = 0; i < n; i++) {
+    const e = events[i];
+    if (e.err) errors++;
+    if (e.kind === 'llm') {
+      requests++;
+      tokens += llmTokens(e);
+      cost += e.cost ?? 0;
+    } else if (!NON_CALL.has(e.kind)) {
+      calls++;
+      if (e.kind === 'mcp') mcp++;
+      if (e.kind === 'skill') skills++;
+      if (e.kind === 'subagent') subagents++;
+      for (const t of e.targets ?? []) {
+        if (t.scope || t.file == null) continue;
+        if (t.touch === 'edit') edits.add(t.file);
+        else if (t.touch === 'read') reads.add(t.file);
+      }
+    }
+    idx.calls[i] = calls;
+    idx.requests[i] = requests;
+    idx.tokens[i] = tokens;
+    idx.cost[i] = cost;
+    idx.errors[i] = errors;
+    idx.mcp[i] = mcp;
+    idx.skills[i] = skills;
+    idx.subagents[i] = subagents;
+    idx.filesRead[i] = reads.size;
+    idx.filesEdited[i] = edits.size;
+  }
+  return idx;
+}
+
+/** O(1) playhead counters from a `buildCountersIndex` snapshot. */
+export function countersAtIndex(
+  idx: CountersIndex,
+  p: number
+): PlayheadCounters {
+  const i = Math.min(p, idx.calls.length - 1);
+  if (i < 0) {
+    return {
+      calls: 0,
+      requests: 0,
+      tokens: 0,
+      cost: 0,
+      errors: 0,
+      mcp: 0,
+      skills: 0,
+      subagents: 0,
+      filesRead: 0,
+      filesEdited: 0,
+    };
+  }
+  return {
+    calls: idx.calls[i],
+    requests: idx.requests[i],
+    tokens: idx.tokens[i],
+    cost: idx.cost[i],
+    errors: idx.errors[i],
+    mcp: idx.mcp[i],
+    skills: idx.skills[i],
+    subagents: idx.subagents[i],
+    filesRead: idx.filesRead[i],
+    filesEdited: idx.filesEdited[i],
+  };
 }
 
 // --- review (whole session) -------------------------------------------------

@@ -4,7 +4,12 @@ import type {
 } from '@/core/schema';
 import { SessionExplorerError } from './errors';
 import { listRows } from './memoryListing';
-import { fnv1a, parseMapBytes, rowFromMap } from './parse';
+import {
+  MAX_IMPORT_FILE_BYTES,
+  fnv1a,
+  parseMapBytes,
+  rowFromMap,
+} from './parse';
 import type { SessionMapSource } from './source';
 
 export interface OpenResult {
@@ -23,6 +28,7 @@ const REASON: Record<string, string> = {
   unsupported_schema: 'not an agentplay v1 document',
   invalid_file: 'not valid JSON',
   unsupported_file: 'gzip is not supported by this browser',
+  too_large: 'map is too large to open',
 };
 
 /**
@@ -44,6 +50,9 @@ export function fileSource(): FileSource {
       const out: OpenResult = { added: [], failed: [] };
       for (const f of files) {
         try {
+          if (f.size > MAX_IMPORT_FILE_BYTES) {
+            throw new SessionExplorerError('map is too large to open', 'too_large');
+          }
           const bytes = new Uint8Array(await f.arrayBuffer());
           const map = await parseMapBytes(bytes);
           const row = rowFromMap(map, {

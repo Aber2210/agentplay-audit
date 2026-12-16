@@ -303,8 +303,7 @@ def test_a_row_that_already_has_titles_is_not_re_read(env, monkeypatch):
     def _boom(*_a, **_k):
         raise AssertionError("a filled row must not be read from the transcript again")
 
-    monkeypatch.setattr(discover, "local_title", _boom)
-    monkeypatch.setattr(discover, "local_task_titles", _boom)
+    monkeypatch.setattr(discover, "local_titles", _boom)
 
     pipeline.build_all(agents={"claude-code"}, store=Store(env["sm"]))
     (row,) = Store(env["sm"]).rows()

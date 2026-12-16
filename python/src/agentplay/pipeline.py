@@ -125,14 +125,16 @@ def _sync_titles(store: Store, cand: discover.Candidate, source: Any, *, titles:
         row["sessionTitle"] = None
         row["taskTitles"] = None
         return True
-    changed = False
-    if row.get("sessionTitle") is None:
-        row["sessionTitle"] = discover.local_title(cand, source)
-        changed = True
-    if row.get("taskTitles") is None:
-        row["taskTitles"] = discover.local_task_titles(cand, source)
-        changed = True
-    return changed
+    need_title = row.get("sessionTitle") is None
+    need_tasks = row.get("taskTitles") is None
+    if not (need_title or need_tasks):
+        return False
+    title, task_titles = discover.local_titles(cand, source)
+    if need_title:
+        row["sessionTitle"] = title
+    if need_tasks:
+        row["taskTitles"] = task_titles
+    return True
 
 
 def build_all(
@@ -212,8 +214,7 @@ def build_all(
             report.skip("empty_events")
             continue
         doc["session"]["id"] = c.session_id if not doc["session"].get("id") else doc["session"]["id"]
-        title = discover.local_title(c, source) if titles else None
-        task_titles = discover.local_task_titles(c, source) if titles else None
+        title, task_titles = discover.local_titles(c, source) if titles else (None, None)
         row = store.index.get(c.session_id)
         if row is not None and row.get("imported"):
             # An imported map is not this machine's to overwrite: it came from

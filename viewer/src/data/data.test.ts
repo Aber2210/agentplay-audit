@@ -5,7 +5,14 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { SESSION_MAP_SCHEMA_V1_LEGACY, sessionMapSchema } from '@/core/schema';
 import { listRows } from './memoryListing';
-import { dedupeSessions, fnv1a, parseMapBytes, rowFromMap } from './parse';
+import {
+  MAX_IMPORT_FILE_BYTES,
+  dedupeSessions,
+  fnv1a,
+  gunzip,
+  parseMapBytes,
+  rowFromMap,
+} from './parse';
 import { fileSource } from './fileSource';
 
 const DEMO = path.resolve(__dirname, '../../public/demo');
@@ -55,6 +62,17 @@ describe('parseMapBytes', () => {
     });
   });
 
+  it('refuses files and decompressed maps past the import caps', async () => {
+    await expect(
+      parseMapBytes(bytes, { maxFileBytes: 10 })
+    ).rejects.toMatchObject({ code: 'too_large' });
+    await expect(
+      parseMapBytes(bytes, { maxDocBytes: 10 })
+    ).rejects.toMatchObject({ code: 'too_large' });
+    const bomb = new Uint8Array(gzipSync(new TextEncoder().encode('x'.repeat(4096))));
+    await expect(gunzip(bomb, 64)).rejects.toMatchObject({ code: 'too_large' });
+  });
+
   it('hashes deterministically', () => {
     expect(fnv1a(new TextEncoder().encode('abc'))).toBe('1a47e90b');
   });
@@ -95,9 +113,19 @@ describe('fileSource', () => {
     const src = fileSource();
     const good = new File([fs.readFileSync(path.join(DEMO, demoFiles[0]))], demoFiles[0]);
     const bad = new File(['nope'], 'bad.json');
-    const res = await src.addFiles([good, bad]);
+    const huge = {
+      name: 'huge.json',
+      size: MAX_IMPORT_FILE_BYTES + 1,
+      arrayBuffer: () => {
+        throw new Error('oversized file must not be read');
+      },
+    } as unknown as File;
+    const res = await src.addFiles([good, bad, huge]);
     expect(res.added).toHaveLength(1);
-    expect(res.failed).toEqual([{ name: 'bad.json', reason: 'not valid JSON' }]);
+    expect(res.failed).toEqual([
+      { name: 'bad.json', reason: 'not valid JSON' },
+      { name: 'huge.json', reason: 'map is too large to open' },
+    ]);
     const batch = await src.maps([res.added[0], 'missing']);
     expect(batch.maps[1]).toEqual({ sessionId: 'missing', status: 'not_found' });
     const status = await src.status();

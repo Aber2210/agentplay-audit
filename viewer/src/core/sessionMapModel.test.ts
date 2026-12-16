@@ -9,8 +9,11 @@ import {
   INNER_MIN,
   activeSet,
   agentLabel,
+  buildCountersIndex,
   buildTree,
   countersAt,
+  countersAtIndex,
+  createStateWalker,
   cumulativeCost,
   deriveLensDoc,
   describeEvent,
@@ -26,6 +29,7 @@ import {
   reviewMetrics,
   shiftStartedAt,
   stateAt,
+  type NodeRef,
 } from './sessionMapModel';
 
 type RawEvent = Record<string, unknown> & { kind: string };
@@ -621,5 +625,32 @@ describe('shiftStartedAt', () => {
   it('returns an unparseable timestamp unchanged instead of throwing', () => {
     expect(shiftStartedAt('not a date', 6000)).toBe('not a date');
     expect(shiftStartedAt('', 0)).toBe('');
+  });
+});
+
+describe('playback performance indexes match the reference scans', () => {
+  const map = makeMap(EVENTS);
+
+  it('countersAtIndex equals countersAt at every playhead', () => {
+    const idx = buildCountersIndex(map.events);
+    for (let p = -2; p <= map.events.length + 2; p++) {
+      expect(countersAtIndex(idx, p)).toEqual(countersAt(map.events, p));
+    }
+  });
+
+  it('createStateWalker equals stateAt across forward, jump and backward moves', () => {
+    const refs: NodeRef[][] = Array.from({ length: 300 }, (_, i) => {
+      const out: NodeRef[] = [
+        { id: `node:${i % 17}`, lvl: ((i % 3) + 1) as 1 | 2 | 3 },
+      ];
+      if (i % 5 === 0) out.push({ id: `node:${(i + 3) % 17}`, failed: true });
+      if (i % 7 === 0) out.push({ id: `other:${i % 4}` });
+      return out;
+    });
+    const walker = createStateWalker(refs);
+    const seq = [0, 1, 2, 50, 150, 299, 300, 120, 119, 0, 80, 81, 299];
+    for (const p of seq) {
+      expect([...walker.at(p)]).toEqual([...stateAt(refs, p)]);
+    }
   });
 });
