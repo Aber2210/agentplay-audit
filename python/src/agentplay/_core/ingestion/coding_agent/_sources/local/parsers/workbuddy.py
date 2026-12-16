@@ -46,6 +46,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
     arg_digest,
     file_path_attribute,
 )
@@ -54,7 +55,6 @@ from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 logger = logging.getLogger(__name__)
 
-_TRUNCATE = 2000
 
 # Sentinel for "no record carries a time": deterministic across rebuilds.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -124,7 +124,7 @@ def parse_workbuddy(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
             turn.attributes["llm.token_count.prompt"] = turn_prompt_tokens
             turn.attributes["llm.token_count.completion"] = turn_completion_tokens
             turn.attributes["llm.token_count.cache_read"] = turn_cache_read_tokens
@@ -153,7 +153,7 @@ def parse_workbuddy(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 "cwd": cwd,
                 "llm.token_count.prompt": 0,
@@ -299,8 +299,8 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
             "code.edit_evidence": extract_edit_evidence(
                 tool_name, input_value, successful=result is not None and not is_error
             ),
-            "input.value": input_value[:_TRUNCATE],
-            "output.value": output_value[:_TRUNCATE],
+            "input.value": input_value[:TRUNCATE],
+            "output.value": output_value[:TRUNCATE],
             **file_path_attribute(args),
         },
     )

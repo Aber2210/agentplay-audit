@@ -240,7 +240,11 @@ def test_store_never_reads_outside_maps(tmp_path) -> None:
         assert st.get("bad") is None
     # A well-formed key that is a symlink out of maps/ is refused too.
     link = st.maps_dir / "evil-0123456789.json"
-    link.symlink_to(tmp_path / "outside.json")
+    try:
+        link.symlink_to(tmp_path / "outside.json")
+    except (OSError, NotImplementedError) as exc:
+        # Windows without SeCreateSymbolicLinkPrivilege / Developer Mode.
+        pytest.skip(f"symlinks unavailable on this host: {exc}")
     st.index["bad"] = {"sessionId": "bad", "key": "evil-0123456789"}
     assert st.get("bad") is None
 
@@ -323,3 +327,41 @@ def test_failures_are_hidden_without_verbose(monkeypatch, capsys) -> None:
     monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
     assert cli.main(["build"]) == 0
     assert "s1: boom" not in capsys.readouterr().out
+
+
+def test_static_assets_cache_immutable_and_html_revalidates(tmp_path, monkeypatch) -> None:
+    import agentplay.server as srv
+
+    root = tmp_path / "viewer"
+    (root / "assets").mkdir(parents=True)
+    (root / "index.html").write_text("<html><script>1</script></html>", encoding="utf-8")
+    (root / "assets" / "a.js").write_text("console.log(1)", encoding="utf-8")
+    monkeypatch.setattr(srv, "viewer_root", lambda: root)
+    server = srv.serve(0, store=Store(tmp_path / "store"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        try:
+            conn.request("GET", "/assets/a.js")
+            r = conn.getresponse()
+            body = r.read()
+            etag = r.getheader("ETag")
+            assert r.status == 200 and body == b"console.log(1)"
+            assert "immutable" in (r.getheader("Cache-Control") or "") and etag
+
+            conn.request("GET", "/assets/a.js", headers={"If-None-Match": etag})
+            r = conn.getresponse()
+            r.read()
+            assert r.status == 304 and r.getheader("ETag") == etag
+
+            conn.request("GET", "/")
+            r = conn.getresponse()
+            r.read()
+            assert r.status == 200
+            assert "no-cache" in (r.getheader("Cache-Control") or "")
+            assert r.getheader("ETag")
+        finally:
+            conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -42,7 +42,6 @@ from ._util import captured
 
 SCHEMA = "agentplay/v1"
 LEGACY_SCHEMA = "entelligence.session-map/v1"  # accepted by readers; same document shape
-SCHEMA_VERSION = 1
 MAX_EVENTS = 20_000  # hard cap per map; beyond it the map is truncated and flagged
 ROLE_READ_MAX_BYTES = 64 * 1024 * 1024
 PATH_MODES = ("relative", "dirs_only", "hashed")
@@ -81,7 +80,6 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_./@+-]+")
 _HEX_RE = re.compile(r"[0-9a-f]{7,}")
 _CD_RE = re.compile(r"^\s*cd\s+(['\"]?)([^'\";&|]+)\1")
 _GIT_C_RE = re.compile(r"\bgit\s+-C\s+(['\"]?)([^'\"\s;&|]+)\1")
-_TOUCH_RANK = {"hit": 1, "read": 2, "edit": 3}
 
 
 # ---------------------------------------------------------------- helpers
@@ -348,7 +346,6 @@ _PREFIX_VERBS = {"cd", "export", "set", "unset", "source", "pushd", "popd"}
 
 # `&&`, `||`, `;` and a newline sequence commands; a pipe does not
 # (`cat x | grep y` is a grep).
-_SEQUENCE_RE = re.compile(r"&&|\|\||;|\n")
 
 # `for i in ...; do CMD; done` and `if ...; then CMD; fi` — the verb is the body's,
 # not the shell keyword. `do`/`then` may follow a `;` or a newline. Opener and body
@@ -796,7 +793,6 @@ _API_ERROR_FIELD = {
     "invalid_request": "bad_request",
     "invalid_request_error": "bad_request",
 }
-ERROR_SOURCES = ("tool", "mcp", "llm", "hook", "orchestration")
 TOOL_DELAY_MS = 30_000
 LLM_DELAY_MS = 60_000
 STALL_MS = 120_000
@@ -1125,15 +1121,6 @@ def file_ops(tool: str, inp: dict[str, Any], cwd: str | None) -> dict[str, str]:
 # is not enough — Codex reports status OK for calls that failed ("is not
 # mergeable", "Error: Could not find team"). Result text is read locally and
 # dropped; only closed-vocabulary fields, ids, counts and repo names are stored.
-OUTPUT_KINDS = (
-    "commit",
-    "pr_merge",
-    "pr_close",
-    "pr_comment",
-    "ticket",
-    "artifact",
-    "skill_write",
-)
 _COMMIT_OK = re.compile(r"\[([^\]\n]{1,120}?) ([0-9a-f]{7,40})\]")
 _COMMIT_STAT = re.compile(
     r"(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?"
@@ -1545,17 +1532,6 @@ def confirm_output(
     return None
 
 
-OUTCOME_KIND = (
-    "pr_created",
-    "verified",
-    "blocked",
-    "interrupted",
-    "unresolved_errors",
-    "completed",
-    "incomplete",
-)
-
-
 def classify_outcome(events: list[dict[str, Any]], last_text: str) -> str:
     """A single closed-vocabulary label for how a session/agent ended.
 
@@ -1727,12 +1703,6 @@ class MapBuilder:
         return {"file": f["id"], "touch": touch, "_key": key}
 
     # -- events
-    def rel_ms(self, ts: float | None) -> int:
-        if ts is None:
-            return self.events[-1]["t"] if self.events else 0
-        if self.t0 is None or ts < self.t0:
-            self.t0 = ts if self.t0 is None else self.t0
-        return int((ts - (self.t0 or ts)) * 1000)
 
     def add(self, ev: dict[str, Any], ts: float | None) -> dict[str, Any]:
         ev["_ts"] = ts

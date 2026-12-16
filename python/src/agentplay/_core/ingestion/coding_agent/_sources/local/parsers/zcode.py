@@ -55,12 +55,15 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     safe_parse_dt,
     source_attrs,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
+    file_path_attribute,
+)
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 logger = logging.getLogger(__name__)
 
-_TRUNCATE = 2000
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _TOOL_ALIASES: dict[str, str] = aliases_for("zcode")
@@ -127,7 +130,7 @@ def parse_zcode(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 "cwd": "",
                 "llm.token_count.prompt": 0,
@@ -256,7 +259,7 @@ def parse_zcode(
     # Flush: turn outputs/tokens, then any call that never got a result.
     for turn_key, turn in turn_spans.items():
         state = turn_state[turn_key]
-        turn.attributes["output.value"] = "\n".join(state["output"])[:_TRUNCATE]
+        turn.attributes["output.value"] = "\n".join(state["output"])[:TRUNCATE]
         turn.attributes["llm.token_count.prompt"] = state["prompt"]
         turn.attributes["llm.token_count.completion"] = state["completion"]
         turn.attributes["llm.token_count.total_billed_prompt"] = state["billed"]
@@ -325,14 +328,12 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
         "code.edit_evidence": extract_edit_evidence(
             tool_name, input_value, successful=result is not None and not is_error
         ),
-        "input.value": input_value[:_TRUNCATE],
-        "output.value": output_value[:_TRUNCATE],
+        "input.value": input_value[:TRUNCATE],
+        "output.value": output_value[:TRUNCATE],
+        # Stamped before truncation so the builder can still resolve the file
+        # when `input.value` was cut mid-JSON (see `build_map_from_spans`).
+        **file_path_attribute(args),
     }
-    # Stamped before truncation so the builder can still resolve the file when
-    # `input.value` was cut mid-JSON (see `build_map_from_spans`).
-    file_path = args.get("file_path") if isinstance(args, dict) else None
-    if isinstance(file_path, str) and file_path:
-        attributes["file_path"] = file_path
 
     call_id = (call or {}).get("id") or f"{turn_id}:{start.isoformat()}"
     return SpanData(

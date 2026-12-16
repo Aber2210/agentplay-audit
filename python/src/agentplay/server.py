@@ -27,11 +27,11 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 import mimetypes
 import os
 import re
 import threading
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -41,7 +41,10 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import account, discover, hook_detail, prompt_images
 from .store import Store
 
+logger = logging.getLogger("agentplay.server")
+
 MAX_PAGE = 200
+MAP_SCHEMA_VERSION = 1
 DEFAULT_PAGE = 50
 MAX_BODY = 4096
 # How much of a request body the handler reads before dispatching. Deliberately 16x
@@ -394,11 +397,31 @@ class _Handler(BaseHTTPRequestHandler):
             found = False
         if not found:
             target = root / "index.html"  # SPA fallback
-        data = target.read_bytes()
+        try:
+            data = target.read_bytes()
+        except OSError:
+            return self._error(404, "not_found", "That file was not found.")
+        etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
+        # Vite fingerprints everything under assets/, so a name there is immutable;
+        # HTML (and the SPA fallback) must revalidate so a rebuild is picked up.
+        cache = (
+            "public, max-age=31536000, immutable"
+            if target.parent.name == "assets"
+            else "no-cache"
+        )
+        if_none_match = self.headers.get("If-None-Match") or ""
+        if etag in {tag.strip() for tag in if_none_match.split(",")}:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            self.end_headers()
+            return
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", cache)
         # Only an HTML page runs anything, so only it needs the script hashes.
         html = data if target.suffix == ".html" else b""
         self.send_header("Content-Security-Policy", _page_csp(html))
@@ -465,10 +488,8 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path == "/api/hook-detail":
                 return self._hook_detail(q)
             if url.path == "/api/account":
-                # The email is the user's: only the viewer on this machine sees it,
-                # and only it is ever offered the card.
-                if not self._from_this_machine():
-                    return self._json({"success": True, "status": "none", "email": None, "enabled": False})
+                # The email is the user's; do_GET's `_from_this_machine` gate above
+                # already limits this route to the viewer on this machine.
                 return self._json({"success": True, **account.public_state()})
             if url.path.startswith("/api/"):
                 return self._error(404, "not_found", "Unknown endpoint.")
@@ -476,6 +497,7 @@ class _Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             return None
         except Exception:  # noqa: BLE001 - never leak a traceback to the page
+            logger.exception("unhandled error handling GET %s", url.path)
             return self._error(500, "internal_error", "Something went wrong reading your local sessions.")
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
@@ -520,6 +542,7 @@ class _Handler(BaseHTTPRequestHandler):
         except BrokenPipeError:
             return None
         except Exception:  # noqa: BLE001 - never leak a traceback to the page
+            logger.exception("unhandled error handling POST %s", url.path)
             return self._error(500, "internal_error", "Something went wrong saving that.")
 
     def _rows(self) -> list[dict[str, Any]]:
@@ -581,7 +604,7 @@ class _Handler(BaseHTTPRequestHandler):
             maps.append({
                 "sessionId": sid,
                 "url": f"/api/map-doc?id={quote(sid, safe='')}",
-                "schemaVersion": 1,
+                "schemaVersion": MAP_SCHEMA_VERSION,
                 "contentHash": row.get("contentHash") or sid,
                 "bytesGz": None,
             })
@@ -592,10 +615,9 @@ class _Handler(BaseHTTPRequestHandler):
         doc = self.store.get(sid)
         if doc is None:
             return self._error(404, "not_found", "We couldn't find that session.")
-        # Task labels are prompt text and the API is unauthenticated: a network
-        # client gets the stored map, which carries none.
-        if self._from_this_machine():
-            doc = _with_task_titles(doc, self.store.index.get(sid) or {})
+        # Task labels are prompt text and never stored in the map; merge them for
+        # the local viewer only (do_GET's gate above already rejected other peers).
+        doc = _with_task_titles(doc, self.store.index.get(sid) or {})
         self._json(doc)
 
     def _image_source(self, sid: str) -> str | None:
@@ -677,4 +699,4 @@ def serve(port: int = 7317, *, store: Store | None = None, host: str = "127.0.0.
         return _Server((host, 0), handler)  # port taken: pick a free one
 
 
-__all__ = ["serve", "viewer_root", "HTTPStatus"]
+__all__ = ["serve", "viewer_root"]

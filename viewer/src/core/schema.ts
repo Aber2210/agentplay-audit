@@ -454,9 +454,7 @@ export const sessionMapSchema = z
 
 export type SessionMap = z.infer<typeof sessionMapSchema>;
 export type SessionMapEvent = SessionMap['events'][number];
-export type SessionMapTarget = NonNullable<SessionMapEvent['targets']>[number];
 export type SessionMapFile = SessionMap['files'][number];
 export type SessionMapAgent = SessionMap['agents'][number];
 export type SessionMapPr = SessionMap['prs'][number];
-export type SessionMapTask = z.infer<typeof sessionMapTaskSchema>;
 export type FileOp = NonNullable<SessionMapFile['op']>;

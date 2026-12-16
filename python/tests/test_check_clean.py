@@ -24,7 +24,7 @@ def test_flags_leak_shapes() -> None:
 
 def test_placeholders_pass() -> None:
     for line in (
-        "UTF-8 and SHA-256", "acme/app#1234", "ACME-42", "/Users/you/x", "a@example.com",
+        "UTF-8 and SHA-256", "acme/app#1234", "ACME-42", "SESS-001", "/Users/you/x", "a@example.com",
         "-Users-ada-work-app", "adas-MacBook-Pro.local",
     ):
         assert check_clean.scan_line(line) == [], line

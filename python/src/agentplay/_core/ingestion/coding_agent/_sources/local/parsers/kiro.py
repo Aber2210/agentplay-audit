@@ -55,13 +55,15 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     source_attrs,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
+)
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 logger = logging.getLogger(__name__)
 
 # input.value / output.value truncation, matching every other local parser.
-_TRUNCATE = 2000
 
 # Raw -> canonical tool names live in the shared table (tool_taxonomy.py).
 _TOOL_ALIASES: dict[str, str] = aliases_for("kiro")
@@ -125,7 +127,7 @@ def parse_kiro(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
         # Flush this turn's still-open tool calls as dangling spans (no result —
         # session/turn ended mid-call; the call's own status decides OK vs ERROR)
         # and clear the map. Clearing per-turn is what keeps the `turn_end`
@@ -154,7 +156,7 @@ def parse_kiro(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 # Kiro records the workspace once on the header, not per event,
                 # so every turn carries the same cwd - mirrors Codex/Cursor.
@@ -383,8 +385,8 @@ def _build_tool_span(
                 and result.get("success") is True
                 and not is_error,
             ),
-            "input.value": input_value[:_TRUNCATE],
-            "output.value": output_value[:_TRUNCATE],
+            "input.value": input_value[:TRUNCATE],
+            "output.value": output_value[:TRUNCATE],
         },
     )
 

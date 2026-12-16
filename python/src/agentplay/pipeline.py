@@ -174,7 +174,7 @@ def build_all(
     report.decoded = discover.materialize_all(homes, agents)
     source = discover.local_source(homes, agents)
     cands = [c for c in discover.candidates(source, since=since) if c.agent in agents or not c.agent]
-    if limit:
+    if limit is not None:
         cands = cands[:limit]
     report.found = len(cands)
     # Files the walk set aside before they became candidates. Another agent's

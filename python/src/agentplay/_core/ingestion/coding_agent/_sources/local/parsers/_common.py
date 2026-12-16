@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import hashlib
 
+# Cap on a single span attribute string (input/value/output); every parser
+# truncates at the same width so stored maps stay bounded.
+TRUNCATE = 2000
+
 
 def arg_digest(value: str, length: int = 8) -> str:
     """Short, deterministic digest of a tool call's argument blob.
@@ -36,4 +40,4 @@ def file_path_attribute(args: object) -> dict[str, str]:
     return {}
 
 
-__all__ = ["arg_digest", "file_path_attribute"]
+__all__ = ["TRUNCATE", "arg_digest", "file_path_attribute"]

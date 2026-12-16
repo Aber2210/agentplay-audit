@@ -4,8 +4,14 @@
 Flags patterns that are wrong whatever the file: credential formats, ticket
 ids, private document links, cross-repo PR references, personal home paths
 and real-looking email addresses.
+
+Uses `git ls-files` when available. Without a git checkout it falls back to
+walking the working tree; `--strict` makes that situation an error instead
+(CI uses it so a source tarball cannot silently turn the guard off).
 """
 
+import argparse
+import os
 import re
 import subprocess
 import sys
@@ -18,6 +24,7 @@ TICKET_ALLOW = {
     "ES", "PS", "SM", "ARM", "X", "TS", "JS", "CP", "IBM", "SJIS", "EUC", "GBK", "BIG", "KOI",
     "AMD", "MP", "H", "VP", "AV", "OP", "OS", "P", "T", "E", "HTML", "CSS", "ICO", "AWS",
     "ACME",  # placeholder tracker prefix used in fixtures
+    "SESS",  # session-id fixture prefix used in tests
 }
 OK_EMAIL = re.compile(
     r"(?:^info@entelligence\.ai$)"  # the project's published contact
@@ -63,18 +70,55 @@ def scan_line(line: str) -> list[str]:
     return found
 
 
-def main() -> int:
+_WALK_SKIP_DIRS = {
+    ".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache",
+    ".workbuddy", "dist",
+}
+_WALK_SKIP_PATHS = ("python/src/agentplay/viewer",)
+
+
+def _walk_files(root: str = ".") -> list[str]:
+    """Every candidate text file under ``root``, skipping build/dependency dirs."""
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _WALK_SKIP_DIRS and not any(
+                rel_dir == skip or rel_dir.startswith(skip + "/") or (rel_dir == "." and d in ("dist",))
+                for skip in _WALK_SKIP_PATHS
+            )
+        ]
+        for name in filenames:
+            rel = os.path.relpath(os.path.join(dirpath, name), root).replace("\\", "/")
+            if any(rel == skip or rel.startswith(skip + "/") for skip in _WALK_SKIP_PATHS):
+                continue
+            out.append(rel)
+    return sorted(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Scan files for private references or credentials.")
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help="fail (exit 2) when git is unavailable instead of scanning the working tree",
+    )
+    args = ap.parse_args(argv)
     try:
         files = subprocess.run(
             ["git", "ls-files", "-co", "--exclude-standard"],
             capture_output=True, text=True, check=True,
-        ).stdout.split("\n")
+        ).stdout.splitlines()
     except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        # A source tarball has no `.git`; there is no tracked-file set to scan, and
-        # failing here made `make check` unusable outside a checkout (O-01).
-        print(f"check_clean: skipped (no usable git checkout: {type(exc).__name__})",
+        if args.strict:
+            print(f"check_clean: --strict needs a git checkout ({type(exc).__name__})",
+                  file=sys.stderr)
+            return 2
+        # A source tarball has no `.git`; walk the tree so the guard still runs.
+        print(f"check_clean: no usable git checkout ({type(exc).__name__}); scanning the working tree",
               file=sys.stderr)
-        return 0
+        files = _walk_files(".")
     bad = 0
     for f in filter(None, files):
         if f.endswith(SKIP) or f.endswith(BINARY):

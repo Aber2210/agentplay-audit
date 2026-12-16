@@ -472,34 +472,10 @@ def _manifest_files(home: Path) -> list[Path]:
         return []
 
 
-def _all_manifest_bodies(home: Path) -> list[dict]:
-    """Every parseable manifest body in the home, oldest → newest.
-
-    Each manifest describes only one batch's sessions - so a fact stamped
-    for an old session (its cwd→repo, its repo roots) exists only in an old
-    manifest. Readers that need such facts (the repo loaders) must merge
-    across all of them, newest-wins per key; reading only the newest
-    manifest forgets every prior batch's stamps. Unreadable files
-    are skipped (logged), not fatal.
-    """
-    bodies: list[dict] = []
-    for path in _manifest_files(home):
-        try:
-            body = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            logger.warning("manifest %s unreadable; skipping it", path.name)
-            continue
-        if isinstance(body, dict):
-            bodies.append(body)
-    return bodies
-
-
 def _newest_manifest_body(home: Path) -> dict | None:
     """Parse the newest `<home>/_manifest/*.json`; None if absent/unreadable.
 
-    For stamps where only the LATEST value is meaningful (the identity
-    stamp). Facts that accumulate across manifests (cwd_repos,
-    repo_roots) go through `_all_manifest_bodies` instead.
+    Only the identity stamp is read from manifests; the newer identity wins.
     """
     files = _manifest_files(home)
     if not files:
@@ -523,72 +499,6 @@ def _load_manifest_identity(home: Path) -> ManifestIdentity | None:
     if body is None:
         return None
     return ManifestIdentity.from_manifest_block(body.get("entelligence"))
-
-
-def _load_manifest_repos(home: Path) -> dict[str, str]:
-    """Read the manifest's `cwd_repos` map → `{cwd: 'owner/repo'}`.
-
-    Stamped into the manifest, which resolves `git remote` per cwd
-    where the repo is live — the only place the owner is knowable for
-    copied transcripts. Accepts both the flat `{cwd: 'owner/repo'}` and
-    the richer `{cwd: {'repo': ..., 'base': ...}}` shapes. Empty dict
-    when no manifest carries the stamp — the repo resolver then falls
-    through to its other tiers.
-
-    Merged across ALL the home's manifests (newest wins per cwd): each
-    manifest stamps only its own batch's cwds, so an old session's mapping
-    lives only in an old manifest - newest-only reading would lose it.
-    """
-    out: dict[str, str] = {}
-    for body in _all_manifest_bodies(home):
-        raw = body.get("cwd_repos")
-        if not isinstance(raw, dict):
-            continue
-        for cwd, val in raw.items():
-            if isinstance(val, str):
-                out[cwd] = val
-            elif isinstance(val, dict) and isinstance(val.get("repo"), str):
-                out[cwd] = val["repo"]
-    return out
-
-
-def _load_manifest_repo_roots(home: Path) -> dict[str, str]:
-    """`{git_toplevel: 'owner/repo'}` for every repo the home's sessions touched.
-
-    Primary source is the manifest's `repo_roots` map - the git toplevel
-    of each repo the sessions' TOOL CALLS touched
-    (not just their cwds), so cross-repo edits resolve too. For manifests
-    predating that stamp, roots are derived from `cwd_repos`: the rich
-    shape's `base` IS a git toplevel, and a flat entry's cwd approximates
-    one — partial coverage beats none, and `repo_roots` entries overwrite
-    the derived ones when both exist.
-
-    Trailing slashes are stripped so prefix matching is uniform.
-
-    Merged across ALL the home's manifests (newest wins per root, and a
-    `repo_roots` stamp beats a cwd-derived fallback within each body):
-    each manifest stamps only its own batch's roots, so older sessions'
-    roots survive later partial batches.
-    """
-    out: dict[str, str] = {}
-    for body in _all_manifest_bodies(home):
-        raw_cwds = body.get("cwd_repos")
-        if isinstance(raw_cwds, dict):
-            for cwd, val in raw_cwds.items():
-                if not isinstance(cwd, str):
-                    continue
-                if isinstance(val, str):
-                    out[cwd.rstrip("/")] = val
-                elif isinstance(val, dict) and isinstance(val.get("repo"), str):
-                    base = val.get("base")
-                    root = base if isinstance(base, str) and base else cwd
-                    out[root.rstrip("/")] = val["repo"]
-        raw_roots = body.get("repo_roots")
-        if isinstance(raw_roots, dict):
-            for root, repo in raw_roots.items():
-                if isinstance(root, str) and isinstance(repo, str) and root and repo:
-                    out[root.rstrip("/")] = repo
-    return out
 
 
 def _project_from_cc_slug(slug: str) -> str | None:
@@ -1284,7 +1194,6 @@ def _with_claude_code_subagents(
     return b"".join(parts)
 
 
-
 def _os_error_reason(exc: OSError) -> str:
     """The OS reason text ("Permission denied"), never the path it carries."""
     return getattr(exc, "strerror", None) or type(exc).__name__
@@ -1477,17 +1386,6 @@ class LocalSource:
         # user_uuid/email/github_username used to detect duplicated sessions
         # that belong to different owners. Missing manifest → empty dict.
         self._home_identities: dict[Path, ManifestIdentity] = {}
-        # Per-home `cwd → owner/repo` map from the manifest's `cwd_repos`
-        # (a git-remote stamp). Feeds the repo resolver's top `manifest`
-        # tier - the only reliable repo signal for copied transcripts.
-        # Empty for manifests predating the stamp.
-        self._home_repos: dict[Path, dict[str, str]] = {}
-        # Per-home `git_toplevel → owner/repo` map from the manifest's
-        # `repo_roots` (a stamp of every repo the sessions' tool calls
-        # touched - not just the cwds). Feeds multi-repo attribution:
-        # files are prefix-matched against these roots, where no git is
-        # on disk.
-        self._home_roots: dict[Path, dict[str, str]] = {}
         for home in (
             *claude_code_homes,
             *codex_homes,
@@ -1513,12 +1411,6 @@ class LocalSource:
                     identity.email,
                     identity.github_username,
                 )
-            repos = _load_manifest_repos(home)
-            if repos:
-                self._home_repos[home] = repos
-            roots = _load_manifest_repo_roots(home)
-            if roots:
-                self._home_roots[home] = roots
         self._file_index: dict[str, _FileRef] | None = None
         # session_id -> (cache key, spans) for the last two parsed sessions, so
         # build/title/task-label passes share one parse. See get_spans_by_session.
@@ -1570,18 +1462,6 @@ class LocalSource:
         """
         return self._discovery_stats
 
-    def capabilities(self) -> frozenset[str]:
-        """Local files expose tokens + project_name + tool calls, but
-        no user identity beyond the file owner."""
-        return frozenset(
-            {
-                "tokens",
-                "tool_calls",
-                "project_name",
-                "user_id_from_filesystem",
-                "multi_agent",
-            }
-        )
 
     def _build_index(self) -> dict[str, _FileRef]:
         if self._file_index is not None:
@@ -2980,11 +2860,6 @@ class LocalSource:
         ref = index.get(session_id)
         return ref.agent if ref else None
 
-    def get_project_name(self, session_id: str) -> str | None:
-        """Return the project name derived during indexing."""
-        index = self._build_index()
-        ref = index.get(session_id)
-        return ref.project_name if ref else None
 
     def get_cwd(self, session_id: str) -> str | None:
         """Return the transcript's working directory, if captured at indexing.
@@ -2996,64 +2871,6 @@ class LocalSource:
         index = self._build_index()
         ref = index.get(session_id)
         return ref.cwd if ref else None
-
-    def get_branch(self, session_id: str) -> str | None:
-        """Latest recorded branch; HEAD explicitly records a detached checkout."""
-        self.get_branches(session_id)
-        return self._branch_history.get(session_id, (None, []))[0]
-
-    def get_branches(self, session_id: str) -> list[str]:
-        """Distinct named branches from the selected original transcript copy."""
-        if session_id not in self._branch_history:
-            ref = self._build_index().get(session_id)
-            if ref:
-                self._branch_history[session_id] = _branch_metadata(
-                    ref.path.read_bytes(), ref.agent
-                )
-        return list(self._branch_history.get(session_id, (None, []))[1])
-
-    def get_manifest_repo(self, session_id: str) -> str | None:
-        """Canonical `owner/repo` for this session from the manifest stamp.
-
-        Resolution: session → its home → that home's `cwd_repos` map →
-        the session's cwd. Returns None when the manifest carries no repo
-        for this cwd - the resolver then falls through to its produced-PR /
-        git-remote / local-git tiers.
-        """
-        index = self._build_index()
-        ref = index.get(session_id)
-        if not ref or not ref.home or not ref.cwd:
-            return None
-        return self._home_repos.get(ref.home, {}).get(ref.cwd)
-
-    def get_cwd_repos(self, session_id: str) -> dict[str, str]:
-        """The full `cwd -> 'owner/repo'` map for this session's home.
-
-        The per-task repo resolver needs every cwd→repo entry (not just
-        the session's own cwd) because one session can span several repos
-        and each task resolves against its own dominant cwd. Resolution:
-        session → its home → that home's `cwd_repos` map. Empty dict when
-        the home had no manifest stamp.
-        """
-        index = self._build_index()
-        ref = index.get(session_id)
-        if not ref or not ref.home:
-            return {}
-        return self._home_repos.get(ref.home, {})
-
-    def get_repo_roots(self, session_id: str) -> dict[str, str]:
-        """The `git_toplevel -> 'owner/repo'` map for this session's home.
-
-        Per-task multi-repo attribution prefix-matches each task's touched
-        files against these roots (the only git-truth file→repo signal
-        available at scan time). Empty dict when the home's manifest carries
-        neither `repo_roots` nor a derivable `cwd_repos`.
-        """
-        index = self._build_index()
-        ref = index.get(session_id)
-        if not ref or not ref.home:
-            return {}
-        return self._home_roots.get(ref.home, {})
 
 
 class _FileRef:

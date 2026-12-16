@@ -3,12 +3,7 @@
  * state, review metrics and event descriptions. No React, no DOM, so every
  * rule here is unit-tested in `sessionMapModel.test.ts`.
  */
-import type {
-  FileOp,
-  SessionMap,
-  SessionMapAgent,
-  SessionMapEvent,
-} from './schema';
+import type { FileOp, SessionMap, SessionMapEvent } from './schema';
 
 export type NodeType =
   | 'root'
@@ -1459,11 +1454,4 @@ export function describeEvent(
       };
     }
   }
-}
-
-export function agentById(
-  map: SessionMap,
-  id: string
-): SessionMapAgent | undefined {
-  return map.agents.find((a) => a.id === id);
 }

@@ -172,3 +172,24 @@ def test_view_says_when_the_requested_port_is_busy(monkeypatch, capsys, requeste
     out, err = capsys.readouterr()
     assert (f"Port {requested} is busy; using {bound} instead." in err) is notice
     assert f"127.0.0.1:{bound}/" in out
+
+
+@pytest.mark.parametrize(
+    "argv", [["--limit", "0", "build"], ["build", "--limit", "-3"], ["list", "--limit", "0"]]
+)
+def test_limit_must_be_a_positive_integer(argv) -> None:
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(argv)
+
+
+def test_main_with_empty_argv_uses_the_view_subcommand(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_view(args):
+        seen["cmd"] = args.cmd
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_view", fake_view)
+    monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
+    assert cli.main([]) == 0
+    assert seen["cmd"] == "view"

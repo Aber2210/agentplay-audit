@@ -1043,15 +1043,6 @@ def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
     return out
 
 
-def _cursor_like_escape(value: str) -> str:
-    r"""Escape LIKE wildcards (% _ \) so a composer id is matched literally.
-
-    Extracted (not inlined in an f-string) — Python 3.11 forbids backslash
-    escapes inside f-string expressions.
-    """
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _cursor_read_composers(
     db_path: Path,
 ) -> list[tuple[dict, list[dict]]]:
@@ -1375,24 +1366,6 @@ def kiro_cache_root() -> Path:
     return cache_root() / "kiro"
 
 
-def _count_kiro_sessions(home: Path) -> int:
-    """Count session dirs under <home>/sessions/<ws-hash>/<session-id>/ (0 if none)."""
-    sessions_root = home / "sessions"
-    if not sessions_root.is_dir():
-        return 0
-    n = 0
-    try:
-        for ws_hash_dir in sessions_root.iterdir():
-            if not ws_hash_dir.is_dir():
-                continue
-            for session_dir in ws_hash_dir.iterdir():
-                if session_dir.is_dir() and (session_dir / "session.json").is_file():
-                    n += 1
-    except OSError:
-        return n
-    return n
-
-
 def _kiro_cwd(session_meta: dict) -> Path | None:
     """The session's primary workspace root (``workspacePaths[0]``), else None.
 
@@ -1588,7 +1561,6 @@ def find_kiro_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
 # Copilot creates the session directory (and an events.jsonl holding only
 # `session.start` + a model-change line) the moment the binary starts, so most
 # session folders on a machine never held a prompt; those are skipped.
-
 
 
 # ----- Discovery: Trae (ByteDance IDE) ---------------------------------------

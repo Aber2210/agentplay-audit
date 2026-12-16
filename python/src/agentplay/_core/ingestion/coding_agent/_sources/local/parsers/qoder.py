@@ -37,6 +37,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
     arg_digest,
     file_path_attribute,
 )
@@ -48,7 +49,6 @@ logger = logging.getLogger(__name__)
 # Sentinel for "this record carries no time": deterministic across rebuilds.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-_TRUNCATE = 2000
 
 _TOOL_ALIASES: dict[str, str] = aliases_for("qoder")
 
@@ -107,7 +107,7 @@ def parse_qoder(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
         for call, tool_turn_id, call_ts, call_event in pending_calls.values():
             dangling = _build_tool_span(trace_id, tool_turn_id, call, None, call_ts, call_ts)
             dangling.attributes.update(source_attrs(call_event))
@@ -130,7 +130,7 @@ def parse_qoder(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 "cwd": "",
                 # Qoder CLI transcripts are credit-billed: no token counts.
@@ -259,8 +259,8 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
             "code.edit_evidence": extract_edit_evidence(
                 tool_name, input_value, successful=result is not None and not is_error
             ),
-            "input.value": input_value[:_TRUNCATE],
-            "output.value": output_value[:_TRUNCATE],
+            "input.value": input_value[:TRUNCATE],
+            "output.value": output_value[:TRUNCATE],
             **file_path_attribute(args),
         },
     )

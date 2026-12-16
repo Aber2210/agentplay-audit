@@ -17,9 +17,6 @@ never carried a file path pre-Cursor-support and must not start now.
 from __future__ import annotations
 
 import re
-from pathlib import PureWindowsPath
-
-from agentplay._core.ingestion.coding_agent._paths import to_posix
 
 _RE_FILE_PATH = re.compile(r'"file_path":\s*"([^"]+)"')
 
@@ -60,27 +57,3 @@ def extract_all_file_paths(input_value: object) -> set[str]:
 __all__ = ["extract_all_file_paths", "extract_file_path"]
 
 
-def repo_relative_path(path: object, repo_name: str) -> str | None:
-    """Normalize a recorded file against its already-attributed repository.
-
-    Absolute paths need the repository's own leaf in their ancestry. Reject
-    traversal and repeated leaf segments: neither identifies an exact root.
-    Relative paths stay relative; this never searches other repositories.
-    """
-    if not isinstance(path, str) or not path or not repo_name:
-        return None
-    path = to_posix(path)
-    parts = path.split("/")
-    if ".." in parts or "\x00" in path:
-        return None
-    parts = [part for part in parts if part and part != "."]
-    if path.startswith("/") or re.match(r"^[A-Za-z]:/", path):
-        leaf = repo_name.rsplit("/", 1)[-1]
-        # Use the recorded platform, not the host running a replay. Preserve
-        # the original relative-path casing and POSIX case sensitivity.
-        key = str.casefold if PureWindowsPath(path).is_absolute() else str
-        matches = [i for i, part in enumerate(parts) if key(part) == key(leaf)]
-        if len(matches) != 1:
-            return None
-        parts = parts[matches[0] + 1 :]
-    return "/".join(parts) or None

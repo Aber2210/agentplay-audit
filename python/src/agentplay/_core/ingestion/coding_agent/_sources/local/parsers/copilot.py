@@ -85,6 +85,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_dt,
     parse_lines,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
+)
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
@@ -96,7 +99,6 @@ from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 logger = logging.getLogger(__name__)
 
 # input.value / output.value truncation, matching every other local parser.
-_TRUNCATE = 2000
 
 # Raw -> canonical tool names live in the shared table (tool_taxonomy.py).
 _TOOL_ALIASES: dict[str, str] = aliases_for("copilot")
@@ -199,7 +201,7 @@ def parse_copilot(
         nonlocal turn, turn_output_parts, turn_completion
         if turn is None:
             return
-        turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+        turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
         turn.attributes["llm.token_count.completion"] = turn_completion
         # The model a turn ran on is only known once its assistant messages
         # have been read, so it is stamped at close, not at open.
@@ -230,7 +232,7 @@ def parse_copilot(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 # The cwd in force when the turn opened (session.start, updated
                 # by session.resume). Used to resolve the turn's repo, as for every agent.
@@ -392,7 +394,7 @@ def parse_copilot(
                 # Steering is delivered INTO the running turn, so it extends the
                 # turn's input rather than opening a new one.
                 joined = f"{turn.attributes['input.value']}\n{text}".strip()
-                turn.attributes["input.value"] = joined[:_TRUNCATE]
+                turn.attributes["input.value"] = joined[:TRUNCATE]
                 turn.end_time = ts
                 continue
             _close_turn()
@@ -662,14 +664,14 @@ def _build_tool_span(
             successful=successful,
         ),
         "tool.description": description,
-        "input.value": input_value[:_TRUNCATE],
+        "input.value": input_value[:TRUNCATE],
         **command_attrs,
         **creation_output_attributes(
             creation_result,
             command_attrs.get("pr.create.provider"),
             command_attrs.get("pr.create.repository"),
         ),
-        "output.value": output_value[:_TRUNCATE],
+        "output.value": output_value[:TRUNCATE],
         # content-anchored identity. ``toolCallId`` is Copilot's own
         # id for the call, stable across re-parses by construction.
         "source.tool_use_id": rec["call_id"],

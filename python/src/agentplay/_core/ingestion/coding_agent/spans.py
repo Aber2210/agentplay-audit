@@ -5,11 +5,9 @@ and so on) normalizes its raw transcript into this single
 shape. Extractors only ever see `SpanData` lists — they don't know
 which source produced them.
 
-This module does NOT carry the `TraceSource` Protocol. The Protocol lives in
-`_sources/_base.py` so it stays alongside the per-source adapters and
-out of the extractor import path. Splitting them keeps the dependency
-direction clean — extractors import `spans`, sources import `spans`,
-sources additionally import `_sources/_base`.
+Shared source helpers (`MAX_SESSION_BYTES`, `OversizedSessionError`,
+`build_sidecar_signals`) live in `_sources/_base.py`, so extractors only
+import `spans` and sources additionally import `_sources/_base`.
 
 # Why dataclasses, not Pydantic
 
@@ -211,9 +209,6 @@ class SpanData:
     end_time: datetime
     attributes: dict = field(default_factory=dict)
 
-    @property
-    def duration_ms(self) -> float:
-        return (self.end_time - self.start_time).total_seconds() * 1000
 
     @property
     def tool_name(self) -> str | None:
@@ -227,13 +222,6 @@ class SpanData:
     def output_value(self) -> str | None:
         return self.attributes.get("output.value")
 
-    @property
-    def is_success(self) -> bool:
-        return self.status_code == "OK"
-
-    @property
-    def user_id(self) -> str | None:
-        return self.attributes.get("user.id")
 
     @property
     def project_name(self) -> str | None:
@@ -250,9 +238,6 @@ class SpanData:
     def model_name(self) -> str | None:
         return self.attributes.get("llm.model_name")
 
-    @property
-    def total_tokens(self) -> int:
-        return int(self.attributes.get("llm.token_count.total", 0))
 
     @property
     def prompt_tokens(self) -> int:
@@ -276,37 +261,9 @@ class TraceData:
     end_time: datetime
     spans: list[SpanData] = field(default_factory=list)
 
-    @property
-    def root_span(self) -> SpanData | None:
-        for span in self.spans:
-            if span.parent_id is None:
-                return span
-        return None
-
-    @property
-    def tool_spans(self) -> list[SpanData]:
-        return [s for s in self.spans if s.span_kind == "TOOL"]
-
-
-@dataclass
-class SessionData:
-    """A session container — one or more traces grouped by session id.
-
-    Most sources emit one trace per session, but a session can span
-    multiple traces to a single session (sub-agents, retries). Tasks
-    and Themes are computed over the union of all spans across all
-    traces in the SessionData.
-    """
-
-    session_id: str
-    traces: list[TraceData]
-    start_time: datetime
-    end_time: datetime
-
 
 __all__ = [
     "DiscoveredSession",
-    "SessionData",
     "SpanData",
     "TraceData",
     "failed_start_reason",

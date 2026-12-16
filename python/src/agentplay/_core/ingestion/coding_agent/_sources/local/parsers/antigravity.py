@@ -57,6 +57,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
     arg_digest,
     file_path_attribute,
 )
@@ -65,7 +66,6 @@ from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 logger = logging.getLogger(__name__)
 
-_TRUNCATE = 2000
 
 _TOOL_ALIASES: dict[str, str] = aliases_for("antigravity")
 
@@ -142,7 +142,7 @@ def parse_antigravity(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 "cwd": "",
                 "llm.token_count.prompt": 0,
@@ -159,7 +159,7 @@ def parse_antigravity(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts, tool_seq
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
         # Flush unmatched calls as dangling spans (execution step never arrived).
         for queue in pending.values():
             for call, tool_turn_id, call_ts, call_event in queue:
@@ -276,8 +276,8 @@ def _build_tool_span(trace_id, turn_id, call, step, start, end, seq: int = 0) ->
         "code.edit_evidence": extract_edit_evidence(
             tool_name, input_value, successful=not is_error and bool(step)
         ),
-        "input.value": input_value[:_TRUNCATE],
-        "output.value": output_value[:_TRUNCATE],
+        "input.value": input_value[:TRUNCATE],
+        "output.value": output_value[:TRUNCATE],
         **file_path_attribute(args),
     }
 

@@ -246,47 +246,6 @@ def skill_name_from_skill_md_path(file_path: str) -> str | None:
     return name if is_valid_skill_name(name) else None
 
 
-def skill_summary(text: str, *, limit: int = 160) -> str:
-    """One-line description of an authored skill, from its SKILL.md body.
-
-    Prefers the frontmatter ``description:`` field; otherwise the first prose
-    line (skipping YAML frontmatter, Markdown headings, and blanks). Returns ""
-    when nothing usable is found. Truncated to ``limit`` chars.
-
-    Lives here beside the name rules so every consumer gets the same
-    answer. The ``limit`` default keeps the text short enough to compare
-    by token overlap: an untruncated body dilutes the score.
-
-    Args:
-        text: The full SKILL.md body, or "" when no definition was captured.
-        limit: Max characters of the extracted description.
-
-    Returns:
-        The description line, truncated, or "" when nothing usable is found.
-    """
-    if not text:
-        return ""
-    in_frontmatter = False
-    for i, raw in enumerate(text.splitlines()):
-        line = raw.strip()
-        if i == 0 and line == "---":
-            in_frontmatter = True
-            continue
-        if in_frontmatter:
-            if line == "---":
-                in_frontmatter = False
-                continue
-            if line.lower().startswith("description:"):
-                desc = line.split(":", 1)[1].strip().strip("'\"")
-                if desc:
-                    return desc[:limit].rstrip()
-            continue
-        if not line or line.startswith("#") or line.startswith("---"):
-            continue
-        return line[:limit].rstrip()
-    return ""
-
-
 # tool names that load a skill, and the span attribute carrying the
 # invoked name so a consumer never has to re-parse a truncated ``input.value``.
 SKILL_TOOL_NAMES = frozenset({"skill", "activate_skill"})

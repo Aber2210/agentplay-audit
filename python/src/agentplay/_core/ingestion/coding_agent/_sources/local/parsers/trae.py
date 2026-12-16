@@ -36,6 +36,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
     arg_digest,
     file_path_attribute,
 )
@@ -44,7 +45,6 @@ from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 logger = logging.getLogger(__name__)
 
-_TRUNCATE = 2000
 
 # Sentinel for "this record carries no time": deterministic across rebuilds.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -106,7 +106,7 @@ def parse_trae(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
         turn = None
         turn_output_parts = []
 
@@ -124,7 +124,7 @@ def parse_trae(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 "output.value": "",
                 "cwd": cwd,
                 # Trae's memento blob records no token counts.
@@ -228,7 +228,7 @@ def _build_tool_span(trace_id, turn_id, payload, start, event, seq: int = 0):
         attributes={
             "tool.name": tool_name,
             "code.edit_evidence": extract_edit_evidence(tool_name, input_value, successful=done),
-            "input.value": input_value[:_TRUNCATE],
+            "input.value": input_value[:TRUNCATE],
             "output.value": "",
             **file_path_attribute(args),
         },

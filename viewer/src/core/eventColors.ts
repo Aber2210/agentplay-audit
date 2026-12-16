@@ -8,7 +8,6 @@
  * through `resolveCssColor` so light and dark both follow the theme.
  */
 import {
-  CHROME,
   PRIMARY,
   PRIMARY_ACCENT,
   SERIES,
@@ -170,8 +169,6 @@ export const CATEGORY_COLOR: Record<Category, string> = {
 export const TRAIL_COLOR = PRIMARY_ACCENT;
 /** Single-series meter fill (agents cost share). */
 export const PANEL_BAR_COLOR = PRIMARY;
-export const GRID_COLOR = CHROME.grid;
-export const AXIS_COLOR = CHROME.axis;
 
 /** Faint fill for nodes touched before the active window. */
 export const FAINT_FILL = 'var(--ds-gray-subtler)';

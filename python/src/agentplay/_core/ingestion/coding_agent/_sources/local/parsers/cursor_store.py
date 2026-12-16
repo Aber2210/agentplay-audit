@@ -81,6 +81,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_KIND_SQLITE,
     SOURCE_ROW_CURSOR_KEY,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    TRUNCATE,
+)
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
@@ -92,7 +95,6 @@ from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 logger = logging.getLogger(__name__)
 
 # input.value / output.value truncation, matching every other local parser.
-_TRUNCATE = 2000
 
 # Raw -> canonical tool names live in the shared table (tool_taxonomy.py).
 _TOOL_ALIASES: dict[str, str] = aliases_for("cursor")
@@ -308,7 +310,7 @@ def parse_cursor_store(
     def _close_turn() -> None:
         nonlocal turn, turn_output_parts, turn_model
         if turn is not None:
-            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:_TRUNCATE]
+            turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
             if turn_model:
                 turn.attributes["llm.model_name"] = turn_model
         turn = None
@@ -334,7 +336,7 @@ def parse_cursor_store(
             start_time=ts,
             end_time=ts,
             attributes={
-                "input.value": input_value[:_TRUNCATE],
+                "input.value": input_value[:TRUNCATE],
                 **creation_command_attributes(input_value),
                 "output.value": "",
                 # Cursor records cwd once on the header, not per message, so
@@ -664,14 +666,14 @@ def _build_tool_span(
                 input_value,
                 successful=result is not None and not is_error,
             ),
-            "input.value": input_value[:_TRUNCATE],
+            "input.value": input_value[:TRUNCATE],
             **command_attrs,
             **creation_output_attributes(
                 output_value,
                 command_attrs.get("pr.create.provider"),
                 command_attrs.get("pr.create.repository"),
             ),
-            "output.value": output_value[:_TRUNCATE],
+            "output.value": output_value[:TRUNCATE],
             **source_attrs,
         },
     )
@@ -705,11 +707,11 @@ def _normalize_file_path_arg(args: dict) -> dict:
     get no `file_path`, matching how Claude's `Bash` calls are handled.
 
     `file_path` is PREPENDED, not appended: `_build_tool_span` serializes
-    these args to JSON and truncates to `_TRUNCATE` chars for the span's
+    these args to JSON and truncates to `TRUNCATE` chars for the span's
     `input.value`, which `file_paths.py`'s regex then scans — a key added at
     the end can be sheared off by that truncation before it's ever read.
     This matters in practice for `edit_file_v2`, whose args carry the whole
-    edit diff under `streamingContent`, easily past `_TRUNCATE` on its own.
+    edit diff under `streamingContent`, easily past `TRUNCATE` on its own.
 
     Args:
         args: The tool-call's raw `args` dict (already confirmed a dict

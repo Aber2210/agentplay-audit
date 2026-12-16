@@ -13,37 +13,10 @@ from collections import Counter
 from difflib import SequenceMatcher
 from hashlib import sha256
 from typing import Any
-from urllib.parse import urlsplit
 
 ALGORITHM_VERSION = "edit-replay-v1"
 MAX_HASHES_PER_CALL = 2048
 MAX_EDITS_PER_CALL = 32
-
-
-def canonical_repository(remote: str) -> str | None:
-    """Return host/owner/repository without credentials or transport aliases."""
-    if not isinstance(remote, str):
-        return None
-    candidate = remote.strip()
-    ssh = re.fullmatch(r"[^/@\s]+@([^/:\s]+):(.+)", candidate)
-    if ssh:
-        candidate = "ssh://" + ssh[1] + "/" + ssh[2]
-    try:
-        parsed = urlsplit(candidate)
-    except ValueError:
-        return None
-    if parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname:
-        return None
-    path = parsed.path.strip("/").removesuffix(".git")
-    if len(path.split("/")) < 2 or any(p in {"", ".", ".."} for p in path.split("/")):
-        return None
-    if not re.fullmatch(r"[A-Za-z0-9_.\-/]+", path):
-        return None
-    return (
-        parsed.hostname.lower()
-        + "/"
-        + (path.lower() if parsed.hostname.lower() == "github.com" else path)
-    )
 
 
 def line_fingerprints(content: str) -> list[str]:

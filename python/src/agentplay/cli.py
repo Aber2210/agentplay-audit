@@ -36,7 +36,6 @@ def _dim(s: str) -> str:
     return f"\033[2m{s}\033[0m" if _TTY else s
 
 
-
 def _since(value: str | None) -> datetime | None:
     """Parse ``30d`` / ``12h`` / ``2026-09-01``."""
     if not value:
@@ -51,6 +50,16 @@ def _since(value: str | None) -> datetime | None:
         return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
         raise SystemExit(f"agentplay: can't read --since {value!r}; use 30d, 12h, 2w or YYYY-MM-DD") from None
+
+
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise SystemExit(f"agentplay: expected a positive integer, got {value!r}") from None
+    if n < 1:
+        raise SystemExit(f"agentplay: expected a positive integer, got {value!r}")
+    return n
 
 
 def _agents(value: str | None) -> set[str] | None:
@@ -359,7 +368,8 @@ def cmd_import(args: argparse.Namespace) -> int:
             break
         sid = str(doc["session"]["id"] or "")
         started = doc["session"]["startedAt"]
-        # 同 id 覆盖会静默替换既有记录（含对方机器发回的改版地图），必须先比对内容。
+        # Overwriting the same id would silently replace an existing record (including a
+        # revised map sent back from another machine); compare content first.
         force = bool(getattr(args, "force", False))
         row = st.index.get(sid)
         # A map on disk with no row is still a record: `get()` cannot see it (the row
@@ -450,7 +460,8 @@ def cmd_import(args: argparse.Namespace) -> int:
                      "sessionTitle": args.title or None, "contentHash": builder.content_hash(doc),
                      "imported": str(path)})
         n += 1
-    # 先落盘再报错：中途失败时前面已写入的 map 不能变成索引外的孤儿。
+    # Persist before reporting an error: a mid-loop failure must not leave maps
+    # already written this run as orphans outside the index.
     st.save_index()
     if failed:
         if n:
@@ -523,7 +534,6 @@ def _import_shape_problem(doc: dict) -> str | None:
     return None
 
 
-
 def cmd_agents(_args: argparse.Namespace) -> int:
     homes = discover.Homes.default()
     present = homes.present()
@@ -541,7 +551,7 @@ def _build_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rebuild", action="store_true", help="rebuild every selected map")
     p.add_argument("--path-mode", default="relative", choices=["relative", "dirs_only", "hashed"],
                    help="how file paths are recorded in maps (default: relative)")
-    p.add_argument("--limit", type=int, help="newest N sessions only")
+    p.add_argument("--limit", type=_positive_int, help="newest N sessions only")
     p.add_argument("--no-titles", action="store_true", help="don't keep local session titles in the index")
 
 
@@ -571,7 +581,7 @@ def parser() -> argparse.ArgumentParser:
     b.set_defaults(fn=cmd_build)
 
     ls = sub.add_parser("list", parents=[common], help="list built sessions")
-    ls.add_argument("--limit", type=int)
+    ls.add_argument("--limit", type=_positive_int)
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(fn=cmd_list)
 
@@ -632,7 +642,7 @@ def main(argv: list[str] | None = None) -> int:
         # `-W` or PYTHONWARNINGS still opts back in.
         warnings.simplefilter("ignore")
     if not getattr(args, "fn", None):
-        args = ap.parse_args(["view", *(argv or sys.argv[1:])])
+        args = ap.parse_args(["view", *(sys.argv[1:] if argv is None else argv)])
     try:
         rv = args.fn(args)
     except KeyboardInterrupt:

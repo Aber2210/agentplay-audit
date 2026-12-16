@@ -330,7 +330,7 @@ class Store:
         `paths` narrows the scan to specific files; the reconcile path passes only
         the ones that could not be explained by an existing row.
         """
-        from . import builder  # 延迟导入：store 与 builder 互不依赖顶层符号
+        from . import builder  # deferred import: keeps store importable without builder
 
         rebuilt: dict[str, dict[str, Any]] = {}
         skipped = 0

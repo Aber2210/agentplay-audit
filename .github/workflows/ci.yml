@@ -65,7 +65,7 @@ jobs:
           diff -r viewer/dist python/src/agentplay/viewer
 
       - name: Clean-tree guard
-        run: python3 scripts/check_clean.py
+        run: python3 scripts/check_clean.py --strict
 
       - name: CLI smoke
         run: |
@@ -95,4 +95,4 @@ jobs:
         run: uv run --frozen --no-sync pytest -q
 
       - name: Clean-tree guard
-        run: python scripts/check_clean.py
+        run: python scripts/check_clean.py --strict

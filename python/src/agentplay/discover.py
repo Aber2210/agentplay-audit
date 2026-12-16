@@ -41,7 +41,7 @@ import re
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -569,5 +569,3 @@ def local_task_titles(c: Candidate, source: Any | None = None) -> list[str | Non
     return None
 
 
-def now_utc() -> datetime:
-    return datetime.now(UTC)

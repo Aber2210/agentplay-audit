@@ -1,37 +1,17 @@
-"""TraceSource Protocol — what every coding-agent source implements.
+"""Shared helpers for coding-agent source adapters.
 
-Sources discover sessions and parse transcripts into the universal
-`SpanData` shape. Anything that conforms to this Protocol can plug into
-the ingestion pipeline without the rest of the code knowing where the
-data came from.
-
-# Why a Protocol and not an ABC
-
-Sources are duck-typed across multiple parser implementations (local
-Claude, local Codex, local Copilot, and so on). A `Protocol` needs no
-inheritance chain and no metaclass gymnastics. `@runtime_checkable` makes
-`isinstance(x, TraceSource)` work at the factory boundary.
-
-# Identity convention — source-prefixed session IDs
-
-Every source emits `session_id` strings prefixed by the source name
-so collisions across sources are impossible:
-
-- `local:{agent}:{file_stem}`
-
-The prefix is also how the `source` value on a session is derived.
-Sources MUST emit the same prefix consistently: it must match
-`source.source_name`.
+Holds the session byte cap and its error type, plus the signal-blob helper
+that pulls harness signals and tool distribution off a parsed span list.
+Every source emits source-prefixed session ids (``local:{agent}:{file_stem}``)
+so collisions across sources are impossible.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime
-from typing import Protocol, runtime_checkable
 
 from agentplay._core.ingestion.coding_agent.metrics import session_tool_distribution
-from agentplay._core.ingestion.coding_agent.spans import DiscoveredSession, SpanData
+from agentplay._core.ingestion.coding_agent.spans import SpanData
 
 # Hard backstop only: a transcript larger than this is rejected rather than
 # parsed. It exists to catch pathological multi-GB transcripts that would
@@ -85,48 +65,4 @@ def build_sidecar_signals(spans: list[SpanData]) -> dict:
     return out
 
 
-@runtime_checkable
-class TraceSource(Protocol):
-    """The contract every coding-agent source adapter satisfies.
-
-    The built-in implementation lives under `local/`.
-    """
-
-    source_name: str
-    """Currently 'local'. Used as the prefix for
-    `session_id` values this source emits and as the `source` value on
-    the resulting session."""
-
-    def capabilities(self) -> frozenset[str]:
-        """What this source can produce. Used by extractors to decide
-        whether they have enough signal — e.g. token counts may be
-        absent for some sources, in which case `total_cost_usd`
-        is left null on the Session."""
-        ...
-
-    def discover_sessions(
-        self,
-        start_time: datetime | None = None,
-        end_time: datetime | None = None,
-    ) -> list[DiscoveredSession]:
-        """Walk the source and list every session in `[start_time, end_time]`.
-
-        Returns lightweight `DiscoveredSession` rows — span count + time
-        bounds, enough for the pipeline to decide what to fetch. The
-        actual transcript content arrives via `get_spans_by_session`.
-        """
-        ...
-
-    def get_spans_by_session(self, session_id: str) -> list[SpanData]:
-        """Parse the session's transcript into a span list.
-
-        Returned spans MUST include a root `Session` span (with
-        `parent_id is None`) carrying session-level attributes
-        (`user.id`, `llm.model_name`, `session.id`, optional
-        `project.name`, plus any source-specific harness signals
-        under `harness.*` keys).
-        """
-        ...
-
-
-__all__ = ["TraceSource"]
+__all__ = ["MAX_SESSION_BYTES", "OversizedSessionError", "build_sidecar_signals"]
