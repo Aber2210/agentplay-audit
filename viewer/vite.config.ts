@@ -25,5 +25,23 @@ export default defineConfig({
     env: { TZ: 'America/Los_Angeles' },
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text-summary'],
+      // Text summary only: the temporary v8 files live under reportsDirectory
+      // and are removed after reporting; the reports directory itself is not
+      // wiped before each run.
+      clean: false,
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts'],
+      // Floors sit a few points under the measured baseline so ordinary churn
+      // does not fail CI while a real coverage regression does.
+      thresholds: {
+        statements: 44,
+        branches: 36,
+        functions: 35,
+        lines: 44,
+      },
+    },
   },
 });

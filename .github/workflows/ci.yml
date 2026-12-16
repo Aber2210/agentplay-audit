@@ -33,9 +33,11 @@ jobs:
         working-directory: python
         run: uv run --frozen --no-sync ruff check src tests
 
-      - name: Pytest
+      - name: Pytest with coverage gate
         working-directory: python
-        run: uv run --frozen --no-sync pytest -q
+        run: |
+          uv run --frozen --no-sync coverage run -m pytest -q
+          uv run --frozen --no-sync coverage report
 
       - uses: actions/setup-node@v4
         with:
@@ -54,9 +56,9 @@ jobs:
         working-directory: viewer
         run: pnpm run typecheck
 
-      - name: Viewer tests
+      - name: Viewer tests with coverage gate
         working-directory: viewer
-        run: pnpm test
+        run: pnpm run test:coverage
 
       - name: Build viewer and bundle into the python package
         run: |
