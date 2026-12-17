@@ -175,7 +175,27 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', raf);
   vi.stubGlobal('cancelAnimationFrame', caf);
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  // A no-op 2D context: drawing runs for real (so timelineDraw is exercised)
+  // without needing a canvas backend in jsdom.
+  const fakeCtx = new Proxy(
+    {},
+    {
+      get(target, prop) {
+        if (typeof prop === 'symbol') return undefined;
+        if (prop in target) return (target as Record<string, unknown>)[prop];
+        return () => undefined;
+      },
+      set(target, prop, value) {
+        (target as Record<string, unknown>)[String(prop)] = value;
+        return true;
+      },
+    }
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    fakeCtx as unknown as CanvasRenderingContext2D
+  );
+  Element.prototype.setPointerCapture = () => undefined;
+  Element.prototype.releasePointerCapture = () => undefined;
   window.history.replaceState(null, '', '/');
   localStorage.clear();
   setDockHeight(null);
@@ -391,6 +411,39 @@ describe('TimelineDock', () => {
     expect(clear).not.toBeNull();
     await clickAsync(clear);
     expect(lens()).toBe('main');
+  });
+
+  it('scrubs the timeline canvas on pointer down and move', async () => {
+    const el = await mountDock();
+    const p = () => Number(el.querySelector('output[data-testid="p"]')?.textContent);
+    expect(p()).toBe(7);
+    const canvas = el.querySelector('canvas') as HTMLCanvasElement;
+    expect(canvas).not.toBeNull();
+    // Far below the task lane so this is a scrub, not a task-bracket click.
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 1000 })
+      );
+    });
+    expect(p()).toBe(0);
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 795, clientY: 1000 })
+      );
+    });
+    expect(p()).toBe(7);
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 795, clientY: 1000 })
+      );
+    });
+    // A move after pointer-up no longer scrubs.
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 0, clientY: 1000 })
+      );
+    });
+    expect(p()).toBe(7);
   });
 
   it('drives playback buttons and resizes the dock from the keyboard grip', async () => {
