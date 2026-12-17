@@ -54,9 +54,9 @@ pythonpath = ["src"]
 source = ["agentplay"]
 
 [tool.coverage.report]
-# Baseline measured ~77% line coverage; keep a 5-point buffer so ordinary churn
+# Baseline measured ~81% line coverage; keep a 5-point buffer so ordinary churn
 # passes while a coverage regression fails CI.
-fail_under = 72
+fail_under = 76
 show_missing = true
 
 [tool.ruff]
