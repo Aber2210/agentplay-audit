@@ -144,8 +144,37 @@ function makeModel(m: SessionMap): MapModel {
 const model = makeModel(map);
 const emptyModel = makeModel(emptyMap);
 
-function Harness() {
-  const x = useExplorerScope(map.session.id, map);
+const mapTwoSubs: SessionMap = sessionMapSchema.parse({
+  ...map,
+  agents: [
+    ...map.agents,
+    {
+      id: 'sa-2',
+      parent: 'main',
+      kind: 'subagent',
+      subagentType: 'Plan',
+      cost: 0,
+      calls: 1,
+    },
+  ],
+  events: [
+    ...map.events,
+    {
+      seq: 6,
+      t: 6_000,
+      agent: 'sa-2',
+      kind: 'edit',
+      err: false,
+      tool: 'Edit',
+      verb: 'Edit',
+      cat: 'file',
+      targets: [{ file: 0, touch: 'edit' }],
+    },
+  ],
+});
+
+function Harness({ m = map }: { m?: SessionMap }) {
+  const x = useExplorerScope(m.session.id, m);
   const model = useMapModel(x.map);
   const [collapsed, setCollapsed] = useState(false);
   const [mode, setMode] = useState<'session' | 'list'>('session');
@@ -354,6 +383,52 @@ describe('ExplorerSidebar', () => {
     const view = await mount(<ListHarness />);
     expect(view.host.textContent).toBe('LIST ELEMENT');
     expect(setSidebarMode).not.toBeNull();
+    view.unmount();
+  });
+
+  it('selects tasks from the sidebar and jumps to errors hidden by the scope', async () => {
+    const view = await mount();
+    const tasks = (await import('@/core/sessionScope')).sessionTasks(map).tasks;
+    const noun = taskNoun(tasks);
+    const taskRow = view.host.querySelector(`button[aria-label^="${noun.one} 2:"]`);
+    expect(taskRow).not.toBeNull();
+    await clickAsync(taskRow);
+    expect(view.host.querySelector('[data-testid="task"]')?.textContent).toBe('2');
+
+    const errorsTab = Array.from(view.host.querySelectorAll('[role="tab"]')).find(
+      (t) => t.textContent?.includes('Errors')
+    );
+    await clickAsync(errorsTab ?? null);
+    const errRow = view.host.querySelector('button[aria-label*="at event 2"]');
+    expect(errRow).not.toBeNull();
+    await clickAsync(errRow);
+    expect(view.host.querySelector('[data-testid="jumped"]')?.textContent).toMatch(/:2$/);
+    view.unmount();
+  });
+
+  it('steps between subagents from the sidebar and the collapsed strip', async () => {
+    const view = await mount(<Harness m={mapTwoSubs} />);
+    await clickAsync(view.host.querySelector('[data-testid="lens-sub"]'));
+    expect(view.host.querySelector('[data-testid="lens"]')?.textContent).toBe('sa-1');
+    const next = view.host.querySelector('button[aria-label="Next subagent"]');
+    expect(next).not.toBeNull();
+    await clickAsync(next);
+    expect(view.host.querySelector('[data-testid="lens"]')?.textContent).toBe('sa-2');
+    const prev = view.host.querySelector('button[aria-label="Previous subagent"]');
+    expect(prev).not.toBeNull();
+    await clickAsync(prev);
+    expect(view.host.querySelector('[data-testid="lens"]')?.textContent).toBe('sa-1');
+
+    // Collapse the sidebar while a subagent is open: the strip steps too.
+    await clickAsync(view.host.querySelector('button[aria-label="Collapse sidebar"]'));
+    const stripNext = view.host.querySelector('button[aria-label="Next subagent"]');
+    expect(stripNext).not.toBeNull();
+    await clickAsync(stripNext);
+    expect(view.host.querySelector('[data-testid="lens"]')?.textContent).toBe('sa-2');
+    const stripPrev = view.host.querySelector('button[aria-label="Previous subagent"]');
+    expect(stripPrev).not.toBeNull();
+    await clickAsync(stripPrev);
+    expect(view.host.querySelector('[data-testid="lens"]')?.textContent).toBe('sa-1');
     view.unmount();
   });
 });
