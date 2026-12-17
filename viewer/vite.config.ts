@@ -24,6 +24,10 @@ export default defineConfig({
     // Non-UTC on purpose: the server speaks UTC dates, so local-time bugs show.
     env: { TZ: 'America/Los_Angeles' },
     globals: true,
+    // Generous timeout: jsdom + coverage suites are CPU-heavy and slow CI
+    // runners occasionally need more than the 5s default for one case.
+    testTimeout: 15000,
+    hookTimeout: 15000,
     include: ['src/**/*.test.{ts,tsx}'],
     coverage: {
       provider: 'v8',
@@ -34,14 +38,14 @@ export default defineConfig({
       clean: false,
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts'],
-      // Floors sit a few points under the measured baseline (~78.8% statements,
-      // 70.1% branches, 74.0% functions, 79.9% lines) so ordinary churn does not
+      // Floors sit a few points under the measured baseline (~84.7% statements,
+      // 74.4% branches, 81.5% functions, 85.9% lines) so ordinary churn does not
       // fail CI while a real coverage regression does.
       thresholds: {
-        statements: 74,
-        branches: 66,
-        functions: 70,
-        lines: 75,
+        statements: 81,
+        branches: 71,
+        functions: 77,
+        lines: 82,
       },
     },
   },

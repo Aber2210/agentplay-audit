@@ -1,0 +1,461 @@
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NuqsAdapter } from 'nuqs/adapters/react';
+import {
+  SESSION_MAP_SCHEMA_V1,
+  sessionExplorerSessionSchema,
+  sessionMapSchema,
+  type SessionMap,
+} from '@/core/schema';
+import { SessionExplorerError } from '@/data/errors';
+import { useSessionExplorerMap, useSessionExplorerSessions } from '@/data/hooks';
+import { SessionExplorer } from './SessionExplorer';
+
+vi.mock('@/data/hooks', () => ({
+  useSessionExplorerSessions: vi.fn(),
+  useSessionExplorerMap: vi.fn(),
+}));
+vi.mock('./PromptImages', () => ({
+  PromptImages: () => <div data-testid="prompt-images" />,
+}));
+
+// React 19 requires this flag so `act` drives the jsdom render synchronously.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+class FakeResizeObserver implements ResizeObserver {
+  constructor(private readonly cb: ResizeObserverCallback) {}
+  observe(target: Element): void {
+    this.cb(
+      [{ target, contentRect: { width: 800, height: 300 } } as ResizeObserverEntry],
+      this
+    );
+  }
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+const map: SessionMap = sessionMapSchema.parse({
+  schema: SESSION_MAP_SCHEMA_V1,
+  session: {
+    id: 'local:claude-code:s1',
+    agentTool: 'claude-code',
+    startedAt: '2026-09-10T01:00:00Z',
+    durationMs: 60_000,
+    models: ['claude-opus-5'],
+    outcome: 'verified',
+  },
+  totals: { calls: 2, requests: 1, costUsd: 0.25 },
+  repos: [{ id: 'r0', name: 'backend', remote: 'org/backend' }],
+  files: [{ id: 0, repo: 'r0', path: 'src/a.py', reads: 1, edits: 1, op: 'edit' }],
+  agents: [
+    { id: 'main', parent: null, kind: 'main', cost: 0.25, calls: 2 },
+    {
+      id: 'sa-1',
+      parent: 'main',
+      kind: 'subagent',
+      subagentType: 'Explore',
+      cost: 0,
+      calls: 1,
+    },
+  ],
+  events: [
+    { seq: 0, t: 0, agent: 'main', kind: 'user', chars: 10 },
+    {
+      seq: 1,
+      t: 1_000,
+      agent: 'main',
+      kind: 'edit',
+      err: false,
+      tool: 'Edit',
+      verb: 'Edit',
+      cat: 'file',
+      targets: [{ file: 0, touch: 'edit' }],
+    },
+    {
+      seq: 2,
+      t: 2_000,
+      agent: 'main',
+      kind: 'error',
+      err: true,
+      source: 'llm',
+      errClass: 'timeout',
+    },
+    { seq: 3, t: 3_000, agent: 'main', kind: 'user', chars: 12 },
+    {
+      seq: 4,
+      t: 4_000,
+      agent: 'sa-1',
+      kind: 'edit',
+      err: false,
+      tool: 'Edit',
+      verb: 'Edit',
+      cat: 'file',
+      targets: [{ file: 0, touch: 'edit' }],
+    },
+    { seq: 5, t: 5_000, agent: 'main', kind: 'llm', err: false, model: 'claude-opus-5', cost: 0.25 },
+  ],
+});
+
+const emptyMap: SessionMap = sessionMapSchema.parse({
+  schema: SESSION_MAP_SCHEMA_V1,
+  session: {
+    id: 'local:claude-code:s1',
+    agentTool: 'claude-code',
+    startedAt: '2026-09-10T01:00:00Z',
+    durationMs: 0,
+  },
+  totals: { calls: 0, requests: 0 },
+  repos: [],
+  files: [],
+  agents: [],
+  events: [],
+});
+
+const row1 = sessionExplorerSessionSchema.parse({
+  sessionId: 'local:claude-code:s1',
+  startedAt: '2026-09-10T01:00:00Z',
+  durationMs: 60_000,
+  agentTool: 'claude-code',
+  repos: ['backend'],
+  calls: 2,
+  userTurns: 2,
+  costUsd: 0.25,
+  sessionTitle: 'First task',
+});
+
+const row2 = sessionExplorerSessionSchema.parse({
+  sessionId: 'local:claude-code:s2',
+  startedAt: '2026-09-09T01:00:00Z',
+  durationMs: 30_000,
+  agentTool: 'codex',
+  repos: ['cli'],
+  calls: 1,
+  userTurns: 1,
+  costUsd: 0.05,
+  sessionTitle: 'Second task',
+});
+
+function listState(over: Record<string, unknown> = {}) {
+  return {
+    data: { pages: [{ sessions: [row1, row2], hasMore: false, nextCursor: null }] },
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: vi.fn(),
+    ...over,
+  };
+}
+
+function mapState(over: Record<string, unknown> = {}) {
+  return {
+    data: map,
+    isLoading: false,
+    isError: false,
+    error: null,
+    unavailable: new Set<string>(),
+    retry: vi.fn(),
+    ...over,
+  };
+}
+
+let listReturn: ReturnType<typeof listState>;
+let mapReturn: ReturnType<typeof mapState>;
+
+let host: HTMLDivElement | null = null;
+let root: Root | null = null;
+let client: QueryClient;
+
+beforeEach(() => {
+  vi.mocked(useSessionExplorerSessions).mockReset();
+  vi.mocked(useSessionExplorerMap).mockReset();
+  listReturn = listState();
+  mapReturn = mapState();
+  vi.mocked(useSessionExplorerSessions).mockImplementation(
+    () => listReturn as never
+  );
+  vi.mocked(useSessionExplorerMap).mockImplementation(
+    () => mapReturn as never
+  );
+  const raf = vi.fn(() => 1);
+  vi.stubGlobal('requestAnimationFrame', raf);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  const fakeCtx = new Proxy(
+    {},
+    {
+      get(target, prop) {
+        if (typeof prop === 'symbol') return undefined;
+        if (prop in target) return (target as Record<string, unknown>)[prop];
+        return () => undefined;
+      },
+      set(target, prop, value) {
+        (target as Record<string, unknown>)[String(prop)] = value;
+        return true;
+      },
+    }
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    fakeCtx as unknown as CanvasRenderingContext2D
+  );
+  Element.prototype.setPointerCapture = () => undefined;
+  Element.prototype.releasePointerCapture = () => undefined;
+  Element.prototype.scrollIntoView = () => undefined;
+  window.history.replaceState(null, '', '/');
+  localStorage.clear();
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+  localStorage.clear();
+});
+
+async function mountExplorer(
+  props: Partial<Parameters<typeof SessionExplorer>[0]> = {}
+) {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const target = host;
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={client}>
+        <NuqsAdapter>
+          <SessionExplorer windowKey="mtd" {...props} />
+        </NuqsAdapter>
+      </QueryClientProvider>
+    );
+  });
+  return {
+    host: target,
+    unmount: () => {
+      act(() => root!.unmount());
+      target.remove();
+      if (host === target) {
+        host = null;
+        root = null;
+      }
+    },
+  };
+}
+
+const clickAsync = async (el: Element | null) => {
+  if (!el) throw new Error('missing element');
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+};
+
+describe('SessionExplorer', () => {
+  it('shows the skeleton while the session list is loading', async () => {
+    listReturn = listState({ isLoading: true, data: undefined });
+    const view = await mountExplorer();
+    expect(view.host.querySelector('input[aria-label="Filter sessions"]')).toBeNull();
+    expect(view.host.textContent).not.toContain('First task');
+    view.unmount();
+  });
+
+  it('shows the list error state and retries', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const refetch = vi.fn();
+    listReturn = listState({ isError: true, error: new Error('boom'), refetch, data: undefined });
+    const view = await mountExplorer();
+    expect(view.host.textContent).toContain('Could not load sessions');
+    const retry = Array.from(view.host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Try again'
+    );
+    expect(retry).toBeDefined();
+    await clickAsync(retry ?? null);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('shows the empty state with the window select and optional action', async () => {
+    listReturn = listState({ data: { pages: [{ sessions: [], hasMore: false, nextCursor: null }] } });
+    const onWindowChange = vi.fn();
+    const view = await mountExplorer({
+      onWindowChange,
+      emptyAction: <button>Open a map file</button>,
+    });
+    expect(view.host.textContent).toContain('No session maps yet');
+    expect(view.host.querySelector('button[aria-label="Select time window"]')).not.toBeNull();
+    expect(view.host.textContent).toContain('Open a map file');
+    view.unmount();
+  });
+
+  it('renders the list, the selected session replay and switches sidebar modes', async () => {
+    const view = await mountExplorer();
+    expect(view.host.textContent).toContain('First task');
+    expect(view.host.textContent).toContain('Second task');
+    expect(view.host.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(view.host.querySelector('section[aria-label="Timeline"]')).not.toBeNull();
+    expect(view.host.textContent).toContain('Verified');
+
+    // Open the first session: the sidebar switches to the session card.
+    const openFirst = Array.from(
+      view.host.querySelectorAll('button[aria-label^="Open "]')
+    ).find((b) => b.getAttribute('aria-label')?.includes('First task'));
+    expect(openFirst).toBeDefined();
+    await clickAsync(openFirst ?? null);
+    expect(view.host.textContent).toContain('All sessions');
+    const allSessions = Array.from(view.host.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('All sessions')
+    );
+    expect(allSessions).toBeDefined();
+    await clickAsync(allSessions ?? null);
+    expect(view.host.querySelector('input[aria-label="Filter sessions"]')).not.toBeNull();
+
+    // Collapse → rail; expand restores the sidebar.
+    const collapse = view.host.querySelector(
+      'button[aria-label="Collapse sidebar"]'
+    );
+    expect(collapse).not.toBeNull();
+    await clickAsync(collapse);
+    const rail = view.host.querySelector('button[aria-label^="Show sidebar"]');
+    expect(rail).not.toBeNull();
+    await clickAsync(rail);
+    expect(view.host.querySelector('button[aria-label="Collapse sidebar"]')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('selects a session from the list and handles search input', async () => {
+    const view = await mountExplorer();
+    const rows = Array.from(
+      view.host.querySelectorAll('nav[aria-label="Sessions with maps"] button[aria-current]')
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    const second = Array.from(
+      view.host.querySelectorAll('button')
+    ).find((b) => b.textContent?.includes('Second task'));
+    expect(second).not.toBeNull();
+    await clickAsync(second ?? null);
+    expect(window.location.search).toContain('session=');
+    expect(vi.mocked(useSessionExplorerMap).mock.calls.length).toBeGreaterThan(0);
+
+    const input = view.host.querySelector(
+      'input[aria-label="Filter sessions"]'
+    ) as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )?.set;
+    await act(async () => {
+      setter?.call(input, 'billing');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(window.location.search).toContain('sq=billing');
+    view.unmount();
+  });
+
+  it('shows the map error copy for every error kind and retries generic failures', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const retry = vi.fn();
+    mapReturn = mapState({ isError: true, error: new Error('boom'), retry });
+    const generic = await mountExplorer();
+    expect(generic.host.textContent).toContain('Could not load this session map');
+    const retryButton = Array.from(generic.host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Try again'
+    );
+    expect(retryButton).toBeDefined();
+    await clickAsync(retryButton ?? null);
+    expect(retry).toHaveBeenCalledTimes(1);
+    generic.unmount();
+
+    mapReturn = mapState({
+      isError: true,
+      error: new SessionExplorerError('missing', 'not_found'),
+    });
+    const missing = await mountExplorer();
+    expect(missing.host.textContent).toContain('Map not available');
+    expect(
+      Array.from(missing.host.querySelectorAll('button')).some(
+        (b) => b.textContent?.trim() === 'Try again'
+      )
+    ).toBe(false);
+    missing.unmount();
+
+    mapReturn = mapState({
+      isError: true,
+      error: new SessionExplorerError('old', 'unsupported_schema'),
+    });
+    const unsupported = await mountExplorer();
+    expect(unsupported.host.textContent).toContain(
+      'This session map needs a newer page'
+    );
+    unsupported.unmount();
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('shows the map skeleton while the map is loading', async () => {
+    mapReturn = mapState({ isLoading: true, data: undefined });
+    const view = await mountExplorer();
+    expect(view.host.querySelector('svg[role="img"]')).toBeNull();
+    expect(view.host.textContent).not.toContain('Verified');
+    expect(view.host.textContent).toContain('First task');
+    view.unmount();
+  });
+
+  it('renders an empty-events session without dock or side panels', async () => {
+    mapReturn = mapState({ data: emptyMap });
+    const view = await mountExplorer();
+    expect(view.host.textContent).toContain('Nothing recorded in this session');
+    expect(view.host.querySelector('section[aria-label="Timeline"]')).toBeNull();
+    view.unmount();
+  });
+
+  it('consumes ?at= deep links and clears the param after seeking', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?session=${encodeURIComponent(row1.sessionId)}&at=2`
+    );
+    const view = await mountExplorer();
+    expect(view.host.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(window.location.search).toContain('session=');
+    expect(window.location.search).not.toContain('at=2');
+    view.unmount();
+  });
+
+  it('handles a list with more pages and a search with no matches', async () => {
+    const fetchNextPage = vi.fn();
+    listReturn = listState({
+      data: { pages: [{ sessions: [row1], hasMore: true, nextCursor: 'c1' }] },
+      hasNextPage: true,
+      fetchNextPage,
+    });
+    const view = await mountExplorer();
+    const more = Array.from(view.host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Load more sessions'
+    );
+    expect(more).toBeDefined();
+    await clickAsync(more ?? null);
+    expect(fetchNextPage).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    window.history.replaceState(null, '', '/?sq=nomatch');
+    listReturn = listState({
+      data: { pages: [{ sessions: [], hasMore: false, nextCursor: null }] },
+    });
+    const empty = await mountExplorer();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(empty.host.textContent).toContain('No sessions match this filter');
+    empty.unmount();
+  });
+});
