@@ -144,7 +144,7 @@ export function SessionList({
         />
       </div>
       {toolbar}
-      {tools.length > 1 ? (
+      {tools.length > 1 || tool !== 'all' ? (
         <ToolFilter tools={tools} tool={tool} onTool={setTool} />
       ) : null}
       <div className="ds-text-body-xs-medium text-ds-text-subtle">
