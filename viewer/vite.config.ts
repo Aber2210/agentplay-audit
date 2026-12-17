@@ -38,14 +38,14 @@ export default defineConfig({
       clean: false,
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts'],
-      // Floors sit a few points under the measured baseline (~84.7% statements,
-      // 74.4% branches, 81.5% functions, 85.9% lines) so ordinary churn does not
+      // Floors sit a few points under the measured baseline (~91.7% statements,
+      // 80.2% branches, 89.0% functions, 93.2% lines) so ordinary churn does not
       // fail CI while a real coverage regression does.
       thresholds: {
-        statements: 81,
-        branches: 71,
-        functions: 77,
-        lines: 82,
+        statements: 88,
+        branches: 76,
+        functions: 85,
+        lines: 89,
       },
     },
   },
