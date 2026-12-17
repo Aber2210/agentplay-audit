@@ -259,6 +259,18 @@ const clickAsync = async (el: Element | null) => {
   });
 };
 
+// nuqs writes URL updates inside transitions, which can settle after the
+// triggering act() resolves; wait for the query string rather than racing it.
+async function waitFor(check: () => boolean, label = 'condition', timeout = 3000) {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+}
+
 describe('SessionExplorer', () => {
   it('shows the skeleton while the session list is loading', async () => {
     listReturn = listState({ isLoading: true, data: undefined });
@@ -343,6 +355,7 @@ describe('SessionExplorer', () => {
     ).find((b) => b.textContent?.includes('Second task'));
     expect(second).not.toBeNull();
     await clickAsync(second ?? null);
+    await waitFor(() => window.location.search.includes('session='), 'session param');
     expect(window.location.search).toContain('session=');
     expect(vi.mocked(useSessionExplorerMap).mock.calls.length).toBeGreaterThan(0);
 
@@ -357,6 +370,10 @@ describe('SessionExplorer', () => {
       setter?.call(input, 'billing');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await waitFor(
+      () => window.location.search.includes('sq=billing'),
+      'search param'
+    );
     expect(window.location.search).toContain('sq=billing');
     view.unmount();
   });
@@ -426,6 +443,12 @@ describe('SessionExplorer', () => {
     );
     const view = await mountExplorer();
     expect(view.host.querySelector('svg[role="img"]')).not.toBeNull();
+    await waitFor(
+      () =>
+        window.location.search.includes('session=') &&
+        !window.location.search.includes('at=2'),
+      'at param consumed'
+    );
     expect(window.location.search).toContain('session=');
     expect(window.location.search).not.toContain('at=2');
     view.unmount();
