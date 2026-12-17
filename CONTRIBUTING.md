@@ -40,7 +40,7 @@ A parser turns one agent's transcript into the shared span shape: a root Session
    - add a value to `AgentType` and a sniffing rule to `detect_agent` in `parsers/base.py`;
    - export it from `parsers/__init__.py`;
    - add an indexer for the agent's home layout in `_sources/local/source.py`.
-4. **If the agent stores sessions in a database** rather than files, add a decoder to [`materialize.py`](python/src/agentplay/materialize.py) that writes one NDJSON transcript per session into the cache, following the OpenCode one. Open databases read-only (`mode=ro&immutable=1`), or copy them first if they are WAL-mode and may be live.
+4. **If the agent stores sessions in a database** rather than files, add a decoder module to the [`materialize/`](python/src/agentplay/materialize) package (one module per agent, following [`_opencode.py`](python/src/agentplay/materialize/_opencode.py)) and re-export its `find_*_candidates` finder from `__init__.py`. It must write one NDJSON transcript per session into the cache. Open databases read-only (`mode=ro&immutable=1`), or copy them first if they are WAL-mode and may be live.
 5. **Tell discovery where it lives.** Add the default home, and a `AGENTPLAY_<AGENT>_HOMES` override, to `Homes` in [`discover.py`](python/src/agentplay/discover.py). Add the agent to `AGENTS`, and to the tables in the README.
 6. **Test it.** Add parser tests in `python/tests/core/`. Also add one test that builds a map from your fixture and asserts that no text from it appears in the map (see `test_builder_never_leaks_free_text`).
 
