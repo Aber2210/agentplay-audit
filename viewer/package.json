@@ -12,6 +12,7 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "e2e": "node e2e/smoke.mjs",
     "demo": "node scripts/make-demo.mjs",
     "screenshots": "node scripts/screenshots.mjs"
   },

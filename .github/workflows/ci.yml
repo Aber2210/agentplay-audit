@@ -67,6 +67,14 @@ jobs:
           cp -r viewer/dist python/src/agentplay/viewer
           diff -r viewer/dist python/src/agentplay/viewer
 
+      - name: Install E2E browser
+        working-directory: viewer
+        run: pnpm exec playwright-core install --with-deps chromium
+
+      - name: E2E smoke (real browser)
+        working-directory: viewer
+        run: pnpm run e2e
+
       - name: Clean-tree guard
         run: python3 scripts/check_clean.py --strict
 

@@ -22,6 +22,7 @@ AGENTPLAY_SERVER=http://127.0.0.1:7317 pnpm dev   # proxy /api to `agentplay vie
                     # (start that with AGENTPLAY_DEV_ORIGINS=http://localhost:5173 so the signup card can post)
 pnpm test            # vitest: model and data-layer tests
 pnpm typecheck
+pnpm e2e             # real Chromium smoke: server + static hosting (needs a build + python/.venv)
 pnpm build           # tsc -b && vite build -> dist/
 node scripts/make-demo.mjs      # regenerate public/demo (deterministic)
 node scripts/screenshots.mjs    # after a build: ../docs/images/explorer-{light,dark}.png
