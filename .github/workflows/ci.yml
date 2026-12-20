@@ -39,6 +39,9 @@ jobs:
           uv run --frozen --no-sync coverage run -m pytest -q
           uv run --frozen --no-sync coverage report
 
+      - name: Parse benchmark gate
+        run: python3 scripts/benchmark.py --check
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22

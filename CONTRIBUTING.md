@@ -30,6 +30,8 @@ cd python
 
 Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md).
 
+Performance baselines run in CI and locally: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline lives in `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
+
 ## Adding an agent
 
 A parser turns one agent's transcript into the shared span shape: a root Session span, one Turn span per turn, and one tool span per tool call. Everything downstream (the builder, the viewer) then works without further changes.
