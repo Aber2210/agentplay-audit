@@ -29,7 +29,7 @@ lint:
 	cd viewer && pnpm run typecheck
 
 check: lint test
-	$(PY) scripts/check_clean.py
+	$(PY) scripts/check_clean.py --strict
 
 # Build the web viewer (this also writes dist/THIRD_PARTY_LICENSES.txt) and copy it into the Python package
 # so `agentplay view` serves it.
@@ -42,5 +42,6 @@ run:
 	cd python && ../$(VPY) -m agentplay
 
 clean:
-	rm -rf python/.venv python/dist viewer/dist viewer/node_modules python/src/agentplay/viewer
+	rm -rf python/.venv python/dist viewer/dist viewer/node_modules python/src/agentplay/viewer \
+		python/.pytest_cache python/.ruff_cache python/.coverage python/htmlcov viewer/coverage viewer/.vite
 	find . -name __pycache__ -prune -exec rm -rf {} +

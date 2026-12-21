@@ -1,5 +1,11 @@
 # Releasing
 
+> Note: this checkout carries only `.github/workflows/ci.yml`. The tag-driven
+> `release.yml` workflow described below lives in the canonical
+> [Entelligence-AI/agentplay](https://github.com/Entelligence-AI/agentplay)
+> repository; a mirror without it should run the `ci.yml` checks and build or
+> publish the wheel manually.
+
 ## Cutting a release
 
 1. Bump the version in both `python/pyproject.toml` and `python/src/agentplay/__init__.py`.

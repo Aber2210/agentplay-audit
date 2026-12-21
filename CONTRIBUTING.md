@@ -11,14 +11,14 @@ agentplay is maintained by Entelligence on a product roadmap. Parsers for new ag
 1. **Privacy is the product.** A change must never cause a map, a log line, or the viewer to contain prompt text, model output, tool input or output, file contents, or command arguments. The full rules are in [docs/format.md](docs/format.md#redaction-contract). If you are not sure, ask in the PR.
 2. **No new network calls.** The only one is the opt-in email signup in `account.py`, and the README promises that. Session data never goes over the network, and a feature that needs the network does not belong in the core tool. `tests/test_account.py` fails if `urllib.request` appears in any other file.
 3. **No runtime dependencies** for the Python package. It runs on the standard library so that `uvx agentplay` starts instantly and installs cleanly everywhere. Dev and test dependencies are fine.
-4. **Keep internal references out.** `make check` runs `scripts/check_clean.py`, which rejects ticket ids, private links and credential shapes.
+4. **Keep internal references out.** `make check` runs `scripts/check_clean.py`, which rejects ticket ids, private links and credential shapes; CI runs it with `--strict` so a checkout without git cannot skip the guard.
 
 ## Setup
 
 ```bash
 make setup        # python/.venv (pytest, ruff, jsonschema) + viewer/node_modules
 make test         # everything
-make check        # lint + typecheck + tests + hygiene guard, what CI runs
+make check        # lint + typecheck + tests + hygiene guard (CI adds coverage gates, a benchmark and the E2E smoke)
 ```
 
 **On Windows**, `make` works under Git Bash or MSYS2, or in WSL. Without `make`, follow the PowerShell steps under "Windows" in the [README](README.md#install). To run the Python tests directly:
@@ -31,6 +31,8 @@ cd python
 Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md).
 
 Performance baselines run in CI and locally: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline lives in `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
+
+Coverage gates run in CI: `coverage run -m pytest` in `python/` (77% line floor) and `pnpm run test:coverage` in `viewer/` (92/80/90/93 floors). The real-browser smoke test is `pnpm e2e` in `viewer/` and needs a prior `make viewer` plus `python/.venv`.
 
 ## Adding an agent
 

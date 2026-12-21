@@ -1,6 +1,6 @@
 # agentplay
 
-See what your coding agent actually did: replay every session as a map and a timeline. Local, open source, and it works across Claude Code, Codex, Cursor, Copilot, OpenCode and Kiro.
+See what your coding agent actually did: replay every session as a map and a timeline. Local, open source, and it works across Claude Code, Codex, Cursor, Copilot, OpenCode, Kiro, Antigravity, Zed, WorkBuddy, ZCode, Trae and Qoder.
 
 ```bash
 uvx agentplay            # build redacted replays of your local sessions, open the viewer

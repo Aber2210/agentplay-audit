@@ -20,7 +20,8 @@ pnpm install
 pnpm dev             # http://localhost:5173, demo sessions
 AGENTPLAY_SERVER=http://127.0.0.1:7317 pnpm dev   # proxy /api to `agentplay view --no-open`
                     # (start that with AGENTPLAY_DEV_ORIGINS=http://localhost:5173 so the signup card can post)
-pnpm test            # vitest: model and data-layer tests
+pnpm test            # vitest: model, data-layer and component tests
+pnpm run test:coverage  # same, with the CI coverage thresholds (92/80/90/93)
 pnpm typecheck
 pnpm e2e             # real Chromium smoke: server + static hosting (needs a build + python/.venv)
 pnpm build           # tsc -b && vite build -> dist/

@@ -1,6 +1,6 @@
 # agentplay
 
-> Replay coding-agent sessions (Claude Code, Codex, Cursor, Copilot, OpenCode, Kiro) as a map and a timeline. Local only: it reads transcripts already on disk and serves a viewer on 127.0.0.1.
+> Replay coding-agent sessions (Claude Code, Codex, Cursor, Copilot, OpenCode, Kiro, Antigravity, Zed, WorkBuddy, ZCode, Trae, Qoder) as a map and a timeline. Local only: it reads transcripts already on disk and serves a viewer on 127.0.0.1.
 
 I want you to set up agentplay on this machine and open it with my sessions mapped. Work through the steps yourself and stop to ask me only where a step says to, or if something fails.
 

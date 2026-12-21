@@ -263,7 +263,7 @@ The format is deliberately independent of this tool. If you build an agent, an o
 ```
  ~/.claude  ~/.codex  ~/.cursor  ~/.copilot  VS Code  opencode.db  ~/.kiro
       │         │         │          │          │          │          │
-      │         │   materialize.py (decode SQLite / dir stores → NDJSON cache, read-only)
+      │         │   materialize/ (decode SQLite / dir stores → NDJSON cache, read-only)
       ▼         ▼         ▼          ▼          ▼          ▼          ▼
  _core parsers (one per agent) ──► spans ──► builder.py ──► agentplay/v1 documents
  (Claude Code is read straight from JSONL by builder.py for subagents + per-request tokens)
@@ -278,7 +278,7 @@ The format is deliberately independent of this tool. If you build an agent, an o
 |---|---|
 | `python/src/agentplay/_core/` | Transcript parsers and pure metrics: spans, tool taxonomy, pricing |
 | `python/src/agentplay/builder.py` | Spans or JSONL → `agentplay/v1`, including redaction, path modes, outcomes, retries, delays, PR detection |
-| `python/src/agentplay/materialize.py` | Decoders for database-backed agents (OpenCode, Cursor, Kiro, Trae) |
+| `python/src/agentplay/materialize/` | Decoders for database-backed agents (OpenCode, Cursor, Kiro, Trae) |
 | `python/src/agentplay/discover.py` | Where each agent keeps its sessions; builds the parser over them |
 | `python/src/agentplay/{store,pipeline}.py` | Incremental build into `~/.agentplay` |
 | `python/src/agentplay/server.py` | Local read-only API and static viewer |
@@ -327,10 +327,14 @@ make run        # run the CLI from the checkout
 
 For the viewer's dev server, run `AGENTPLAY_DEV_ORIGINS=http://localhost:5173 agentplay view --no-open` in one terminal and `AGENTPLAY_SERVER=http://127.0.0.1:7317 pnpm dev` in `viewer/` in another. The local server only takes posts (the signup card) from its own origin, so the dev server's origin has to be listed.
 
-Test suites:
+Test suites and gates:
 
-- **Python** (`python/tests`): about 1,000 tests. They cover the parsers for every agent, the builder's redaction and shape, task labels, and the local tool end to end (build, store, server, export, import, schema validation).
-- **Viewer** (`viewer/src`): over 250 tests covering the pure model, the schema, the data sources and the demo data.
+- **Python** (`python/tests`): over 1,150 tests. They cover the parsers for every agent, the builder's redaction and shape, task labels, and the local tool end to end (build, store, server, export, import, schema validation). CI enforces a 77% line-coverage floor with `coverage run -m pytest`.
+- **Viewer** (`viewer/src`): about 480 tests covering the pure model, the schema, the data sources, the demo data and the React components. `pnpm run test:coverage` enforces 92% statements, 80% branches, 90% functions and 93% lines.
+- **Performance**: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline is `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
+- **Browser smoke**: `cd viewer && pnpm e2e` drives the built viewer in headless Chromium in server and static-hosting modes. It needs `make viewer` and `python/.venv` first.
+
+CI runs ruff, both coverage gates, the benchmark, the viewer typecheck/build, the E2E smoke and the hygiene guard on Ubuntu, plus ruff and pytest on Windows.
 
 ## Contributing
 
@@ -349,7 +353,7 @@ Contributions are very welcome. The most valuable ones are:
 - **Costs are estimates** from public list prices in `_core/pricing.py`. Plan, enterprise and batch pricing are not modelled.
 - **Large sessions** are capped at 20,000 events per map (flagged `truncated`). Transcripts over 512 MB are skipped.
 - **Titles are local index data, not map data.** If `index.json` is damaged and the store rebuilds it from `maps/`, every session's title comes back empty (the map never carried it). The sessions themselves are intact; `agentplay build` re-derives titles it can still find in a transcript.
-- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows for every supported Python version. Building, the viewer, `list`, `export` and `import` have been run end to end from a source install on Windows 11 with Python 3.12 (see the Windows notes under [Install](#install)). Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, are exercised less.
+- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows as well. Building, the viewer, `list`, `export` and `import` have been run end to end from a source install on Windows 11 with Python 3.12 (see the Windows notes under [Install](#install)). Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, are exercised less.
 
 [Entelligence](https://entelligence.ai), which maintains agentplay, offers a hosted team edition. It adds review comments traced back to the session edit that caused them, cross-engineer views, team-level recommendations, and measured adoption. The open-source tool does not depend on it and will not be degraded to sell it.
 
