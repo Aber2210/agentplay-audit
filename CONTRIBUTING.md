@@ -28,7 +28,7 @@ cd python
 .venv\Scripts\python -m pytest -q
 ```
 
-Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md).
+Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md). For the full tracked directory tree, per-module responsibilities and every command, see [docs/layout.md](docs/layout.md).
 
 Performance baselines run in CI and locally: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline lives in `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
 

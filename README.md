@@ -287,6 +287,9 @@ The format is deliberately independent of this tool. If you build an agent, an o
 | `viewer/src/data/` | `SessionMapSource` implementations: local server, dropped files, demo |
 | `schema/` | JSON Schema for the format |
 
+See [docs/layout.md](docs/layout.md) for the full directory tree, per-module
+responsibilities and usage commands.
+
 ## Configuration
 
 All configuration is through environment variables. The examples in this README use bash syntax; in PowerShell, set one with `$env:AGENTPLAY_NO_NETWORK = "1"` before running `agentplay` (it lasts for that session), and in cmd use `set AGENTPLAY_NO_NETWORK=1`.

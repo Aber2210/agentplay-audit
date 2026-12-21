@@ -1,0 +1,208 @@
+# Project layout and usage
+
+This page is the repository map: the tracked directory tree, what each file is
+for, how the pieces run together, and the commands for using, developing and
+testing agentplay. For the user-facing overview see [README.md](../README.md);
+for the session-map contract see [format.md](format.md).
+
+## Repository tree
+
+```
+.
+├── .github/workflows/ci.yml        # CI: lint, tests, coverage gates, benchmark, viewer build, E2E, hygiene guard
+├── .gitattributes                  # LF normalization; binary markers for images
+├── .gitignore                      # deps, build output, caches, local workspace notes
+├── CODE_OF_CONDUCT.md
+├── CONTRIBUTING.md                 # ground rules, setup, adding an agent, changing the format
+├── LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
+├── Makefile                        # setup / test / check / viewer / run / clean
+├── README.md                       # overview, install, privacy, CLI, configuration, development
+├── SECURITY.md
+├── install.md                      # step-by-step setup instructions written for a coding agent
+├── docs/
+│   ├── format.md                   # agentplay/v1 spec and redaction contract
+│   ├── layout.md                   # this file
+│   ├── RELEASING.md
+│   ├── signup-endpoint.md          # the optional email signup endpoint
+│   └── images/                     # explorer-light.png, explorer-dark.png
+├── schema/
+│   └── agentplay-v1.schema.json    # JSON Schema for a map document
+├── scripts/
+│   ├── benchmark.py                # synthetic 600-turn parse benchmark (--check gate)
+│   ├── check_clean.py              # hygiene guard: private refs, credentials, personal paths
+│   ├── collect_viewer_licenses.mjs # writes viewer/dist/THIRD_PARTY_LICENSES.txt during build
+│   └── fake_signup_endpoint.py     # local echo endpoint for the signup card
+├── python/
+│   ├── pyproject.toml / uv.lock    # package metadata, console script, ruff/pytest/coverage config
+│   ├── README.md / LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
+│   ├── src/agentplay/              # the stdlib-only Python package (see below)
+│   └── tests/                      # pytest suites, core/ parsers, fixtures/ transcripts
+└── viewer/
+    ├── index.html                  # Vite entry template (served by `pnpm dev` or built to dist/)
+    ├── package.json / pnpm-lock.yaml
+    ├── vite.config.ts              # base './', /api dev proxy, vitest + coverage thresholds
+    ├── tailwind.config.ts / postcss.config.js
+    ├── tsconfig.json / tsconfig.app.json / tsconfig.node.json
+    ├── public/
+    │   ├── entelligence-logo.svg
+    │   └── demo/                   # deterministic synthetic demo sessions (make-demo.mjs)
+    ├── e2e/smoke.mjs               # real-browser smoke: server + static hosting
+    ├── scripts/
+    │   ├── make-demo.mjs           # regenerate public/demo
+    │   └── screenshots.mjs         # regenerate docs/images/explorer-*.png after a build
+    └── src/                        # React app (see below)
+```
+
+## Python package (`python/src/agentplay/`)
+
+The package has no runtime dependencies. `agentplay` reads local transcripts,
+never uploads session data, and the only network call is the optional signup in
+`account.py`.
+
+| Path | Responsibility |
+|---|---|
+| `__init__.py` | Package docstring and `__version__` (keep in sync with `pyproject.toml`). |
+| `__main__.py` | `python -m agentplay` entry; calls `cli.main()`. |
+| `cli.py` | Argument parsing and the commands `view`, `build`, `list`, `export`, `import`, `agents`, `reindex` plus `--json`/validation. |
+| `discover.py` | Resolves agent homes (`AGENTPLAY_*_HOMES` overrides), detects which agents exist, and builds the local source. |
+| `pipeline.py` | Incremental build loop: discover sessions, parse, call the builder, save through the store. |
+| `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. |
+| `_builder_rules.py` | Rule helpers shared by the builder (shell verbs, edits, outcomes). |
+| `_claude_role.py` | Claude Code transcript role detection. |
+| `store.py` | Local map store at `AGENTPLAY_HOME` (default `~/.agentplay`): `maps/`, `index.json`, atomic writes and cross-process locking. |
+| `server.py` | `127.0.0.1` HTTP server: read-only JSON API plus the bundled viewer static files. |
+| `account.py` | Opt-in email signup / disconnect; local state in `account.json`; the package's only `urllib` call. |
+| `hook_detail.py` | Reads failed-hook message/command on demand from local transcripts; never persisted. |
+| `prompt_images.py` | Reads pasted prompt images on demand from Claude Code transcripts; never persisted. |
+| `_util.py` | Small shared helpers. |
+| `materialize/__init__.py` | Public facade for DB-backed agent decoders. |
+| `materialize/_common.py` | Cache root, monotonic timestamps, permissioned writes, digest and warning de-duplication. |
+| `materialize/_opencode.py` | OpenCode (`opencode.db`) to per-session NDJSON cache. |
+| `materialize/_cursor_store.py` | Cursor CLI/agent `store.db` to per-session NDJSON cache. |
+| `materialize/_cursor_composer.py` | Cursor IDE composer `state.vscdb` to per-chat NDJSON cache. |
+| `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
+| `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
+| `_core/` | Pure compute: `pricing.py` (rate card), `code_authorship.py`, `claude_edit_evidence.py`. |
+| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `session_pure.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
+| `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | Source adapter base and JSONL parsing helpers. |
+| `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py` | Local filesystem walkers for the agent transcript directories. |
+| `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py`, `claude_cost_summary.py`, and private helpers for Claude Code, Codex usage and Cursor stores. |
+
+### Python tests (`python/tests/`)
+
+| Path | Covers |
+|---|---|
+| `tests/core/` | Per-agent parser tests and pure-model regressions (edit lines, taxonomy, discovery stats, cursor usage, PR creation, robustness). |
+| `tests/fixtures/<agent>/` | Small transcript fixtures for antigravity, qoder, trae, workbuddy, zcode and zed. |
+| `tests/test_builder*.py` | Builder redaction, shape, stage-2 behaviour and PR outcomes. |
+| `tests/test_local_tool.py`, `test_cli_output.py`, `test_launch_regressions.py` | CLI, pipeline, server and store end to end. |
+| `tests/test_store_processes.py` | Cross-process concurrent saves. |
+| `tests/test_materialize_*.py` | DB materializers (Cursor store/composer, Kiro, OpenCode, warnings). |
+| `tests/test_account.py`, `test_prompt_images.py`, `test_robustness.py` | Signup contract, on-demand reads, environment edge cases. |
+| `tests/test_check_clean.py`, `test_license_copies.py` | Repository hygiene and packaged license copies. |
+| `tests/test_tpir_*_regressions.py` | Historical regression batches kept as permanent guards. |
+
+## Viewer (`viewer/src/`)
+
+| Path | Responsibility |
+|---|---|
+| `src/main.tsx` | Mounts React, sets up TanStack Query and the nuqs adapter. |
+| `src/App.tsx` | Picks the data source (server, demo or dropped files), theme and top-level layout. |
+| `src/app/` | Account gate (signup card), platform banner, theme handling, sample mode, file drag-and-drop. |
+| `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout, geometry, playback, session scope/signals/window, timeline drawing, event colours, prompt images, palette, `perf.test.ts` baseline. |
+| `src/data/` | `source.ts` interface; `httpSource.ts`, `demoSource.ts`, `fileSource.ts`; `parse.ts`, `hooks.ts`, `account.ts`, `errors.ts`, `SourceContext.tsx`, `memoryListing.ts`. |
+| `src/explorer/` | The explorer UI: `SessionExplorer.tsx`, `SessionMapSvg.tsx`, `TimelineDock.tsx`, `TimelineEvents.tsx`, `TimelineTooltip.tsx`, `SidePanels.tsx`, `SessionSidebar.tsx`, `SessionHeader.tsx`, `SessionList.tsx`, `ExplorerToolbar.tsx`, `PlaybackControls.tsx`, `MapPlayerParts.tsx`, `HookDetail.tsx`, `PromptImages.tsx`, `FixNowDialog.tsx`, `ReviewLoopBlock.tsx`, hooks (`useExplorerScope`, `usePlaybackWindow`, `useEventCategories`), and `reviewSample.ts`. |
+| `src/components/` | Shared UI: `EmptyState`, `ErrorBoundary`, `LockedBlock`; `ui/` primitives (Base UI style: badge, button, command, dialog, input, popover, select, skeleton, toggle-group); `dataviz/palette.ts`. |
+| `src/hooks/`, `src/lib/`, `src/styles/`, `src/assets/` | `useDebounce`, `cn` utilities, design tokens/CSS, GitHub mark icon. |
+
+## Runtime storage (`AGENTPLAY_HOME`, default `~/.agentplay`)
+
+```
+~/.agentplay/
+├── maps/                  # one agentplay/v1 JSON map per session (built or imported)
+├── index.json             # session list metadata, titles, task labels (local only)
+├── cache/<agent>/         # materialized NDJSON transcripts for DB-backed agents (0600 in 0700)
+└── account.json           # signup install id / email state (only if you opt in)
+```
+
+Titles, task labels, prompt images and hook details stay local and are never
+written into a map. Delete `cache/` at any time; the next run rebuilds it.
+
+## Usage
+
+### Run the tool
+
+```bash
+agentplay [view]          # build maps incrementally and serve the viewer on 127.0.0.1:7317
+agentplay build           # build maps only
+agentplay list            # list built sessions
+agentplay export <id>     # write one map to a .json or .json.gz file
+agentplay import <file>   # add a map file to the local store
+agentplay agents          # show which agents and folders were found
+agentplay reindex         # rebuild index.json from maps/
+```
+
+Useful flags: `--since 30d`, `--agents claude-code,codex`, `--rebuild`,
+`--path-mode relative|dirs_only|hashed`, `--limit N`, `--no-titles`,
+`--json` (build/list), and for `view`: `--port 7317`, `--no-open`,
+`--no-build`. `import` adds `--title` and `--force`.
+
+### Develop from a checkout
+
+```bash
+make setup        # python/.venv + viewer/node_modules
+make test         # pytest + vitest
+make check        # ruff, tsc, tests, strict hygiene guard
+make viewer       # build viewer/dist and copy it to python/src/agentplay/viewer
+make run          # run the CLI from the checkout
+make clean        # remove venv, node_modules, build outputs and test caches
+```
+
+Without `make`:
+
+```bash
+cd python && uv sync --frozen --extra dev
+.venv/Scripts/python -m pytest -q                  # Windows
+.venv/bin/python -m pytest -q                      # macOS / Linux
+.venv/Scripts/python -m coverage run -m pytest -q  # 77% line-coverage floor in CI
+.venv/Scripts/python -m ruff check src tests
+python3 scripts/benchmark.py --check               # parse-speed gate
+```
+
+Viewer commands (from `viewer/`):
+
+```bash
+corepack pnpm install --frozen-lockfile
+corepack pnpm dev                     # http://localhost:5173, demo data
+corepack pnpm test                    # vitest
+corepack pnpm run test:coverage       # 92/80/90/93 coverage floors in CI
+corepack pnpm run typecheck           # tsc -b --noEmit
+corepack pnpm run build               # tsc -b && vite build -> dist/
+corepack pnpm e2e                     # headless Chromium smoke (needs a build + python/.venv)
+```
+
+For live data in the dev server, run `AGENTPLAY_DEV_ORIGINS=http://localhost:5173
+agentplay view --no-open` in one terminal and
+`AGENTPLAY_SERVER=http://127.0.0.1:7317 corepack pnpm dev` in `viewer/`.
+
+`viewer/index.html` is a Vite template; opening it as a plain file shows a blank
+page. Use the dev server or serve the built `viewer/dist/` over HTTP
+(`pnpm preview`, or `agentplay view --no-build` with the bundled copy).
+
+## Generated and ignored files
+
+| Path | What it is |
+|---|---|
+| `python/.venv/`, `viewer/node_modules/` | Local dependencies (recreate with `make setup`). |
+| `viewer/dist/` | Built viewer (`base: './'`), writes `THIRD_PARTY_LICENSES.txt`. |
+| `python/src/agentplay/viewer/` | Copy of `viewer/dist/` bundled into the Python package; CI checks `diff -r`. `make viewer` refreshes it. |
+| `viewer/coverage/`, `python/.coverage`, `.pytest_cache/`, `.ruff_cache/`, `__pycache__/` | Test and lint caches (safe to delete). |
+| `python/dist/`, `*.egg-info/` | Packaging output. |
+| `.workbuddy/` | Local workspace notes; not part of the project. |
+
+## Where to look next
+
+- Privacy and redaction contract: [format.md](format.md#redaction-contract) and [README.md](../README.md#privacy).
+- Contributing and adding an agent: [CONTRIBUTING.md](../CONTRIBUTING.md).
+- Viewer development and embedding: [viewer/README.md](../viewer/README.md).
+- Releases: [RELEASING.md](RELEASING.md); signup endpoint: [signup-endpoint.md](signup-endpoint.md).
