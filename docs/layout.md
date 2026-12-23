@@ -90,7 +90,7 @@ never uploads session data, and the only network call is the optional signup in
 | `_core/` | Pure compute: `pricing.py` (rate card), `code_authorship.py`, `claude_edit_evidence.py`. |
 | `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
 | `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | Source adapter base and JSONL parsing helpers. |
-| `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py` | Local filesystem walkers for the agent transcript directories. |
+| `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py`, `_head_scan.py` | Local filesystem walkers for the agent transcript directories; `_head_scan.py` owns per-agent head metadata extraction and `_local_support.py` owns index/manifest bookkeeping. |
 | `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py`, `claude_cost_summary.py`, and private helpers for Claude Code, Codex usage and Cursor stores. |
 
 ### Python tests (`python/tests/`)

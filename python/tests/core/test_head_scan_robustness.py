@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agentplay._core.ingestion.coding_agent._sources.local._local_support import (
+from agentplay._core.ingestion.coding_agent._sources.local._head_scan import (
     _cwd_from_codex_head,
     _cwd_from_cursor_store_head,
     _cwd_from_kiro_head,
