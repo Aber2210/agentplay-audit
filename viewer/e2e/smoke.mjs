@@ -2,7 +2,7 @@
 /**
  * Real-browser end-to-end smoke for the bundled viewer.
  *
- * Two scenarios, both in headless Chromium via playwright-core:
+ * Three scenarios, all in headless Chromium via playwright-core:
  *
  *  1. Server mode — imports the synthetic demo maps into a throwaway
  *     AGENTPLAY_HOME and runs the real `agentplay view --no-build` server from
@@ -12,6 +12,10 @@
  *  2. Static hosting — serves `viewer/dist` without an API, so the viewer
  *     falls back to the bundled demo sessions; switches sessions and filters
  *     the list through the URL.
+ *  3. Cross-origin `?server=` mode — the static viewer on one localhost origin
+ *     talks to the real Python server on another (allowed via
+ *     AGENTPLAY_DEV_ORIGINS), exercising CORS GET plus an OPTIONS-preflighted
+ *     JSON POST.
  *
  * Fails on any console error/warning, page error, failed request or HTTP >= 400
  * (favicon excepted). Run after building the viewer:
@@ -75,10 +79,10 @@ function importDemoMaps(home) {
   }
 }
 
-function startAgentplayView(home) {
+function startAgentplayView(home, extraEnv = {}) {
   const child = spawn(PYTHON, ['-m', 'agentplay', 'view', '--no-open', '--no-build', '--port', '0'], {
     cwd: ROOT,
-    env: { ...process.env, AGENTPLAY_HOME: home, NO_COLOR: '1', AGENTPLAY_NO_NETWORK: '1' },
+    env: { ...process.env, AGENTPLAY_HOME: home, NO_COLOR: '1', AGENTPLAY_NO_NETWORK: '1', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -345,6 +349,41 @@ async function staticScenario(browser, url) {
   }
 }
 
+async function crossOriginScenario(browser, staticUrl, serverOrigin) {
+  const { context, page, problems } = await newCheckedPage(browser);
+  try {
+    await page.goto(`${staticUrl}?server=${encodeURIComponent(serverOrigin)}`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.waitForSelector('nav[aria-label="Sessions with maps"]', { timeout: 20_000 });
+    await waitHeader(page, 'Local sessions · 3 maps');
+    await waitHeading(page, 'Demo: Add rate limiting to the orders API');
+
+    // The session map is fetched from the other localhost port; its response
+    // must carry Access-Control-Allow-Origin for the browser to render it.
+    await page.locator('button[aria-label^="Open Demo: Add rate limiting to the orders API"]').click();
+    await page.waitForSelector('svg[role="img"]', { timeout: 20_000 });
+    await waitFor(() => search(page).includes(SAMPLE_ID), 'cross-origin session in the URL');
+
+    // A JSON POST is not a simple request: the browser sends OPTIONS first and
+    // only proceeds when the server answers 204 with the CORS preflight headers.
+    const post = await page.evaluate(async (base) => {
+      const r = await fetch(`${base}/api/account`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ action: 'skip' }),
+      });
+      return { status: r.status, body: await r.json() };
+    }, serverOrigin);
+    assert.equal(post.status, 200);
+    assert.equal(post.body.success, true);
+
+    assert.deepEqual(problems, [], `cross-origin scenario console/network problems:\n${problems.join('\n')}`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
   preflight();
   const tmpRoot = process.env.AGENTPLAY_E2E_TMP ?? os.tmpdir();
@@ -355,7 +394,10 @@ async function main() {
   let browser;
   try {
     importDemoMaps(home);
-    server = await startAgentplayView(home);
+    staticHost = await startStaticServer();
+    const staticOrigin = new URL(staticHost.url).origin;
+    server = await startAgentplayView(home, { AGENTPLAY_DEV_ORIGINS: staticOrigin });
+    const serverOrigin = new URL(server.url).origin;
     browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
       headless: true,
@@ -365,11 +407,13 @@ async function main() {
     console.log(`E2E server mode: ${server.url}`);
     await serverScenario(browser, server.url);
 
-    staticHost = await startStaticServer();
     console.log(`E2E static mode: ${staticHost.url}`);
     await staticScenario(browser, staticHost.url);
 
-    console.log('E2E smoke passed (server + static, zero console/page/network errors)');
+    console.log(`E2E cross-origin mode: viewer ${staticOrigin} -> server ${serverOrigin}`);
+    await crossOriginScenario(browser, staticHost.url, serverOrigin);
+
+    console.log('E2E smoke passed (server + static + cross-origin, zero console/page/network errors)');
   } finally {
     await browser?.close().catch(() => {});
     staticHost?.server.close();
