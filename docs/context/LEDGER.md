@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T20:37:42+08:00`
+- 更新时间：`2026-12-23T22:17:34+08:00`
 - 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-018`
+- 最新 checkpoint：`CP-019`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T20:37:42+08:00`
+- 上次回顾时间：`2026-12-23T22:17:34+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -44,6 +44,7 @@
 - `D-003` (2026-12-23T18:25:23+08:00) **保留 ?server= 跨源模式并实现仅限受信 Origin 的 CORS/OPTIONS，而不是删除已文档化的能力。** — 服务端已有 _allowed_origin 与 Host/loopback 校验，补齐预检与响应头即可恢复文档承诺且不扩大信任边界。
 - `D-004` (2026-12-23T19:40:00+08:00) **把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。** — 定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。
 - `D-005` (2026-12-23T21:40:00+08:00) **REF-2 采用“共享清洗/解码内核 + 未引用模块门禁”而非把 builder map 流水线整体并入 span parser。** — 两套输出语义不同（map 需要逐请求 llm/子代理/hook/PR 事件，span parser 输出聚合 span）；共享 claude_common 并按 #15 建议加可达性测试，可消除漂移且回归风险可控。本轮全部节点通过 GitHub Actions ubuntu/windows 验证。
+- `D-006` (2026-12-23T22:05:00+08:00) **不以 500 行/50 行审计启发式作为项目规则或门禁；R-005 改为按职责边界与变化原因描述的结构重构候选。** — 仓库 ruff/CI/文档无行数限制；高内聚松耦合与封装易变性取决于职责和变化原因而非行数。保留真实结构候选（LocalSource 多职责、_local_support 关注点混杂、_builder_rules 多领域、MapBuilder.finish 编排过长），触发式治理而非硬性拆分。
 
 ## 风险与待确认
 
@@ -51,7 +52,7 @@
 - `R-002` [open] 修改解析/索引核心路径可能引入回归。 — 缓解：每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。
 - `R-003` [open] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。
 - `R-004` [closed] 既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。 — 缓解：已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。
-- `R-005` [open] 部分 Python 文件仍超过 500 行（source.py ~1677、_local_support.py ~1380、_builder_rules.py ~1206、builder.py ~1000），属度量型债务。 — 缓解：本批已拆出 _builder_shell/_builder_claude/_common/claude_common；剩余文件可按 LocalSource 索引/头部扫描/规则输出继续拆分，不影响当前功能门禁。
+- `R-005` [open] 结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；_builder_rules.py 混合仓库解析、成本、错误词表、PR/输出与结果分类；builder.MapBuilder.finish 混合派生统计、任务分配与文档组装。 — 缓解：500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5 已按内聚边界拆出 _builder_shell 与 _builder_claude。
 
 ## 验证记录
 
@@ -163,3 +164,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：收尾回顾：DEFER-1 五项子任务均已完成并在 GHA ubuntu/windows 验证；台账无 pending/in_progress，剩余大文件度量债务记录为 R-005 open。后续若继续治理可按 R-005 拆分 source.py/_local_support.py/_builder_rules.py，不影响当前功能与门禁。
+
+### CP-019 · 2026-12-23T22:17:34+08:00 · 台账修正：R-005 不以行数判定，改为按职责边界的结构重构候选
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：策略回顾：用户指出 500 行拆分为审计启发式而非项目规定。已核实仓库 ruff/CI 无行数门禁；R-005 重写为结构候选（LocalSource 多职责、_local_support 混杂、_builder_rules 多领域、MapBuilder.finish 编排），并记录 D-006。下一步推进 R-003 真实浏览器跨源 CORS E2E 验证与 R-005 结构候选。

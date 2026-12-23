@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T20:37:42+08:00",
+  "updated_at": "2026-12-23T22:17:34+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T20:37:42+08:00",
+    "reviewed_at": "2026-12-23T22:17:34+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-018"
+    "last_checkpoint": "CP-019"
   },
   "tasks": [
     {
@@ -441,6 +441,12 @@
       "at": "2026-12-23T21:40:00+08:00",
       "decision": "REF-2 采用“共享清洗/解码内核 + 未引用模块门禁”而非把 builder map 流水线整体并入 span parser。",
       "rationale": "两套输出语义不同（map 需要逐请求 llm/子代理/hook/PR 事件，span parser 输出聚合 span）；共享 claude_common 并按 #15 建议加可达性测试，可消除漂移且回归风险可控。本轮全部节点通过 GitHub Actions ubuntu/windows 验证。"
+    },
+    {
+      "id": "D-006",
+      "at": "2026-12-23T22:05:00+08:00",
+      "decision": "不以 500 行/50 行审计启发式作为项目规则或门禁；R-005 改为按职责边界与变化原因描述的结构重构候选。",
+      "rationale": "仓库 ruff/CI/文档无行数限制；高内聚松耦合与封装易变性取决于职责和变化原因而非行数。保留真实结构候选（LocalSource 多职责、_local_support 关注点混杂、_builder_rules 多领域、MapBuilder.finish 编排过长），触发式治理而非硬性拆分。"
     }
   ],
   "risks": [
@@ -470,8 +476,8 @@
     },
     {
       "id": "R-005",
-      "risk": "部分 Python 文件仍超过 500 行（source.py ~1677、_local_support.py ~1380、_builder_rules.py ~1206、builder.py ~1000），属度量型债务。",
-      "mitigation": "本批已拆出 _builder_shell/_builder_claude/_common/claude_common；剩余文件可按 LocalSource 索引/头部扫描/规则输出继续拆分，不影响当前功能门禁。",
+      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；_builder_rules.py 混合仓库解析、成本、错误词表、PR/输出与结果分类；builder.MapBuilder.finish 混合派生统计、任务分配与文档组装。",
+      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5 已按内聚边界拆出 _builder_shell 与 _builder_claude。",
       "status": "open"
     }
   ],
@@ -665,6 +671,13 @@
       "stage": "T5-refactor",
       "title": "DEFER-1 全部子项完成：REF-1..REF-5 均由 GitHub Actions 验证通过",
       "strategy_review": "收尾回顾：DEFER-1 五项子任务均已完成并在 GHA ubuntu/windows 验证；台账无 pending/in_progress，剩余大文件度量债务记录为 R-005 open。后续若继续治理可按 R-005 拆分 source.py/_local_support.py/_builder_rules.py，不影响当前功能与门禁。"
+    },
+    {
+      "id": "CP-019",
+      "at": "2026-12-23T22:17:34+08:00",
+      "stage": "T5-refactor",
+      "title": "台账修正：R-005 不以行数判定，改为按职责边界的结构重构候选",
+      "strategy_review": "策略回顾：用户指出 500 行拆分为审计启发式而非项目规定。已核实仓库 ruff/CI 无行数门禁；R-005 重写为结构候选（LocalSource 多职责、_local_support 混杂、_builder_rules 多领域、MapBuilder.finish 编排），并记录 D-006。下一步推进 R-003 真实浏览器跨源 CORS E2E 验证与 R-005 结构候选。"
     }
   ]
 }
