@@ -69,7 +69,9 @@ never uploads session data, and the only network call is the optional signup in
 | `discover.py` | Resolves agent homes (`AGENTPLAY_*_HOMES` overrides), detects which agents exist, and builds the local source. |
 | `pipeline.py` | Incremental build loop: discover sessions, parse, call the builder, save through the store. |
 | `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. |
-| `_builder_rules.py` | Rule helpers shared by the builder (shell verbs, edits, outcomes). |
+| `_builder_claude.py` | Claude Code transcript to map reader (extracted from `builder.py`); shares record decoding/usage cleaning with the core parser via `claude_common.py`. |
+| `_builder_rules.py` | Rule helpers shared by the builder (edits, outcomes, PR intents). |
+| `_builder_shell.py` | Shell command analysis (verbs, paths, verification) shared by the builder rules. |
 | `_claude_role.py` | Claude Code transcript role detection. |
 | `store.py` | Local map store at `AGENTPLAY_HOME` (default `~/.agentplay`): `maps/`, `index.json`, atomic writes and cross-process locking. |
 | `server.py` | `127.0.0.1` HTTP server: read-only JSON API plus the bundled viewer static files. |
@@ -85,7 +87,7 @@ never uploads session data, and the only network call is the optional signup in
 | `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
 | `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
 | `_core/` | Pure compute: `pricing.py` (rate card), `code_authorship.py`, `claude_edit_evidence.py`. |
-| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
+| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
 | `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | Source adapter base and JSONL parsing helpers. |
 | `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py` | Local filesystem walkers for the agent transcript directories. |
 | `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py`, `claude_cost_summary.py`, and private helpers for Claude Code, Codex usage and Cursor stores. |

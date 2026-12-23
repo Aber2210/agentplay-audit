@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T20:16:56+08:00",
+  "updated_at": "2026-12-23T20:33:03+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T20:16:56+08:00",
+    "reviewed_at": "2026-12-23T20:33:03+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-016"
+    "last_checkpoint": "CP-017"
   },
   "tasks": [
     {
@@ -335,6 +335,33 @@
         "local: tests/core -> 582 passed; builder/robustness/parser subset -> 254 passed, 1 skipped; ruff -> All checks passed"
       ],
       "notes": "_common.make_tool_span 统一所有 tool span 的属性/截断/编辑证据骨架；_common.normalize_file_path_arg 统一 8 处路径别名归一化（各 parser 只声明键顺序）；移除 cursor_store 对 _cursor_store_tools 私名的再导出，测试改为直接引用所属子模块。"
+    },
+    {
+      "id": "REF-4",
+      "title": "清理 materialize 私有再导出与 _hook 动态查找",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/materialize/__init__.py",
+        "python/src/agentplay/materialize/_common.py",
+        "python/src/agentplay/materialize/_cursor_composer.py",
+        "python/src/agentplay/materialize/_cursor_store.py",
+        "python/src/agentplay/materialize/_kiro.py",
+        "python/src/agentplay/materialize/_opencode.py",
+        "python/src/agentplay/materialize/_trae.py",
+        "python/src/agentplay/discover.py",
+        "python/tests/test_materialize_cursor_composer.py",
+        "python/tests/test_materialize_cursor_store.py",
+        "python/tests/test_materialize_kiro_opencode.py",
+        "python/tests/test_materialize_warnings.py",
+        "python/tests/test_launch_regressions.py",
+        "python/tests/core/test_round1_regressions.py"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51330169954 -> success (ubuntu + windows)",
+        "local: materialize/launch/round1 tests -> 109 passed; ruff -> All checks passed"
+      ],
+      "notes": "移除 _hook 动态 getattr 与门面的 40+ 私有再导出，门面只导出 __all__ 公开 API；default_state_db_path 公开；测试改为直接 patch/引用所属子模块。"
     }
   ],
   "decisions": [
@@ -433,6 +460,11 @@
     {
       "at": "2026-12-23T21:10:00+08:00",
       "command": "gh run view 51328529907 (REF-3 commit a1fc4fe)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
+    },
+    {
+      "at": "2026-12-23T21:32:00+08:00",
+      "command": "gh run view 51330169954 (REF-4 commit 4ad7abb)",
       "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
@@ -555,6 +587,13 @@
       "stage": "T5-refactor",
       "title": "REF-3 parser helper 去重（GHA 通过）并推进 REF-4 materialize 清理",
       "strategy_review": "策略仍适用：REF-3 已由 CI 51328529907 验证通过；REF-4 已移除 materialize 门面的私有再导出与 _hook 动态查找，测试改为直连子模块并本地通过 109 项，待下一轮 GitHub Actions 验证。"
+    },
+    {
+      "id": "CP-017",
+      "at": "2026-12-23T20:33:03+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-4 materialize 清理通过 GHA；推进 REF-2 共享 Claude 内核与 REF-5 巨型文件拆分",
+      "strategy_review": "策略仍适用：REF-4 由 CI 51330169954 验证通过。REF-2 采用共享清洗/解码内核加未引用模块门禁（完整 pipeline 合并会丢失 builder 特性，见 ledger 说明）；REF-5 已完成 shell 分析与 Claude 读取器提取。待本轮 GitHub Actions 验证后更新 REF-2/REF-5/DEFER-1。"
     }
   ]
 }

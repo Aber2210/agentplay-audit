@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T20:16:56+08:00`
+- 更新时间：`2026-12-23T20:33:03+08:00`
 - 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-016`
+- 最新 checkpoint：`CP-017`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T20:16:56+08:00`
+- 上次回顾时间：`2026-12-23T20:33:03+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -33,6 +33,7 @@
 | DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。 |
 | REF-1 | P3 | done | 删除测试专用模块 session_pure 及其测试 | - deleted: python/src/agentplay/_core/ingestion/coding_agent/session_pure.py<br>- deleted: python/tests/core/test_codex_cost_events.py<br>- deleted: python/tests/core/test_codex_total_only.py<br>- deleted: python/tests/core/test_null_safe_token_coercion.py<br>- python/tests/core/test_edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- docs/layout.md | - GitHub Actions ci run 51325989384 -> success (ubuntu + windows)<br>- local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate |
 | REF-3 | P3 | done | 去重 parser helper（tool span 骨架与文件路径归一化） | - python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_common.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/antigravity.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/kiro.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/workbuddy.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/zcode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/trae.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/opencode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot_vscode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_cursor_store_tools.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_agent_transcript.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_store.py<br>- python/tests/core/test_cursor_skill_detection.py<br>- python/tests/core/test_tool_taxonomy.py | - GitHub Actions ci run 51328529907 -> success (ubuntu + windows)<br>- local: tests/core -> 582 passed; builder/robustness/parser subset -> 254 passed, 1 skipped; ruff -> All checks passed |
+| REF-4 | P3 | done | 清理 materialize 私有再导出与 _hook 动态查找 | - python/src/agentplay/materialize/__init__.py<br>- python/src/agentplay/materialize/_common.py<br>- python/src/agentplay/materialize/_cursor_composer.py<br>- python/src/agentplay/materialize/_cursor_store.py<br>- python/src/agentplay/materialize/_kiro.py<br>- python/src/agentplay/materialize/_opencode.py<br>- python/src/agentplay/materialize/_trae.py<br>- python/src/agentplay/discover.py<br>- python/tests/test_materialize_cursor_composer.py<br>- python/tests/test_materialize_cursor_store.py<br>- python/tests/test_materialize_kiro_opencode.py<br>- python/tests/test_materialize_warnings.py<br>- python/tests/test_launch_regressions.py<br>- python/tests/core/test_round1_regressions.py | - GitHub Actions ci run 51330169954 -> success (ubuntu + windows)<br>- local: materialize/launch/round1 tests -> 109 passed; ruff -> All checks passed |
 
 ## 关键决策
 
@@ -59,6 +60,7 @@
 - 2026-12-23T20:25:00+08:00 `gh run view 51324328744 (batch 1 commit 32d22cf)` → GitHub Actions ci success：lint + test + build (ubuntu)、lint + test (windows) 均通过
 - 2026-12-23T20:50:00+08:00 `gh run view 51325989384 (REF-1 commit c53792a)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T21:10:00+08:00 `gh run view 51328529907 (REF-3 commit a1fc4fe)` → GitHub Actions ci success：ubuntu + windows 均通过
+- 2026-12-23T21:32:00+08:00 `gh run view 51330169954 (REF-4 commit 4ad7abb)` → GitHub Actions ci success：ubuntu + windows 均通过
 
 ## Checkpoint 历史
 
@@ -146,3 +148,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：策略仍适用：REF-3 已由 CI 51328529907 验证通过；REF-4 已移除 materialize 门面的私有再导出与 _hook 动态查找，测试改为直连子模块并本地通过 109 项，待下一轮 GitHub Actions 验证。
+
+### CP-017 · 2026-12-23T20:33:03+08:00 · REF-4 materialize 清理通过 GHA；推进 REF-2 共享 Claude 内核与 REF-5 巨型文件拆分
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：策略仍适用：REF-4 由 CI 51330169954 验证通过。REF-2 采用共享清洗/解码内核加未引用模块门禁（完整 pipeline 合并会丢失 builder 特性，见 ledger 说明）；REF-5 已完成 shell 分析与 Claude 读取器提取。待本轮 GitHub Actions 验证后更新 REF-2/REF-5/DEFER-1。

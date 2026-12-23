@@ -14,6 +14,10 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_dt,
     safe_parse_dt,
 )
+from agentplay._core.ingestion.coding_agent.claude_common import (
+    CLAUDE_USAGE_COUNT_KEYS,
+    sanitize_claude_usage,
+)
 from agentplay._core.ingestion.coding_agent.spans import model_id_or_none
 
 logger = logging.getLogger(__name__)
@@ -395,25 +399,11 @@ def _billed_lines_by_turn(turns: list[dict], sidechains: list[dict]) -> dict[int
 _LINE_STR_FIELDS = ("uuid", "requestId", "sessionId", "cwd", "version", "entrypoint")
 _MESSAGE_STR_FIELDS = ("id", "model", "stop_reason")
 _BLOCK_STR_FIELDS = ("type", "text", "id", "name", "tool_use_id")
-_USAGE_COUNTS = (
-    "input_tokens",
-    "output_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-)
+_USAGE_COUNTS = CLAUDE_USAGE_COUNT_KEYS
 
 
 def _sanitize_usage(usage: dict) -> None:
-    for key in _USAGE_COUNTS:
-        if key in usage and type(usage[key]) is not int:
-            del usage[key]
-    for key in ("cache_creation", "server_tool_use"):
-        nested = usage.get(key)
-        if isinstance(nested, dict):
-            for count in [k for k, v in nested.items() if type(v) is not int]:
-                del nested[count]
-        elif key in usage:
-            del usage[key]
+    sanitize_claude_usage(usage)
 
 
 def _sanitize_line(line: dict) -> bool:

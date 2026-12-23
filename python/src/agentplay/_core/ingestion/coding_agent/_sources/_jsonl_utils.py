@@ -192,19 +192,14 @@ def _normalize_jsonl_bytes(data: bytes) -> bytes:
         return data.decode("utf-8", errors="replace").encode("utf-8")
 
 
-def parse_jsonl_records(data: bytes) -> list[dict]:
-    """Every dict line of a JSONL document, each stamped with its source anchors.
+def _iter_stamped_records(data: bytes, *, skip_claude_noise: bool = False):
+    """Shared JSONL loop: decode, guard, stamp anchors, drop bad timestamps.
 
-    The generic sibling of :func:`parse_lines` (which additionally applies
-    claude-code's noise filter): no type is skipped, every kept dict carries
-    :data:`SOURCE_OFFSET_KEY` (byte offset of its line's start in the
-    normalized stream, stable across re-parses of an append-only file) and
-    :data:`SOURCE_HASH_KEY` (see :func:`record_hash`). Used by the parsers of
-    every append-only JSONL agent (codex, kiro, opencode, cursor-agent
-    transcripts) so all of them carry the same anchor block.
+    ``skip_claude_noise`` adds the Claude Code noise filter used by
+    :func:`parse_lines` (``SKIP_TYPES`` and snapshot records); those lines are
+    ignored without counting toward the unreadable-line debug total.
     """
     data = _normalize_jsonl_bytes(data)
-    records: list[dict] = []
     offset = 0
     skipped = 0
     for raw_line in data.split(b"\n"):
@@ -221,13 +216,31 @@ def parse_jsonl_records(data: bytes) -> list[dict]:
         if not _has_usable_type(obj):
             skipped += 1
             continue
+        if skip_claude_noise:
+            if obj.get("type", "") in SKIP_TYPES:
+                continue
+            if "snapshot" in obj and "messageId" in obj:
+                continue
         obj[SOURCE_HASH_KEY] = record_hash(obj)
         obj[SOURCE_OFFSET_KEY] = line_start
         _drop_bad_timestamp(obj)
-        records.append(obj)
+        yield obj
     if skipped:
         logger.debug("skipped %d unreadable JSONL line(s)", skipped)
-    return records
+
+
+def parse_jsonl_records(data: bytes) -> list[dict]:
+    """Every dict line of a JSONL document, each stamped with its source anchors.
+
+    The generic sibling of :func:`parse_lines` (which additionally applies
+    claude-code's noise filter): no type is skipped, every kept dict carries
+    :data:`SOURCE_OFFSET_KEY` (byte offset of its line's start in the
+    normalized stream, stable across re-parses of an append-only file) and
+    :data:`SOURCE_HASH_KEY` (see :func:`record_hash`). Used by the parsers of
+    every append-only JSONL agent (codex, kiro, opencode, cursor-agent
+    transcripts) so all of them carry the same anchor block.
+    """
+    return list(_iter_stamped_records(data))
 
 
 def source_attrs(
@@ -271,36 +284,7 @@ def parse_lines(data: bytes) -> list[dict]:
     and stability across re-parses (which all run the same normalization)
     is the property that matters, not agreement with `stat().st_size`.
     """
-    data = _normalize_jsonl_bytes(data)
-    lines = []
-    offset = 0
-    skipped = 0
-    for raw_line in data.split(b"\n"):
-        line_start = offset
-        offset += len(raw_line) + 1  # +1 for the split-consumed "\n"
-        raw_line = raw_line.strip()
-        if not raw_line:
-            continue
-        try:
-            obj = json.loads(raw_line)
-        except (json.JSONDecodeError, RecursionError):
-            skipped += 1
-            continue
-        if not _has_usable_type(obj):
-            skipped += 1
-            continue
-        line_type = obj.get("type", "")
-        if line_type in SKIP_TYPES:
-            continue
-        if "snapshot" in obj and "messageId" in obj:
-            continue
-        obj[SOURCE_HASH_KEY] = record_hash(obj)
-        obj[SOURCE_OFFSET_KEY] = line_start
-        _drop_bad_timestamp(obj)
-        lines.append(obj)
-    if skipped:
-        logger.debug("skipped %d unreadable JSONL line(s)", skipped)
-    return lines
+    return list(_iter_stamped_records(data, skip_claude_noise=True))
 
 
 def _is_image_source_line(msg: dict, text: str | None = None) -> bool:
