@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T22:17:34+08:00",
+  "updated_at": "2026-12-23T22:29:00+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T22:17:34+08:00",
+    "reviewed_at": "2026-12-23T22:29:00+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-019"
+    "last_checkpoint": "CP-020"
   },
   "tasks": [
     {
@@ -409,6 +409,24 @@
         "local: builder/robustness/parser tests -> 285 passed, 1 skipped; reachability/claude tests -> 145 passed, 1 skipped; ruff -> All checks passed"
       ],
       "notes": "按内聚边界拆出 _builder_shell（tokenizer/verb/path guard/verify）与 _builder_claude（Claude map 读取器），原模块通过显式 import 保持旧名称；剩余大文件度量债务记入 R-005。"
+    },
+    {
+      "id": "REF-6",
+      "title": "按职责边界拆分 _builder_rules 输出域并补齐跨源 CORS 真实浏览器 E2E",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_builder_outputs.py (510 lines, output intents/confirmation/outcome/signals from _builder_rules.py)",
+        "python/src/agentplay/_builder_rules.py (1206 -> 714 lines)",
+        "python/src/agentplay/builder.py",
+        "viewer/e2e/smoke.mjs (crossOriginScenario: static viewer origin -> agentplay server origin; GET + preflighted JSON POST)",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51355376788 -> success (ubuntu 含真实 Chromium E2E 跨源场景，windows 通过)",
+        "local: builder/output/robustness/reachability tests -> 206 passed, 1 skipped; node --check viewer/e2e/smoke.mjs -> exit 0; ruff -> All checks passed"
+      ],
+      "notes": "按变化原因把输出意图/确认/结果分类从 _builder_rules 拆到 _builder_outputs；同时在 E2E smoke 增加 ?server= 跨源场景，验证 OPTIONS 预检与 ACAO 响应，关闭 R-003。"
     }
   ],
   "decisions": [
@@ -465,8 +483,8 @@
     {
       "id": "R-003",
       "risk": "跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。",
-      "mitigation": "用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。",
-      "status": "open"
+      "mitigation": "已在 viewer/e2e/smoke.mjs 增加真实 Chromium 跨源场景（静态 viewer 源 -> agentplay server 源，覆盖 GET 与 JSON POST 的 OPTIONS 预检/ACAO），由 GitHub Actions ubuntu E2E 执行并通过（run 51355376788）。",
+      "status": "closed"
     },
     {
       "id": "R-004",
@@ -476,8 +494,8 @@
     },
     {
       "id": "R-005",
-      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；_builder_rules.py 混合仓库解析、成本、错误词表、PR/输出与结果分类；builder.MapBuilder.finish 混合派生统计、任务分配与文档组装。",
-      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5 已按内聚边界拆出 _builder_shell 与 _builder_claude。",
+      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；MapBuilder.finish 混合派生统计、任务分配与文档组装。（_builder_rules 输出域已拆出 _builder_outputs.py）",
+      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/REF-6 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs。",
       "status": "open"
     }
   ],
@@ -536,6 +554,11 @@
       "at": "2026-12-23T21:40:00+08:00",
       "command": "gh run view 51333298004 (REF-2 + REF-5 commit 45c438f)",
       "result": "GitHub Actions ci success：ubuntu + windows 均通过"
+    },
+    {
+      "at": "2026-12-23T22:50:00+08:00",
+      "command": "gh run view 51355376788 (REF-6 commit 4d7ef23)",
+      "result": "GitHub Actions ci success：ubuntu（含真实 Chromium 跨源 CORS E2E）+ windows 均通过"
     }
   ],
   "checkpoints": [
@@ -678,6 +701,13 @@
       "stage": "T5-refactor",
       "title": "台账修正：R-005 不以行数判定，改为按职责边界的结构重构候选",
       "strategy_review": "策略回顾：用户指出 500 行拆分为审计启发式而非项目规定。已核实仓库 ruff/CI 无行数门禁；R-005 重写为结构候选（LocalSource 多职责、_local_support 混杂、_builder_rules 多领域、MapBuilder.finish 编排），并记录 D-006。下一步推进 R-003 真实浏览器跨源 CORS E2E 验证与 R-005 结构候选。"
+    },
+    {
+      "id": "CP-020",
+      "at": "2026-12-23T22:29:00+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-6 输出域拆分 + 跨源 CORS 真实浏览器 E2E 通过 GHA，关闭 R-003",
+      "strategy_review": "策略仍适用：R-005 已按结构职责重写并推进 _builder_rules 输出域拆分（REF-6）；R-003 通过真实 Chromium 跨源 E2E 验证并由 CI 51355376788 关闭。剩余 open 为 R-001/R-002 流程监控项与 R-005 结构候选（LocalSource/_local_support/MapBuilder.finish）。"
     }
   ]
 }
