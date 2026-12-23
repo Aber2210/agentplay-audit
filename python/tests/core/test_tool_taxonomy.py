@@ -10,10 +10,10 @@ import pytest
 
 from agentplay._core.ingestion.coding_agent import tool_taxonomy as tt
 from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
+    _cursor_store_tools,
     codex,
     copilot,
     cursor_agent_transcript,
-    cursor_store,
     kiro,
     opencode,
 )
@@ -23,7 +23,7 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
     ("module", "agent"),
     [
         (codex, "codex"),
-        (cursor_store, "cursor"),
+        (_cursor_store_tools, "cursor"),
         (cursor_agent_transcript, "cursor"),
         (copilot, "copilot"),
         (kiro, "kiro"),

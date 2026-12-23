@@ -79,12 +79,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import TRUNCATE
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
-    _TOOL_ALIASES,  # noqa: F401
     _build_tool_span,
     _event_hash,
-    _normalize_file_path_arg,  # noqa: F401
     _skill_body_from_result,  # noqa: F401
-    _skill_name_from_skill_md_path,  # noqa: F401
     _skill_read_from_tool,  # noqa: F401
     _tool_result_is_error,  # noqa: F401
 )

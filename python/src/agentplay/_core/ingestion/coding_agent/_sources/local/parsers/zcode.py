@@ -49,7 +49,6 @@ import logging
 import math
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     safe_parse_dt,
@@ -57,7 +56,8 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
-    file_path_attribute,
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -323,29 +323,19 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
         output_value = json.dumps(output_value)
     is_error = bool((result or {}).get("is_error"))
 
-    attributes = {
-        "tool.name": tool_name,
-        "code.edit_evidence": extract_edit_evidence(
-            tool_name, input_value, successful=result is not None and not is_error
-        ),
-        "input.value": input_value[:TRUNCATE],
-        "output.value": output_value[:TRUNCATE],
-        # Stamped before truncation so the builder can still resolve the file
-        # when `input.value` was cut mid-JSON (see `build_map_from_spans`).
-        **file_path_attribute(args),
-    }
-
     call_id = (call or {}).get("id") or f"{turn_id}:{start.isoformat()}"
-    return SpanData(
-        span_id=f"{trace_id}:tool:{call_id}",
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
+        turn_id=turn_id,
+        call_id=call_id,
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end,
-        attributes=attributes,
+        status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
+        edit_successful=result is not None and not is_error,
+        args_for_path=args,
     )
 
 
@@ -393,13 +383,7 @@ def _message_text(content: object) -> str:
 
 def _normalize_file_path_arg(args: dict) -> dict:
     """Alias ZCode's path-ish arg keys to `file_path` (same as kiro)."""
-    if "file_path" in args:
-        return args
-    for key in ("path", "notebook_path"):
-        value = args.get(key)
-        if isinstance(value, str) and value:
-            return {**args, "file_path": value}
-    return args
+    return normalize_file_path_arg(args, keys=("path", "notebook_path"))
 
 
 def _tool_result_text(content: object) -> str:

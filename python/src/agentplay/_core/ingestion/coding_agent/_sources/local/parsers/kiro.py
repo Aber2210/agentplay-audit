@@ -49,7 +49,6 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
@@ -57,6 +56,8 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -361,65 +362,27 @@ def _build_tool_span(
             is_error = True
 
     call_id = (call or {}).get("toolCallId") or f"{turn_id}:{start.isoformat()}"
-    return SpanData(
-        span_id=f"{trace_id}:tool:{call_id}",
+    succeeded = isinstance(result, dict) and result.get("success") is True
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code=(
-            "ERROR"
-            if is_error
-            else "OK"
-            if isinstance(result, dict) and result.get("success") is True
-            else "UNSET"
-        ),
+        turn_id=turn_id,
+        call_id=call_id,
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end,
-        attributes={
-            "tool.name": tool_name,
-            "code.edit_evidence": extract_edit_evidence(
-                tool_name,
-                input_value,
-                successful=isinstance(result, dict)
-                and result.get("success") is True
-                and not is_error,
-            ),
-            "input.value": input_value[:TRUNCATE],
-            "output.value": output_value[:TRUNCATE],
-        },
+        status_code="ERROR" if is_error else "OK" if succeeded else "UNSET",
+        edit_successful=succeeded and not is_error,
     )
 
 
+_KIRO_PATH_KEYS = ("path", "paths")
+
+
 def _normalize_file_path_arg(args: dict) -> dict:
-    """Alias Kiro's `path`/`paths` arg keys to `file_path`.
-
-    Kiro's read/edit/write tools
-    (`read_file`, `fs_write`, `fs_append`, `str_replace`, `list_directory`) key
-    the touched file as `"path"`; `read_files` keys it as a `"paths"` list.
-    `file_paths.py`'s shared extractor only matches `"file_path"`, so the
-    translation happens here rather than widening the shared module — the same
-    call `cursor_store.py::_normalize_file_path_arg` makes.
-
-    Purely additive: only fills `file_path` when absent, never mutates or
-    removes the original key. `execute_bash`'s `command` is left untouched,
-    matching how Claude's `Bash` calls get no `file_path`.
-
-    Args:
-        args: The tool call's raw `args` dict (already confirmed a dict).
-
-    Returns:
-        `args` unchanged, or a shallow copy with `file_path` added.
-    """
-    if "file_path" in args:
-        return args
-    path = args.get("path")
-    if isinstance(path, str) and path:
-        return {**args, "file_path": path}
-    paths = args.get("paths")
-    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
-        return {**args, "file_path": paths[0]}
-    return args
+    """Alias Kiro's `path`/`paths` arg keys to `file_path`."""
+    return normalize_file_path_arg(args, keys=_KIRO_PATH_KEYS)
 
 
 def _header_cwd(header: dict) -> str:

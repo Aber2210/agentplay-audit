@@ -40,7 +40,6 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     source_attrs,
 )
-from agentplay._core.ingestion.coding_agent._sources.local.parsers.base import AgentType
 
 # Reuse the Cursor tool-name aliases + file-path arg normalization from the
 # sibling store.db parser: both Cursor surfaces emit the same non-canonical
@@ -49,11 +48,12 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers.base import A
 # only match the canonical Claude/Codex names + a `file_path` key. Without
 # this the agent-transcript sessions would count tools but show 0 on the
 # read/edit/shell buckets.
-from agentplay._core.ingestion.coding_agent._sources.local.parsers.cursor_store import (
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
     _TOOL_ALIASES,
     _normalize_file_path_arg,
     _skill_name_from_skill_md_path,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers.base import AgentType
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 
 # Synthetic clock: the source has no timestamps, so space turns/tools by a fixed

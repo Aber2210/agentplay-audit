@@ -103,11 +103,14 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_KIND_JSON_DOC,
     as_count,
     source_attrs,
+)
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
@@ -299,25 +302,20 @@ def _tool_span(
         command_attrs.get("pr.create.provider"),
         command_attrs.get("pr.create.repository"),
     )
-    edit_evidence = extract_edit_evidence(name, tool_input, successful=has_result)
 
-    return SpanData(
-        span_id=f"{trace_id}:tool:{call_id or name}:{id(tc)}",
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=turn_id,
-        name=name,
-        span_kind="TOOL",
-        status_code="OK" if has_result else "UNSET",
+        turn_id=turn_id,
+        call_id=f"{call_id or name}:{id(tc)}",
+        tool_name=name,
+        input_value=tool_input,
+        output_value=output_text,
         start_time=turn_start,
         end_time=turn_end,
-        attributes={
-            "tool.name": name,
-            "input.value": tool_input[:2000],
-            "output.value": output_text[:2000],
-            "code.edit_evidence": edit_evidence,
-            **command_attrs,
-            **output_attrs,
-        },
+        status_code="OK" if has_result else "UNSET",
+        edit_successful=has_result,
+        span_kind="TOOL",
+        extra_attributes={**command_attrs, **output_attrs},
     )
 
 
@@ -366,18 +364,11 @@ def _response_text(parts: object) -> str:
 
 
 def _normalize_file_path_arg(args: dict) -> dict:
-    """VS Code tool args carry ``filePath`` (camelCase); the shared
-    ``file_paths.py`` extractors, and ``code_authorship.extract_edit_evidence``'s
-    ``path = obj.get("file_path")``, only ever match snake_case. `file_path`
-    key goes FIRST so it survives `input.value`'s 2000-char truncation on a
-    large edit -- same reasoning as opencode's `_normalize_file_path_arg`.
+    """Alias VS Code tool args' camelCase ``filePath`` to ``file_path``.
+
+    ``file_path`` goes FIRST so it survives ``input.value``'s truncation.
     """
-    if "file_path" in args:
-        return args
-    file_path = args.get("filePath")
-    if isinstance(file_path, str) and file_path:
-        return {"file_path": file_path, **args}
-    return args
+    return normalize_file_path_arg(args, keys=("filePath",), prepend=True)
 
 
 def _resolved_model(metadata: dict, req: dict, session_model: str | None) -> str | None:

@@ -190,7 +190,7 @@ def test_cursor_store_normalizes_edit_file_v2_relative_workspace_path():
     `"relativeWorkspacePath"`, never `"path"`/`"paths"`/`"file_path"`. Not a
     skill read, but exercises the same `_normalize_file_path_arg` path that
     also feeds `file_paths.py`'s read/edit/search counters."""
-    from agentplay._core.ingestion.coding_agent._sources.local.parsers.cursor_store import (
+    from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
         _normalize_file_path_arg,
     )
 
@@ -205,7 +205,7 @@ def test_cursor_store_file_path_survives_truncation_of_a_large_edit():
     — so a `file_path` appended AFTER it would be sheared off by truncation
     before anything ever reads it. `_normalize_file_path_arg` must PREPEND
     the key so it survives regardless of how large the rest of args is."""
-    from agentplay._core.ingestion.coding_agent._sources.local.parsers.cursor_store import (
+    from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
         _normalize_file_path_arg,
     )
 

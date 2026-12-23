@@ -28,6 +28,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     source_attrs,
 )
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    normalize_file_path_arg,
+)
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
@@ -426,36 +429,11 @@ def _tool_from_part(part: dict, created: datetime | None) -> dict:
 def _normalize_file_path_arg(args: dict) -> dict:
     """Alias opencode's camelCase `filePath` arg key to `file_path`.
 
-    opencode's read/edit/write args key
-    the touched file as `"filePath"`, but the shared files-touched
-    extractors (file_paths.py) match only the snake_case
-    `"file_path"`/`"notebook_path"` keys — deliberately narrow so every
-    parser translates its own quirk at the boundary (same contract
-    `cursor_store._normalize_file_path_arg` honors for Cursor's
-    `path`/`paths`).
-
-    Only fills `file_path` when it's absent, and never mutates/removes the
-    original key — purely additive. Unlike the Cursor version, the added
-    key goes FIRST, not last: opencode edit args carry large
-    `oldString`/`newString` blobs and `input.value` truncates at 2000
-    chars, so a trailing `file_path` would routinely be cut off. `grep`/
-    `glob`'s `"path"` arg names a search DIRECTORY here, not a file, so —
-    unlike Cursor, where `path` is the touched file — it is deliberately
-    left unmapped rather than fabricating a `file_path` from it.
-
-    Args:
-        args: The tool part's raw input dict (already confirmed a dict by
-            the caller).
-
-    Returns:
-        `args` unchanged, or a shallow copy with `file_path` prepended.
+    The added key goes FIRST so it survives `input.value`'s 2,000-char
+    truncation on large `oldString`/`newString` blobs; `grep`/`glob`'s
+    `"path"` names a search directory here and is deliberately left unmapped.
     """
-    if "file_path" in args:
-        return args
-    file_path = args.get("filePath")
-    if isinstance(file_path, str) and file_path:
-        return {"file_path": file_path, **args}
-    return args
+    return normalize_file_path_arg(args, keys=("filePath",), prepend=True)
 
 
 __all__ = ["parse_opencode"]

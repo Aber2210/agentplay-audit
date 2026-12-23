@@ -29,7 +29,6 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     safe_parse_dt,
@@ -38,7 +37,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
     arg_digest,
-    file_path_attribute,
+    make_tool_span,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -213,25 +212,21 @@ def _build_tool_span(trace_id, turn_id, payload, start, event, seq: int = 0):
     input_value = json.dumps(args)
 
     done = payload.get("status") in (None, "done", "completed", "success")
-    return SpanData(
+    return make_tool_span(
+        trace_id=trace_id,
+        turn_id=turn_id,
         # Every plan item of one message shares a timestamp and there is no call
         # id, so the event index is what keeps the ids distinct — including for
         # two identical calls in the same second, which a digest cannot split.
-        span_id=f"{trace_id}:tool:{raw_name}:{start.isoformat()}:{seq}:{arg_digest(input_value)}",
-        trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="OK" if done else "UNSET",
+        call_id=f"{raw_name}:{start.isoformat()}:{seq}:{arg_digest(input_value)}",
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value="",
         start_time=start,
         end_time=start,
-        attributes={
-            "tool.name": tool_name,
-            "code.edit_evidence": extract_edit_evidence(tool_name, input_value, successful=done),
-            "input.value": input_value[:TRUNCATE],
-            "output.value": "",
-            **file_path_attribute(args),
-        },
+        status_code="OK" if done else "UNSET",
+        edit_successful=done,
+        args_for_path=args,
     )
 
 

@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T19:34:57+08:00",
-  "stage": "T4-validation",
+  "updated_at": "2026-12-23T20:08:21+08:00",
+  "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T19:34:57+08:00",
+    "reviewed_at": "2026-12-23T20:08:21+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-014"
+    "last_checkpoint": "CP-015"
   },
   "tasks": [
     {
@@ -286,7 +286,28 @@
       "status": "deferred",
       "evidence": [],
       "verification": [],
-      "notes": "保留为后续独立重构批次：涉及公共/测试 API 与高回归风险，本批只做低风险局部修复；已记录在 decisions。"
+      "notes": "已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。"
+    },
+    {
+      "id": "REF-1",
+      "title": "删除测试专用模块 session_pure 及其测试",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "deleted: python/src/agentplay/_core/ingestion/coding_agent/session_pure.py",
+        "deleted: python/tests/core/test_codex_cost_events.py",
+        "deleted: python/tests/core/test_codex_total_only.py",
+        "deleted: python/tests/core/test_null_safe_token_coercion.py",
+        "python/tests/core/test_edit_lines.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/edit_lines.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51325989384 -> success (ubuntu + windows)",
+        "local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate"
+      ],
+      "notes": "session_pure 仅被 4 个测试文件引用、生产代码无引用；同时清理 edit_lines/copilot 文档中失效引用与 layout.md。"
     }
   ],
   "decisions": [
@@ -371,6 +392,16 @@
       "at": "2026-12-23T19:42:00+08:00",
       "command": "python scripts/benchmark.py --check && python scripts/check_clean.py --strict",
       "result": "benchmark gate ok（claude 0.295s <= 3.600s，codex 0.254s <= 4.502s）；check_clean clean"
+    },
+    {
+      "at": "2026-12-23T20:25:00+08:00",
+      "command": "gh run view 51324328744 (batch 1 commit 32d22cf)",
+      "result": "GitHub Actions ci success：lint + test + build (ubuntu)、lint + test (windows) 均通过"
+    },
+    {
+      "at": "2026-12-23T20:50:00+08:00",
+      "command": "gh run view 51325989384 (REF-1 commit c53792a)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
   "checkpoints": [
@@ -478,6 +509,13 @@
       "stage": "T4-validation",
       "title": "最终门禁收口：脚本 lint 与 clean guard 通过",
       "strategy_review": "收尾复验完成：Python 1195 passed/1 skipped、Viewer 485 passed、ruff/tsc/benchmark/check_clean 通过，context_gate 脚本 lint 通过且 check --final PASS；无需修改范围，DEFER-1 留待独立重构批次。"
+    },
+    {
+      "id": "CP-015",
+      "at": "2026-12-23T20:08:21+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-1 删除测试专用 session_pure 模块（GHA 通过）并推进 REF-3 parser helper 去重",
+      "strategy_review": "策略仍适用：逐项拆分 DEFER-1，每项推送后以 GitHub Actions 结果为准再更新台账与 checkpoint；REF-1 已由 CI 51325989384 验证通过，REF-3 本地定向测试通过待下一轮 CI 验证。"
     }
   ]
 }

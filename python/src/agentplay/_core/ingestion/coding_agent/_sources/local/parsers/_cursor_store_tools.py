@@ -7,13 +7,15 @@ import json
 from collections import Counter
 from datetime import datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     _SKILL_BODY_MAX_CHARS,
     SOURCE_KIND_SQLITE,
 )
-from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import TRUNCATE
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    make_tool_span,
+    normalize_file_path_arg,
+)
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
@@ -216,91 +218,42 @@ def _build_tool_span(
     # the occurrence while the vendor ID above remains useful for correlation.
     occurrence_id = f"{call_id}:{row_cursor}" if row_cursor else call_id
     command_attrs = creation_command_attributes(input_value, tool_name)
-    return SpanData(
-        span_id=f"{trace_id}:tool:{occurrence_id}",
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="UNSET" if result is None else ("ERROR" if is_error else "OK"),
+        turn_id=turn_id,
+        call_id=occurrence_id,
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end,
-        attributes={
-            "tool.name": tool_name,
-            "code.edit_evidence": extract_edit_evidence(
-                "apply_patch" if raw_name == "ApplyPatch" else tool_name,
-                input_value,
-                successful=result is not None and not is_error,
-            ),
-            "input.value": input_value[:TRUNCATE],
+        status_code="UNSET" if result is None else ("ERROR" if is_error else "OK"),
+        edit_successful=result is not None and not is_error,
+        edit_tool_name="apply_patch" if raw_name == "ApplyPatch" else tool_name,
+        extra_attributes={
             **command_attrs,
             **creation_output_attributes(
                 output_value,
                 command_attrs.get("pr.create.provider"),
                 command_attrs.get("pr.create.repository"),
             ),
-            "output.value": output_value[:TRUNCATE],
             **source_attrs,
         },
     )
 
 
 def _normalize_file_path_arg(args: dict) -> dict:
-    """Alias Cursor's `path`/`paths`/`targetFile`/`relativeWorkspacePath` arg
-    keys to `file_path`.
+    """Alias Cursor's `path`/`paths`/`targetFile`/`relativeWorkspacePath` keys.
 
-    Cursor's Read/Edit/
-    Grep/StrReplace key the touched file as `"path"`; ReadLints keys it as
-    a `"paths"` list. IDE composer's `*_v2` tools use different keys entirely
-    (`read_file_v2`/`edit_file_v2` calls never carry `"path"`/`"paths"`):
-    `read_file_v2` (aliased to `"Read"`) carries `"targetFile"`
-    (`"effectiveUri"` is also present but duplicates `"targetFile"`, so it is
-    redundant to check separately) and `edit_file_v2` (aliased to `"Edit"`)
-    carries `"relativeWorkspacePath"`. Without these, a
-    `_TOOL_ALIASES`-resolved `"Read"`/`"Edit"` call never gets a `file_path`,
-    which would break Cursor skill-name resolution AND every other
-    `file_paths.py` consumer (read/edit/search counters, blind-edit-rate,
-    file attribution) for the entire IDE composer surface. Every other local
-    parser's native tool args already carry `"file_path"`, which is the only
-    key `file_paths.py`'s shared extractor matches — so this is where
-    Cursor's shape gets translated, not the shared module.
-
-    Only fills `file_path` when it's absent, and never mutates/removes the
-    original key — purely additive. Glob's `target_directory`/
-    `targetDirectory` names a directory, not one file, so it's deliberately
-    left unmapped rather than fabricating a `file_path` for it. Shell/`Bash`-
-    style `"command"` strings are left untouched too — Cursor's shell calls
-    get no `file_path`, matching how Claude's `Bash` calls are handled.
-
-    `file_path` is PREPENDED, not appended: `_build_tool_span` serializes
-    these args to JSON and truncates to `TRUNCATE` chars for the span's
-    `input.value`, which `file_paths.py`'s regex then scans — a key added at
-    the end can be sheared off by that truncation before it's ever read.
-    This matters in practice for `edit_file_v2`, whose args carry the whole
-    edit diff under `streamingContent`, easily past `TRUNCATE` on its own.
-
-    Args:
-        args: The tool-call's raw `args` dict (already confirmed a dict
-            by the caller).
-
-    Returns:
-        `args` unchanged, or a shallow copy with `file_path` added.
+    `file_path` is PREPENDED so it survives `input.value`'s truncation on a
+    large `edit_file_v2` diff, and the key order preserves precedence over the
+    `*_v2` keys used by IDE composer tools.
     """
-    if "file_path" in args:
-        return args
-    path = args.get("path")
-    if isinstance(path, str) and path:
-        return {"file_path": path, **args}
-    paths = args.get("paths")
-    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
-        return {"file_path": paths[0], **args}
-    target_file = args.get("targetFile")
-    if isinstance(target_file, str) and target_file:
-        return {"file_path": target_file, **args}
-    relative_workspace_path = args.get("relativeWorkspacePath")
-    if isinstance(relative_workspace_path, str) and relative_workspace_path:
-        return {"file_path": relative_workspace_path, **args}
-    return args
+    return normalize_file_path_arg(
+        args,
+        keys=("path", "paths", "targetFile", "relativeWorkspacePath"),
+        prepend=True,
+    )
 
 
 def _tool_result_is_error(result: dict) -> bool:

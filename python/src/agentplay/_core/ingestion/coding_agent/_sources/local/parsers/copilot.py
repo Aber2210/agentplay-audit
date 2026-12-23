@@ -76,7 +76,6 @@ import logging
 from collections import Counter
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_HASH_KEY,
@@ -87,6 +86,8 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
@@ -657,21 +658,13 @@ def _build_tool_span(
         else ""
     )
     attrs: dict = {
-        "tool.name": tool_name,
-        "code.edit_evidence": extract_edit_evidence(
-            raw_name if raw_name == "apply_patch" else tool_name,
-            input_value,
-            successful=successful,
-        ),
         "tool.description": description,
-        "input.value": input_value[:TRUNCATE],
         **command_attrs,
         **creation_output_attributes(
             creation_result,
             command_attrs.get("pr.create.provider"),
             command_attrs.get("pr.create.repository"),
         ),
-        "output.value": output_value[:TRUNCATE],
         # content-anchored identity. ``toolCallId`` is Copilot's own
         # id for the call, stable across re-parses by construction.
         "source.tool_use_id": rec["call_id"],
@@ -692,16 +685,19 @@ def _build_tool_span(
                 attrs[attr] = int(value)
 
     start = rec["start"]
-    return SpanData(
-        span_id=f"{trace_id}:tool:{rec['call_id']}",
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=rec["turn_id"],
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="ERROR" if is_error else "OK" if successful else "UNSET",
+        turn_id=rec["turn_id"],
+        call_id=rec["call_id"],
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end if end >= start else start,
-        attributes=attrs,
+        status_code="ERROR" if is_error else "OK" if successful else "UNSET",
+        edit_successful=successful,
+        edit_tool_name=raw_name if raw_name == "apply_patch" else tool_name,
+        extra_attributes=attrs,
     )
 
 
@@ -724,30 +720,19 @@ def _coerce_args(args: object) -> object:
 
 
 def _normalize_file_path_arg(args: dict, telemetry_paths: list[str]) -> dict:
-    """Alias Copilot's ``path`` arg key to ``file_path``.
+    """Alias Copilot's ``path``/``filePath`` arg keys to ``file_path``.
 
-    Copilot's file tools (``view``, ``edit``, ``create``, ``str_replace_editor``)
-    key the touched file as ``path``; ``file_paths.py``'s shared extractor only
-    matches ``file_path``, so the translation happens here, as the Cursor and
-    Kiro parsers do for their own key names. When the args carry no path at
-    all, the first ``toolTelemetry.properties.filePaths`` entry stands in (the
-    caller only passes those for file-oriented tools).
-
-    Purely additive: only fills ``file_path`` when absent, never mutates or
-    removes the original key. The synthesized key is PREPENDED: ``input.value``
-    is truncated to 2,000 characters and an ``edit`` carrying a large
-    ``new_str`` would otherwise push ``file_path`` past the cut, and the file
-    would silently vanish from blind-edit / files-touched attribution.
+    When the args carry no path at all, the first
+    ``toolTelemetry.properties.filePaths`` entry stands in (the caller only
+    passes those for file-oriented tools). The synthesized key is PREPENDED so
+    it survives ``input.value`` truncation on large edits.
     """
-    if "file_path" in args:
-        return args
-    for key in ("path", "filePath"):
-        value = args.get(key)
-        if isinstance(value, str) and value:
-            return {"file_path": value, **args}
-    if telemetry_paths:
-        return {"file_path": telemetry_paths[0], **args}
-    return args
+    return normalize_file_path_arg(
+        args,
+        keys=("path", "filePath"),
+        prepend=True,
+        fallback=telemetry_paths[0] if telemetry_paths else None,
+    )
 
 
 def _telemetry_file_paths(telemetry: dict) -> list[str]:

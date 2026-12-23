@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T19:34:57+08:00`
-- 当前阶段：`T4-validation`
+- 更新时间：`2026-12-23T20:08:21+08:00`
+- 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-014`
+- 最新 checkpoint：`CP-015`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T19:34:57+08:00`
+- 上次回顾时间：`2026-12-23T20:08:21+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -30,7 +30,8 @@
 | PERF-1 | P3 | done | 修复 Python 侧低效点与琐碎冗余 | - python/src/agentplay/store.py:225-235<br>- python/src/agentplay/server.py:61-73,405-445<br>- python/src/agentplay/builder.py:1210-1270<br>- python/src/agentplay/_core/pricing.py:510-528<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/_jsonl_utils.py:186-230,265-320<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:750-790 | - pytest builder/check_clean/parser_robustness/robustness -> 287 passed, 1 skipped<br>- pytest static cache tests -> 2 passed<br>- ruff check src 及相关测试 -> All checks passed<br>- python scripts/benchmark.py --check -> claude 0.295s/3.6s, codex 0.254s/4.502s ok |
 | SCRIPT-1 | P3 | done | 修复检查脚本与基准脚本的硬化/数据问题 | - scripts/check_clean.py:100-150<br>- scripts/benchmark.py:140-158<br>- viewer/scripts/screenshots.mjs:48-70<br>- viewer/e2e/smoke.mjs:118-140<br>- python/tests/test_check_clean.py | - pytest tests/test_check_clean.py -> 3 passed<br>- node --check viewer/scripts/screenshots.mjs && node --check viewer/e2e/smoke.mjs -> exit 0<br>- python scripts/benchmark.py --check -> ok<br>- python scripts/check_clean.py --strict -> clean |
 | PY-8 | P2 | done | 修复 Store.index 读盘与磁盘戳捕获之间的并发竞态 | - python/src/agentplay/store.py:158-190<br>- python/tests/test_robustness.py<br>- python/tests/test_store_processes.py | - pytest tests/test_store_processes.py 连续 5 次 -> 5/5 passed<br>- pytest test_tpir_2026_11_12 + b2..b7 regressions -> 50 passed<br>- pytest tests/test_robustness.py -k index_stamp -> 1 passed<br>- 全量 pytest -> 1195 passed, 1 skipped |
-| DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 保留为后续独立重构批次：涉及公共/测试 API 与高回归风险，本批只做低风险局部修复；已记录在 decisions。 |
+| DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。 |
+| REF-1 | P3 | done | 删除测试专用模块 session_pure 及其测试 | - deleted: python/src/agentplay/_core/ingestion/coding_agent/session_pure.py<br>- deleted: python/tests/core/test_codex_cost_events.py<br>- deleted: python/tests/core/test_codex_total_only.py<br>- deleted: python/tests/core/test_null_safe_token_coercion.py<br>- python/tests/core/test_edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- docs/layout.md | - GitHub Actions ci run 51325989384 -> success (ubuntu + windows)<br>- local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate |
 
 ## 关键决策
 
@@ -54,6 +55,8 @@
 - 2026-12-23T19:21:05+08:00 `cd viewer && ./node_modules/.bin/vitest run && ./node_modules/.bin/tsc -b --noEmit` → 50 test files / 485 tests passed；tsc exit 0
 - 2026-12-23T19:42:00+08:00 `cd python && pytest -q -p no:cacheprovider && ruff check src tests` → 1195 passed, 1 skipped；ruff All checks passed
 - 2026-12-23T19:42:00+08:00 `python scripts/benchmark.py --check && python scripts/check_clean.py --strict` → benchmark gate ok（claude 0.295s <= 3.600s，codex 0.254s <= 4.502s）；check_clean clean
+- 2026-12-23T20:25:00+08:00 `gh run view 51324328744 (batch 1 commit 32d22cf)` → GitHub Actions ci success：lint + test + build (ubuntu)、lint + test (windows) 均通过
+- 2026-12-23T20:50:00+08:00 `gh run view 51325989384 (REF-1 commit c53792a)` → GitHub Actions ci success：ubuntu + windows 均通过
 
 ## Checkpoint 历史
 
@@ -131,3 +134,8 @@
 
 - 阶段：`T4-validation`
 - 上下文策略回顾：收尾复验完成：Python 1195 passed/1 skipped、Viewer 485 passed、ruff/tsc/benchmark/check_clean 通过，context_gate 脚本 lint 通过且 check --final PASS；无需修改范围，DEFER-1 留待独立重构批次。
+
+### CP-015 · 2026-12-23T20:08:21+08:00 · REF-1 删除测试专用 session_pure 模块（GHA 通过）并推进 REF-3 parser helper 去重
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：策略仍适用：逐项拆分 DEFER-1，每项推送后以 GitHub Actions 结果为准再更新台账与 checkpoint；REF-1 已由 CI 51325989384 验证通过，REF-3 本地定向测试通过待下一轮 CI 验证。

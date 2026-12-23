@@ -38,7 +38,6 @@ import logging
 import math
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_HASH_KEY,
     SOURCE_OFFSET_KEY,
@@ -48,7 +47,8 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
     arg_digest,
-    file_path_attribute,
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -285,39 +285,27 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
         output_value = out if isinstance(out, str) else json.dumps(out)
 
     call_id = (call or {}).get("callId") or f"{turn_id}:{start.isoformat()}:{arg_digest(input_value)}"
-    return SpanData(
-        span_id=f"{trace_id}:tool:{call_id}",
+    return make_tool_span(
         trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
+        turn_id=turn_id,
+        call_id=call_id,
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end,
-        attributes={
-            "tool.name": tool_name,
-            "code.edit_evidence": extract_edit_evidence(
-                tool_name, input_value, successful=result is not None and not is_error
-            ),
-            "input.value": input_value[:TRUNCATE],
-            "output.value": output_value[:TRUNCATE],
-            **file_path_attribute(args),
-        },
+        status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
+        edit_successful=result is not None and not is_error,
+        args_for_path=args,
     )
+
+
+_WORKBUDDY_PATH_KEYS = ("path", "notebook_path", "absolute_path", "paths")
 
 
 def _normalize_file_path_arg(args: dict) -> dict:
     """Alias WorkBuddy's path-ish arg keys to `file_path` (same as kiro)."""
-    if "file_path" in args:
-        return args
-    for key in ("path", "notebook_path", "absolute_path"):
-        value = args.get(key)
-        if isinstance(value, str) and value:
-            return {**args, "file_path": value}
-    paths = args.get("paths")
-    if isinstance(paths, list) and paths and isinstance(paths[0], str) and paths[0]:
-        return {**args, "file_path": paths[0]}
-    return args
+    return normalize_file_path_arg(args, keys=_WORKBUDDY_PATH_KEYS)
 
 
 def _content_text(content: object) -> str:

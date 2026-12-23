@@ -50,7 +50,6 @@ from __future__ import annotations
 import json
 import logging
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
     safe_parse_dt,
@@ -59,7 +58,8 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
     arg_digest,
-    file_path_attribute,
+    make_tool_span,
+    normalize_file_path_arg,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -271,30 +271,22 @@ def _build_tool_span(trace_id, turn_id, call, step, start, end, seq: int = 0) ->
     output_value = _extract_text(step or {}, None) if isinstance(step, dict) else ""
     is_error = _step_exit_code(step or {}) not in (None, 0)
 
-    attributes = {
-        "tool.name": tool_name,
-        "code.edit_evidence": extract_edit_evidence(
-            tool_name, input_value, successful=not is_error and bool(step)
-        ),
-        "input.value": input_value[:TRUNCATE],
-        "output.value": output_value[:TRUNCATE],
-        **file_path_attribute(args),
-    }
-
-    return SpanData(
+    return make_tool_span(
+        trace_id=trace_id,
+        turn_id=turn_id,
         # Planner steps carry no per-call id, and one step may hold several
         # calls to the same tool at the same second, so the argument digest is
         # what keeps the id unique (and still deterministic across rebuilds).
-        span_id=f"{trace_id}:tool:{raw_name}:{start.isoformat()}:{seq}:{arg_digest(input_value)}",
-        trace_id=trace_id,
-        parent_id=turn_id,
-        name=tool_name,
-        span_kind="CHAIN",
-        # A call with no execution step never ran: UNSET, not OK.
-        status_code="ERROR" if is_error else "OK" if step else "UNSET",
+        call_id=f"{raw_name}:{start.isoformat()}:{seq}:{arg_digest(input_value)}",
+        tool_name=tool_name,
+        input_value=input_value,
+        output_value=output_value,
         start_time=start,
         end_time=end,
-        attributes=attributes,
+        # A call with no execution step never ran: UNSET, not OK.
+        status_code="ERROR" if is_error else "OK" if step else "UNSET",
+        edit_successful=not is_error and bool(step),
+        args_for_path=args,
     )
 
 
@@ -357,14 +349,16 @@ def _decode_args(args: dict) -> dict:
     return out
 
 
+_ANTIGRAVITY_PATH_KEYS = ("AbsolutePath", "TargetFile", "Path", "absolutePath", "targetFile")
+
+
 def _normalize_file_path_arg(args: dict) -> dict:
     """Alias Antigravity's file arg keys to `file_path` (same as kiro/cursor)."""
     if "file_path" in args:
         return args
-    for key in ("AbsolutePath", "TargetFile", "Path", "absolutePath", "targetFile"):
-        value = args.get(key)
-        if isinstance(value, str) and value:
-            return {**args, "file_path": value}
+    normalized = normalize_file_path_arg(args, keys=_ANTIGRAVITY_PATH_KEYS)
+    if "file_path" in normalized:
+        return normalized
     command = args.get("CommandLine") or args.get("commandLine")
     if isinstance(command, str) and command:
         return {**args, "command": command}
