@@ -456,9 +456,14 @@ def cmd_import(args: argparse.Namespace) -> int:
             "file": path.name,
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
-        st.put(doc, {**builder.summary(doc), "sessionId": sid, "sessionDate": started[:10],
-                     "sessionTitle": args.title or None, "contentHash": builder.content_hash(doc),
-                     "imported": str(path)})
+        try:
+            st.put(doc, {**builder.summary(doc), "sessionId": sid, "sessionDate": started[:10],
+                         "sessionTitle": args.title or None, "contentHash": builder.content_hash(doc),
+                         "imported": str(path)})
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            print(f"agentplay: can't import {path}: {exc}", file=sys.stderr)
+            failed = True
+            break
         n += 1
     # Persist before reporting an error: a mid-loop failure must not leave maps
     # already written this run as orphans outside the index.
@@ -509,7 +514,11 @@ def _import_shape_problem(doc: dict) -> str | None:
     session = doc.get("session")
     if not isinstance(session, dict):
         return "has no session object"
-    if not str(session.get("id") or "") or not session.get("startedAt"):
+    sid = session.get("id")
+    started = session.get("startedAt")
+    if not isinstance(sid, str) or not sid:
+        return "has no string session.id"
+    if not isinstance(started, str) or not started:
         return "has no session.id / session.startedAt"
     if not isinstance(doc.get("totals"), dict):
         return "has no totals object"
@@ -517,16 +526,20 @@ def _import_shape_problem(doc: dict) -> str | None:
     missing = [
         key
         for key in ("calls", "requests", "subagents", "errors", "filesTouched", "costUsd", "tokens", "userTurns")
-        if not isinstance(totals.get(key), int | float)
+        if not isinstance(totals.get(key), int | float) or isinstance(totals.get(key), bool)
     ]
     if missing:
         return f"has totals without numeric {', '.join(missing)}"
     if not isinstance(doc.get("events"), list):
         return "has no events array"
-    if not isinstance(doc.get("prs", []), list) or not isinstance(doc.get("repos", []), list):
+    repos = doc.get("repos", [])
+    prs = doc.get("prs", [])
+    if not isinstance(repos, list) or not isinstance(prs, list):
         return "has non-array repos/prs"
-    if not isinstance(session.get("startedAt"), str):
-        return "has a non-string session.startedAt"
+    if not all(isinstance(r, dict) and isinstance(r.get("name"), str) for r in repos):
+        return "has malformed repos entries"
+    if not all(isinstance(pr, dict) for pr in prs):
+        return "has malformed prs entries"
     try:
         json.dumps(doc, allow_nan=False)
     except ValueError:

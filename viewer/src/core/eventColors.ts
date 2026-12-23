@@ -132,10 +132,10 @@ export const ERROR_SOURCE_COLOR: Record<ErrorSource, string> = {
 /** Kind style for an event: an `error` event takes its source's colour. */
 export function kindStyle(e: SessionMapEvent): KindMeta {
   if (e.kind === 'error') {
-    const src = (Object.keys(ERROR_SOURCE_COLOR) as ErrorSource[]).find(
-      (k) => k === e.source
-    );
-    const s: ErrorSource = src ?? 'tool';
+    const s: ErrorSource =
+      e.source && e.source in ERROR_SOURCE_COLOR
+        ? (e.source as ErrorSource)
+        : 'tool';
     return {
       label: `Error · ${ERROR_SOURCE_LABEL[s]}`,
       color: ERROR_SOURCE_COLOR[s],

@@ -1338,6 +1338,72 @@ function errorGroupOf(e: SessionMapEvent): { key: string; label: string } {
   return { key: `cat:${cat}`, label: `${catLabel(cat)} failed` };
 }
 
+interface ErrorEntry {
+  err: SessionError;
+  groupLabel: string;
+}
+
+function errorEntryOf(e: SessionMapEvent, index: number): ErrorEntry {
+  const group = errorGroupOf(e);
+  return {
+    groupLabel: group.label,
+    err: {
+      index,
+      seq: e.seq ?? index,
+      t: e.t ?? 0,
+      label: errorLabelOf(e),
+      errClass: group.key,
+      exitCode: typeof e.exitCode === 'number' ? e.exitCode : undefined,
+      durMs: typeof e.dur === 'number' ? e.dur : undefined,
+      target: errorTargetOf(e),
+      task: typeof e.task === 'number' ? e.task : undefined,
+      agent: e.agent ?? 'main',
+    },
+  };
+}
+
+function groupErrorEntries(entries: ErrorEntry[]): { groups: ErrorGroup[]; total: number } {
+  const byClass = new Map<string, ErrorGroup>();
+  let lastClass = '';
+  let lastLabel = '';
+  let run = 0;
+  for (const { err, groupLabel } of entries) {
+    let group = byClass.get(err.errClass);
+    if (!group) {
+      group = {
+        errClass: err.errClass,
+        label: groupLabel,
+        provider: PROVIDER_CLASSES.has(err.errClass),
+        errors: [],
+        worstRun: 1,
+      };
+      byClass.set(err.errClass, group);
+    }
+    group.label = groupLabel;
+    group.errors.push(err);
+    if (err.errClass === lastClass && err.label === lastLabel) run += 1;
+    else {
+      run = 1;
+      lastClass = err.errClass;
+      lastLabel = err.label;
+    }
+    if (run > group.worstRun) {
+      group.worstRun = run;
+      group.worstRunLabel = err.label;
+    }
+  }
+  const groups = [...byClass.values()];
+  // What the harness can fix first, then the biggest problem: a retry run
+  // outranks a larger pile of one-offs.
+  groups.sort(
+    (a, b) =>
+      Number(a.provider) - Number(b.provider) ||
+      b.worstRun - a.worstRun ||
+      b.errors.length - a.errors.length
+  );
+  return { groups, total: entries.length };
+}
+
 /**
  * Every failure in the map, grouped by class and ordered by weight.
  *
@@ -1349,70 +1415,12 @@ export function sessionErrors(map: SessionMap): {
   groups: ErrorGroup[];
   total: number;
 } {
-  const all: SessionError[] = [];
-  const labelOfKey = new Map<string, string>();
+  const entries: ErrorEntry[] = [];
   map.events.forEach((e, index) => {
     if (!e.err && e.kind !== 'error') return;
-    const group = errorGroupOf(e);
-    labelOfKey.set(group.key, group.label);
-    all.push({
-      index,
-      seq: e.seq ?? index,
-      t: e.t ?? 0,
-      label: errorLabelOf(e),
-      errClass: group.key,
-      exitCode: typeof e.exitCode === 'number' ? e.exitCode : undefined,
-      durMs: typeof e.dur === 'number' ? e.dur : undefined,
-      target: errorTargetOf(e),
-      task: typeof e.task === 'number' ? e.task : undefined,
-      agent: e.agent ?? 'main',
-    });
+    entries.push(errorEntryOf(e, index));
   });
-
-  const byClass = new Map<string, SessionError[]>();
-  for (const err of all) {
-    const list = byClass.get(err.errClass);
-    if (list) list.push(err);
-    else byClass.set(err.errClass, [err]);
-  }
-
-  const groups: ErrorGroup[] = [];
-  for (const [errClass, errors] of byClass) {
-    // Longest consecutive run of the same label, over the whole session: a
-    // retry loop is the same command failing again, not merely failing twice.
-    let worstRun = 1;
-    let worstRunLabel: string | undefined;
-    let run = 0;
-    let runLabel = '';
-    for (const err of all) {
-      if (err.errClass === errClass && err.label === runLabel) run += 1;
-      else {
-        run = err.errClass === errClass ? 1 : 0;
-        runLabel = err.errClass === errClass ? err.label : '';
-      }
-      if (run > worstRun) {
-        worstRun = run;
-        worstRunLabel = runLabel;
-      }
-    }
-    groups.push({
-      errClass,
-      label: labelOfKey.get(errClass) ?? errClass,
-      provider: PROVIDER_CLASSES.has(errClass),
-      errors,
-      worstRun,
-      worstRunLabel,
-    });
-  }
-  // What the harness can fix first, then the biggest problem: a retry run
-  // outranks a larger pile of one-offs.
-  groups.sort(
-    (a, b) =>
-      Number(a.provider) - Number(b.provider) ||
-      b.worstRun - a.worstRun ||
-      b.errors.length - a.errors.length
-  );
-  return { groups, total: all.length };
+  return groupErrorEntries(entries);
 }
 
 /** Errors per task, for the task list's error tags. */
@@ -1470,17 +1478,18 @@ export function errorClickAction(
  * whole session (tasks are stamped on `fullMap`), like the rest of the task
  * list, so the tags don't change with the current scope. */
 export function taskErrors(map: SessionMap): Map<number, TaskErrors> {
-  const byTask = new Map<number, SessionMapEvent[]>();
-  for (const ev of errorEventsBySessionSeq(map)) {
-    if (typeof ev.task !== 'number') continue;
+  const byTask = new Map<number, ErrorEntry[]>();
+  errorEventsBySessionSeq(map).forEach((ev, index) => {
+    if (typeof ev.task !== 'number') return;
+    const entry = errorEntryOf(ev, index);
     const list = byTask.get(ev.task);
-    if (list) list.push(ev);
-    else byTask.set(ev.task, [ev]);
-  }
+    if (list) list.push(entry);
+    else byTask.set(ev.task, [entry]);
+  });
   const out = new Map<number, TaskErrors>();
-  for (const [task, events] of byTask) {
+  for (const [task, entries] of byTask) {
     // The same grouping and ranking the Errors tab applies to this task alone.
-    const { groups, total } = sessionErrors({ ...map, events });
+    const { groups, total } = groupErrorEntries(entries);
     const first = groups[0]?.errors[0];
     if (first) out.set(task, { count: total, firstSeq: first.seq });
   }

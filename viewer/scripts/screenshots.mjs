@@ -45,12 +45,25 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' }).end('static');
     return;
   }
-  let file = path.join(DIST, decodeURIComponent(url.pathname));
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400).end('bad url');
+    return;
+  }
+  const root = path.resolve(DIST);
+  let file = path.resolve(root, '.' + pathname);
+  const inside = (p) => p === root || p.startsWith(root + path.sep);
+  if (!inside(file)) {
+    res.writeHead(404).end('not found');
+    return;
+  }
   // `path.join` drops the trailing slash, so test the directory itself rather
   // than the string: on Windows `/\` never ends with `/` and `/` was served
   // as "not found", which made this script fail on every run here.
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-  if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+  if (!inside(file) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404).end('not found');
     return;
   }

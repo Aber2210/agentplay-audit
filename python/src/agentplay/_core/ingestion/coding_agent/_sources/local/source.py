@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,7 @@ from ._local_support import (
     _copilot_has_conversation,
     _copilot_session_key,
     _copilot_session_start,
+    _copilot_vscode_json_prefix,
     _copilot_vscode_json_session_id,
     _copilot_vscode_jsonl_session_id,
     _cursor_store_message_count,
@@ -262,6 +264,14 @@ class LocalSource:
         return self._discovery_stats
 
 
+    def _safe_index(self, agent: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Index one file; a file that vanishes/changes mid-walk is skipped, not fatal."""
+        try:
+            return fn(*args, **kwargs)
+        except OSError:
+            self._record_discovery(agent, "empty_or_unreadable")
+            return None
+
     def _build_index(self) -> dict[str, _FileRef]:
         if self._file_index is not None:
             return self._file_index
@@ -277,7 +287,7 @@ class LocalSource:
                 logger.debug("Skipping non-existent path: %s", projects_dir)
                 continue
             for jsonl_file in projects_dir.rglob("*.jsonl"):
-                ref = self._index_cc_file(jsonl_file, projects_dir, home=home)
+                ref = self._safe_index("claude-code", self._index_cc_file, jsonl_file, projects_dir, home=home)
                 if ref:
                     incumbent = index.get(ref[0])
                     if incumbent:
@@ -304,8 +314,12 @@ class LocalSource:
             imported_thread_ids = _codex_imported_thread_ids(home)
             for rollout_dir in rollout_dirs:
                 for jsonl_file in rollout_dir.rglob("*.jsonl"):
-                    ref = self._index_codex_file(
-                        jsonl_file, home=home, imported_thread_ids=imported_thread_ids
+                    ref = self._safe_index(
+                        "codex",
+                        self._index_codex_file,
+                        jsonl_file,
+                        home=home,
+                        imported_thread_ids=imported_thread_ids,
                     )
                     if ref:
                         _index_put(index, ref[0], ref[1], newest)
@@ -315,7 +329,7 @@ class LocalSource:
         # so walk the whole home. `detect_agent` content-sniffs each file, so a
         # stray non-opencode `.jsonl` here is skipped rather than mis-parsed.
         for home, jsonl_file in _rglob_homes(self.opencode_homes, "*.jsonl"):
-            ref = self._index_opencode_file(jsonl_file, home=home)
+            ref = self._safe_index("opencode", self._index_opencode_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -324,7 +338,7 @@ class LocalSource:
         # `detect_agent` content-sniffs each file for the `cursor_store_session`
         # header, so a stray non-Cursor `.jsonl` here is skipped, not mis-parsed.
         for home, jsonl_file in _rglob_homes(self.cursor_store_homes, "*.jsonl"):
-            ref = self._index_cursor_store_file(jsonl_file, home=home)
+            ref = self._safe_index("cursor", self._index_cursor_store_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -332,7 +346,7 @@ class LocalSource:
         # `detect_agent` content-sniffs for the `kiro_session` header, so a stray
         # non-Kiro `.jsonl` here is skipped, not mis-parsed.
         for home, jsonl_file in _rglob_homes(self.kiro_homes, "*.jsonl"):
-            ref = self._index_kiro_file(jsonl_file, home=home)
+            ref = self._safe_index("kiro", self._index_kiro_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -342,7 +356,7 @@ class LocalSource:
         # sniffs for the `session.start` / `producer=copilot-agent` header, so
         # a stray non-Copilot `.jsonl` is skipped, not mis-parsed.
         for home, jsonl_file in _rglob_homes(self.copilot_homes, "*.jsonl"):
-            ref = self._index_copilot_file(jsonl_file, home=home)
+            ref = self._safe_index("copilot", self._index_copilot_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -364,7 +378,7 @@ class LocalSource:
         # already resolves the common case correctly; it is not a
         # format-aware rule, just the existing one applied here too.
         for home, session_file in _rglob_homes(self.copilot_vscode_homes, "*.jsonl", "*.json"):
-            ref = self._index_copilot_vscode_file(session_file, home=home)
+            ref = self._safe_index("copilot-vscode", self._index_copilot_vscode_file, session_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -384,7 +398,7 @@ class LocalSource:
             except OSError:
                 transcripts = []
             for transcript_file in transcripts:
-                ref = self._index_antigravity_file(transcript_file, home=home)
+                ref = self._safe_index("antigravity", self._index_antigravity_file, transcript_file, home=home)
                 if ref:
                     _index_put(index, ref[0], ref[1], newest)
 
@@ -402,7 +416,7 @@ class LocalSource:
                 if p.is_file()
             ]
             for session_file in zed_files:
-                ref = self._index_zed_file(session_file, home=home)
+                ref = self._safe_index("zed", self._index_zed_file, session_file, home=home)
                 if ref:
                     _index_put(index, ref[0], ref[1], newest)
 
@@ -418,7 +432,7 @@ class LocalSource:
                 logger.debug("Skipping non-existent path: %s", projects_dir)
                 continue
             for jsonl_file in projects_dir.rglob("*.jsonl"):
-                ref = self._index_workbuddy_file(jsonl_file, home=home)
+                ref = self._safe_index("workbuddy", self._index_workbuddy_file, jsonl_file, home=home)
                 if ref:
                     _index_put(index, ref[0], ref[1], newest)
 
@@ -448,14 +462,19 @@ class LocalSource:
                 else:
                     full_files.append(jsonl_file)
             for jsonl_file in full_files:
-                ref = self._index_zcode_file(jsonl_file, home=home)
+                ref = self._safe_index("zcode", self._index_zcode_file, jsonl_file, home=home)
                 if ref:
                     _index_put(index, ref[0], ref[1], newest)
             for jsonl_file in slim_files:
-                if _zcode_session_id(jsonl_file) in index:
+                try:
+                    is_dup = _zcode_session_id(jsonl_file) in index
+                except OSError:
+                    self._record_discovery("zcode", "empty_or_unreadable")
+                    continue
+                if is_dup:
                     self._record_discovery("zcode", "slim_duplicate")
                     continue
-                ref = self._index_zcode_file(jsonl_file, home=home)
+                ref = self._safe_index("zcode", self._index_zcode_file, jsonl_file, home=home)
                 if ref:
                     _index_put(index, ref[0], ref[1], newest)
 
@@ -463,7 +482,7 @@ class LocalSource:
         # `detect_agent` content-sniffs for the `trae_session` header, so a
         # stray non-Trae `.jsonl` here is skipped, not mis-parsed.
         for home, jsonl_file in _rglob_homes(self.trae_homes, "*.jsonl"):
-            ref = self._index_trae_file(jsonl_file, home=home)
+            ref = self._safe_index("trae", self._index_trae_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -474,7 +493,7 @@ class LocalSource:
         # `-session.json` sidecar confirms flat-dir files detection alone
         # can't vouch for.
         for home, jsonl_file in _rglob_homes(self.qoder_homes, "*.jsonl"):
-            ref = self._index_qoder_file(jsonl_file, home=home)
+            ref = self._safe_index("qoder", self._index_qoder_file, jsonl_file, home=home)
             if ref:
                 _index_put(index, ref[0], ref[1], newest)
 
@@ -579,12 +598,14 @@ class LocalSource:
                 continue
             try:
                 rec = json.loads(line)
-                if rec.get("isSidechain") is True:
-                    self._record_discovery("claude-code", "subagent_component")
-                    return None
-                break
             except (json.JSONDecodeError, ValueError, RecursionError):
                 continue
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("isSidechain") is True:
+                self._record_discovery("claude-code", "subagent_component")
+                return None
+            break
 
         stem = jsonl_file.stem
         session_id = f"local:{agent}:{stem}"
@@ -910,7 +931,8 @@ class LocalSource:
         """
         if not session_file.is_file():
             return None
-        if session_file.stat().st_size == 0:
+        size = session_file.stat().st_size
+        if size == 0:
             self._record_discovery("copilot-vscode", "empty_or_unreadable")
             return None
         try:
@@ -955,6 +977,13 @@ class LocalSource:
             # than indexing something the parser will always emit zero spans
             # for and the pipeline then records as a failed session.
             raw_session_id, has_requests = _copilot_vscode_json_session_id(head)
+            if len(head) < size:
+                # Over the 5 MB head cap: confirm the shape from the prefix and
+                # fall back to the filename stem when sessionId sits past the cap.
+                prefix_id, prefix_requests = _copilot_vscode_json_prefix(head)
+                if raw_session_id is None and prefix_requests:
+                    raw_session_id = prefix_id or session_file.stem
+                    has_requests = True
             if raw_session_id is None:
                 self._record_discovery("copilot-vscode", "different_agent")
                 return None

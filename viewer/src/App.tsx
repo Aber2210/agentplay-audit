@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { parseAsStringEnum, useQueryState, useQueryStates, parseAsString } from 'nuqs';
+import { parseAsStringEnum, useQueryStates, parseAsString } from 'nuqs';
 import {
   FileArrowUp,
   Moon,
@@ -73,7 +73,7 @@ export function App() {
   // Opened files take over the view; "Back" returns to the base source.
   const [showFiles, setShowFiles] = useState(false);
   // bumped when files are added: `files.id` changes, this re-renders onto it
-  const [, setFilesGen] = useState(0);
+  const [filesVersion, setFilesVersion] = useState(0);
   const [notice, setNotice] = useState<OpenResult | null>(null);
   // `demo` doubles as the sample switch: present means show the bundled
   // sessions, absent means the user's own. `sample` is the reveal state of
@@ -86,14 +86,12 @@ export function App() {
     session: parseAsString,
     view: parseAsString,
     sq: parseAsString,
-    win: parseAsString,
+    win: parseAsStringEnum<WindowKey>([...WINDOW_KEYS]).withDefault('all'),
   });
   const sampleActive = sampleQuery.demo !== null;
   const mode: Mode = sampleActive ? 'demo' : probed;
-  const [windowKey, setWindowKey] = useQueryState(
-    'win',
-    parseAsStringEnum<WindowKey>([...WINDOW_KEYS]).withDefault('all')
-  );
+  const windowKey = sampleQuery.win ?? 'all';
+  const setWindowKey = (key: WindowKey | null) => setSampleQuery({ win: key });
   const inputRef = useRef<HTMLInputElement>(null);
 
   const openFiles = useCallback(
@@ -101,7 +99,7 @@ export function App() {
       const result = await files.addFiles(list);
       setNotice(result.failed.length || !result.added.length ? result : null);
       if (result.added.length) {
-        setFilesGen((g) => g + 1);
+        setFilesVersion((v) => v + 1);
         setShowFiles(true);
         // Opening a file leaves the sample: it is the user replacing the
         // view, and the sample now bypasses the file source rather than
@@ -145,7 +143,10 @@ export function App() {
     fileCount: files.size,
     sampleActive,
   });
-  const source: SessionMapSource = openedFiles ? files : baseSource;
+  const source: SessionMapSource = useMemo(
+    () => (openedFiles ? files : baseSource),
+    [openedFiles, files, baseSource, filesVersion]
+  );
   const picker = (
     <>
       <input

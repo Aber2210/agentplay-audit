@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
+import type { WindowKey } from '@/core/windowOptions';
 
 /**
  * The bundled demo session that opened a PR (`scripts/make-demo.mjs`, first
@@ -27,7 +28,7 @@ export interface SampleQuery {
   /** the sessions search (`LIST_FILTER_PARAMS`) */
   sq: string | null;
   /** the time window (`LIST_FILTER_PARAMS`) */
-  win: string | null;
+  win: WindowKey | null;
 }
 
 /**

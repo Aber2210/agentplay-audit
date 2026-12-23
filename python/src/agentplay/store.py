@@ -161,6 +161,11 @@ class Store:
             index = self._index
             if index is None:
                 repaired = False
+                # Capture the disk stamp before reading: a concurrent writer can
+                # create/replace index.json between our read and a later stat, and
+                # recording that new stamp with the old in-memory index would make
+                # the next save skip its merge and drop the other writer's rows.
+                read_stamp = self._disk_stamp()
                 try:
                     raw = json.loads(self.index_path.read_text(encoding="utf-8"))
                     version = raw.get("version") if isinstance(raw, dict) else None
@@ -181,7 +186,7 @@ class Store:
                 else:
                     index = self._reconcile_orphans(index)
                 self._index = index
-                self._index_stamp = self._disk_stamp()
+                self._index_stamp = self._disk_stamp() if (repaired or self.index_recovered) else read_stamp
                 if repaired:
                     # Persist once, or a hand-edited row warns on every single run.
                     self._save_rebuilt()
@@ -228,7 +233,8 @@ class Store:
             return index, False
         for sid in drop:
             print(f"agentplay: dropped duplicate row {sid} that pointed at the same map", file=sys.stderr)
-        return {sid: row for sid, row in index.items() if sid not in set(drop)}, True
+        drop_set = set(drop)
+        return {sid: row for sid, row in index.items() if sid not in drop_set}, True
 
     def _reconcile_orphans(self, index: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Add rows for map files the index does not point at.
@@ -511,7 +517,11 @@ class Store:
             return False
         if row.get("imported"):
             return True  # an imported map has no local transcript to rebuild from
-        if abs(float(row.get("sourceMtime") or 0) - source_mtime) > 0.5:
+        try:
+            built_mtime = float(row.get("sourceMtime") or 0)
+        except (TypeError, ValueError):
+            return False
+        if abs(built_mtime - source_mtime) > 0.5:
             return False
         # A map built by another version is rebuilt once: redaction fixes (and any
         # other change to what a map holds) must reach maps already on disk.
@@ -559,6 +569,8 @@ class Store:
     def put(self, doc: dict[str, Any], row: dict[str, Any]) -> None:
         """Store one map document and its index row."""
         sid = doc["session"]["id"]
+        if not isinstance(sid, str) or not sid:
+            raise ValueError("map session.id must be a non-empty string")
         key = map_key(sid)
         # Resolve the index *before* the map lands: reading it afterwards would see
         # the file we are about to write and mistake a first-run store for one that
@@ -578,13 +590,14 @@ class Store:
             target = (maps / f"{key}.json").resolve()
             if not target.is_relative_to(maps):  # e.g. a symlink planted in maps/
                 return None
-            return json.loads(target.read_text(encoding="utf-8"))
+            doc = json.loads(target.read_text(encoding="utf-8"))
+            return doc if isinstance(doc, dict) else None
         except (OSError, ValueError):
             return None
 
     def rows(self) -> list[dict[str, Any]]:
         """Index rows, newest first."""
-        return sorted(self.index.values(), key=lambda r: r.get("startedAt") or "", reverse=True)
+        return sorted(self.index.values(), key=lambda r: str(r.get("startedAt") or ""), reverse=True)
 
     def docs(self, *, since: str | None = None, main_only: bool = True) -> Iterator[dict[str, Any]]:
         """Stored map documents, newest first.

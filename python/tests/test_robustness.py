@@ -65,6 +65,100 @@ def test_first_prompt_title_ignores_non_string_text_blocks(tmp_path) -> None:
     assert discover.local_title(c) == "real prompt"
 
 
+def test_first_prompt_title_ignores_compact_summary(tmp_path) -> None:
+    f = tmp_path / "compact.jsonl"
+    summary = {
+        "type": "user",
+        "timestamp": "2026-09-10T01:00:00Z",
+        "sessionId": "s",
+        "isCompactSummary": True,
+        "message": {"role": "user", "content": "compacted summary, not a prompt"},
+    }
+    real = {
+        "type": "user",
+        "timestamp": "2026-09-10T01:00:01Z",
+        "sessionId": "s",
+        "message": {"role": "user", "content": "real prompt"},
+    }
+    f.write_text(json.dumps(summary) + "\n" + json.dumps(real) + "\n")
+    c = discover.Candidate("s", "claude-code", str(f), 0.0)
+    assert discover.local_title(c) == "real prompt"
+    assert discover.local_task_titles(c) == ["real prompt"]
+
+
+def test_claude_code_map_survives_scalar_content_and_bad_tool_fields(tmp_path) -> None:
+    f = tmp_path / "bad.jsonl"
+    assistant = {
+        "type": "assistant",
+        "timestamp": "2026-09-10T01:00:02Z",
+        "sessionId": "s",
+        "cwd": 123,
+        "message": {
+            "id": "m-bad",
+            "model": "claude-opus-5",
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "t1", "name": "Read", "input": "not-a-dict"},
+                {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": 42}},
+            ],
+        },
+    }
+    scalar = {
+        "type": "assistant",
+        "timestamp": "2026-09-10T01:00:03Z",
+        "sessionId": "s",
+        "message": {"id": "m-scalar", "model": "claude-opus-5", "content": 5},
+    }
+    f.write_text(_user(1, "hi") + json.dumps(assistant) + "\n" + json.dumps(scalar) + "\n")
+    doc = builder.build_claude_code_map(f)
+    assert any(e.get("tool") == "Read" for e in doc["events"])
+
+
+def test_rule_helpers_tolerate_non_string_and_non_dict_fields() -> None:
+    from agentplay._builder_rules import classify, file_ops
+
+    assert classify("Read", {"file_path": 123}, 456) == ("read", [], "read", None)  # type: ignore[arg-type]
+    assert classify("Bash", "not-a-dict", 456) == ("exec", [], "hit", "sh")  # type: ignore[arg-type]
+    assert file_ops("Read", {"file_path": 123}, 456) == {}  # type: ignore[arg-type]
+    assert file_ops("Bash", {"command": ["echo", "x"], "workdir": 123}, None) == {}
+
+
+def test_store_survives_bad_source_mtime_and_mixed_sort_types(tmp_path) -> None:
+    store = Store(tmp_path)
+    store.put({"session": {"id": "s1"}}, {"sourceMtime": "not-a-number"})
+    assert store.is_fresh("s1", 1.0) is False
+
+    other = tmp_path / "mixed"
+    other.mkdir()
+    (other / "index.json").write_text(
+        json.dumps({"version": 1, "sessions": {
+            "a": {"startedAt": 123, "key": "a-0000000000"},
+            "b": {"startedAt": "2026-01-01T00:00:00Z", "key": "b-0000000000"},
+        }}),
+        encoding="utf-8",
+    )
+    rows = Store(other).rows()
+    assert [r.get("startedAt") for r in rows] == ["2026-01-01T00:00:00Z", 123]
+
+
+def test_index_skips_a_file_that_disappears_during_the_walk(tmp_path, monkeypatch) -> None:
+    from agentplay._core.ingestion.coding_agent._sources.local.source import LocalSource
+
+    home = tmp_path / ".claude"
+    slug = home / "projects" / "-repo"
+    slug.mkdir(parents=True)
+    (slug / "vanishing.jsonl").write_text('{"type":"user"}\n', encoding="utf-8")
+    source = LocalSource(claude_code_homes=[home], codex_homes=[])
+
+    def vanish(*_args, **_kwargs):
+        raise FileNotFoundError("moved by the agent")
+
+    monkeypatch.setattr(source, "_index_cc_file", vanish)
+    assert source.discover_sessions() == []
+    assert source.discovery_stats()["claude-code"]["skipped"] == {"empty_or_unreadable": 1}
+
+
+
 # ---------------------------------------------------------------- store.index
 
 
@@ -80,6 +174,25 @@ def test_index_is_never_none_when_another_thread_invalidates_it(tmp_path, monkey
     for _ in range(50):
         st._index = None
         assert st.index == {}
+
+
+def test_index_stamp_is_captured_before_reading_the_file(tmp_path, monkeypatch) -> None:
+    """A concurrent writer must not have its new stamp mistaken for our loaded state."""
+    (tmp_path / "index.json").write_text(
+        json.dumps({"version": 1, "sessions": {"s1": {"startedAt": "2026-01-01T00:00:00Z"}}}),
+        encoding="utf-8",
+    )
+    store = Store(tmp_path)
+    calls: list[int] = []
+
+    def fake_stamp() -> tuple[int, int]:
+        calls.append(1)
+        return (123, 456) if len(calls) == 1 else (999, 999)
+
+    monkeypatch.setattr(store, "_disk_stamp", fake_stamp)
+    assert "s1" in store.index
+    assert calls == [1]
+    assert store._index_stamp == (123, 456)  # noqa: SLF001
 
 
 # ---------------------------------------------------------------- server
@@ -128,6 +241,88 @@ def test_malformed_origin_is_403_json(httpd, origin) -> None:
 def test_local_host_with_a_valid_port_still_passes(httpd) -> None:
     status, _ = _request(httpd, "GET", {"Host": "localhost:7317"})
     assert status == 200
+
+
+def _server_request(httpd, method: str, path: str, headers: dict[str, str], body: bytes | None = None):
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=3)
+    try:
+        req_headers = {"Host": f"127.0.0.1:{httpd.server_address[1]}", **headers}
+        if body is not None:
+            req_headers["Content-Length"] = str(len(body))
+        conn.request(method, path, body=body, headers=req_headers)
+        resp = conn.getresponse()
+        payload = resp.read()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, payload
+    finally:
+        conn.close()
+
+
+def test_cors_preflight_and_get_for_allowed_dev_origin(httpd, monkeypatch) -> None:
+    origin = "http://localhost:5173"
+    monkeypatch.setenv("AGENTPLAY_DEV_ORIGINS", origin)
+
+    status, headers, _ = _server_request(
+        httpd,
+        "OPTIONS",
+        "/api/account",
+        {
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert status == 204
+    assert headers["access-control-allow-origin"] == origin
+    assert "POST" in headers["access-control-allow-methods"]
+    assert "Content-Type" in headers["access-control-allow-headers"]
+    assert "Origin" in headers["vary"]
+
+    status, headers, _ = _server_request(
+        httpd,
+        "GET",
+        "/api/status",
+        {"Origin": origin, "Sec-Fetch-Site": "cross-site"},
+    )
+    assert status == 200
+    assert headers["access-control-allow-origin"] == origin
+
+    status, headers, _ = _server_request(
+        httpd,
+        "POST",
+        "/api/account",
+        {"Origin": origin, "Content-Type": "application/json"},
+        b'{"action":"unknown"}',
+    )
+    assert status == 400
+    assert headers["access-control-allow-origin"] == origin
+
+
+def test_cors_is_not_echoed_for_an_untrusted_origin(httpd) -> None:
+    status, headers, _ = _server_request(
+        httpd,
+        "OPTIONS",
+        "/api/account",
+        {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
+    )
+    assert status == 403
+    assert "access-control-allow-origin" not in headers
+
+
+def test_chunked_trailer_drain_is_bounded(httpd) -> None:
+    sock = socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=3)
+    try:
+        sock.settimeout(1.5)
+        sock.sendall(
+            b"GET /api/status HTTP/1.1\r\n"
+            b"Host: localhost\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n"
+            b"0\r\n"
+            + b"X-Trailer: still-sending\r\n" * 200
+        )
+        data = sock.recv(4096)
+        assert data.startswith(b"HTTP/1.")
+    finally:
+        sock.close()
 
 
 _THEME = b"document.documentElement.dataset.theme = 'dark';"

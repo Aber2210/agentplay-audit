@@ -138,6 +138,28 @@ class TestDiscoveryAndDispatch:
         turns = [s for s in spans if s.name.startswith("Turn")]
         assert len(turns) == n, f"expected all {n} requests parsed, got {len(turns)}"
 
+    def test_a_json_document_past_the_5mb_head_cap_is_still_indexed(self, tmp_path: Path):
+        home = tmp_path / "Code" / "User"
+        ews = home / "globalStorage" / "emptyWindowChatSessions"
+        ews.mkdir(parents=True)
+        sid = "9f1c3c2a-0000-4000-8000-000000000009"
+        session_id = f"local:copilot-vscode:{sid}"
+        # The sessionId key sits after the 5 MB head cap; the requests marker
+        # in the prefix still proves the shape and the filename supplies the id.
+        doc = (
+            '{"requests":[{"requestId":"r1","padding":"' + "x" * 5_100_000 + '"}],"sessionId":"'
+            + sid
+            + '"}'
+        ).encode()
+        assert len(doc) > 5_000_000
+        (ews / f"{sid}.json").write_bytes(doc)
+
+        source = LocalSource(claude_code_homes=[], codex_homes=[], copilot_vscode_homes=[home])
+        found = source.discover_sessions()
+
+        assert [c.session_id for c in found] == [session_id]
+        assert source.discovery_stats()["copilot-vscode"]["indexed"] == 1
+
     def test_the_larger_jsonl_sibling_wins_over_a_smaller_json_even_when_older(
         self, tmp_path: Path
     ):

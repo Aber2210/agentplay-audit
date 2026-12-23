@@ -704,9 +704,14 @@ def _cwd_from_codex_head(head: bytes) -> str | None:
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             # A byte-truncated head can split a multi-byte UTF-8 char.
             continue
+        if not isinstance(obj, dict):
+            continue
         if obj.get("type") == "session_meta":
-            cwd = obj.get("payload", {}).get("cwd", "").rstrip("/")
-            return cwd or None
+            payload = obj.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            cwd = payload.get("cwd", "")
+            return cwd.rstrip("/") if isinstance(cwd, str) and cwd else None
     return None
 
 
@@ -730,6 +735,8 @@ def _first_field_in_cc_head(head: bytes, key: str) -> str | None:
         try:
             obj = json.loads(raw_line)
         except (json.JSONDecodeError, ValueError, RecursionError):
+            continue
+        if not isinstance(obj, dict):
             continue
         val = obj.get(key)
         if isinstance(val, str) and val:
@@ -757,6 +764,14 @@ def _branch_metadata(data: bytes, agent: AgentType) -> tuple[str | None, list[st
     latest = None
     branches: list[str] = []
     for line in data.splitlines():
+        # Cheap prefilter: only records that can carry a branch for this agent
+        # pay for a full json.loads (large transcripts are mostly tool output).
+        if agent == AgentType.CLAUDE_CODE and b"gitBranch" not in line:
+            continue
+        if agent == AgentType.CODEX and b"session_meta" not in line:
+            continue
+        if agent == AgentType.COPILOT and b"branch" not in line:
+            continue
         try:
             obj = json.loads(line)
         except (ValueError, UnicodeDecodeError, RecursionError):
@@ -803,9 +818,12 @@ def _cwd_from_opencode_head(head: bytes) -> str | None:
             obj = json.loads(raw_line)
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             continue
+        if not isinstance(obj, dict):
+            continue
         message = obj.get("message")
         if isinstance(message, dict):
-            cwd = (message.get("path") or {}).get("cwd")
+            path = message.get("path")
+            cwd = path.get("cwd") if isinstance(path, dict) else None
             if isinstance(cwd, str) and cwd:
                 return cwd.rstrip("/")
     return None
@@ -826,6 +844,8 @@ def _cwd_from_cursor_store_head(head: bytes) -> str | None:
         try:
             obj = json.loads(raw_line)
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            continue
+        if not isinstance(obj, dict):
             continue
         if obj.get("type") != "cursor_store_session":
             return None  # first real line isn't the header — nothing to find
@@ -881,6 +901,8 @@ def _cwd_from_kiro_head(head: bytes) -> str | None:
         try:
             obj = json.loads(raw_line)
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            continue
+        if not isinstance(obj, dict):
             continue
         if obj.get("type") != "kiro_session":
             return None  # first real line isn't the header — nothing to find
@@ -1094,6 +1116,30 @@ def _copilot_vscode_json_session_id(head: bytes) -> tuple[str | None, bool]:
     session_id = session_id if isinstance(session_id, str) and session_id else None
     requests = obj.get("requests")
     return session_id, isinstance(requests, list) and len(requests) > 0
+
+
+def _copilot_vscode_json_prefix(head: bytes) -> tuple[str | None, bool]:
+    """Best-effort ``(sessionId, has_requests)`` for a large pretty-printed ``.json``.
+
+    ``_read_head`` caps its read at 5 MB, which is smaller than a long chat
+    session's JSON document. If the prefix still carries the ``requests`` array
+    marker we can index the session (and use the filename stem when the
+    ``sessionId`` key sits past the cap), instead of silently reporting it as
+    some other agent's file.
+    """
+    stripped = head.lstrip()
+    if not stripped.startswith(b"{"):
+        return None, False
+    if not re.search(rb'"requests"\s*:\s*\[', head):
+        return None, False
+    match = re.search(rb'"sessionId"\s*:\s*"([^"\\]{1,200})"', head)
+    if match is None:
+        return None, True
+    try:
+        session_id = match.group(1).decode("utf-8")
+    except UnicodeDecodeError:
+        session_id = None
+    return session_id or None, True
 
 
 def _project_from_cwd(cwd: str) -> str | None:

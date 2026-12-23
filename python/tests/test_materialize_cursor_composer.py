@@ -761,3 +761,20 @@ def test_composer_cache_file_permissions_and_home_label(tmp_path):
     assert session.agent is materialize.AgentKind.CURSOR
     if os.name != "nt":
         assert (session.abs_path.stat().st_mode & 0o777) == 0o600
+
+
+def test_composer_mixed_created_at_types_sort_without_crashing(tmp_path):
+    db = _composer_db(
+        tmp_path,
+        _composer_row(
+            "mixed-times",
+            bubbles=[
+                {"type": 1, "bubbleId": "b2", "text": "second", "createdAt": "2023-11-14T22:14:20Z"},
+                {"type": 1, "bubbleId": "b1", "text": "first", "createdAt": 1_700_000_000_000},
+            ],
+            createdAt=1_700_000_000_000,
+        ),
+    )
+    (session,) = materialize.find_cursor_composer_candidates(state_db=db, cache_root=tmp_path / "c")
+    raw = session.abs_path.read_text(encoding="utf-8")
+    assert raw.index("first") < raw.index("second")

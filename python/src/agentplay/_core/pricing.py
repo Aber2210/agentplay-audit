@@ -509,18 +509,22 @@ def normalize_model_key(model_id: str) -> str:
         return unstripped
     base = lowered.rsplit("/", 1)[-1] if "/" in lowered else lowered
     slugged = _display_slugged(base)
+    family = canonicalize_family_order(base)
+    stripped = canonicalize_family_order(strip_variant_suffix(base))
+    stripped_dot = _dot_folded(stripped)
+    slugged_stripped = strip_variant_suffix(slugged)
     for cand in (
-        canonicalize_family_order(base),
-        _dot_folded(canonicalize_family_order(base)),
-        _date_stripped(canonicalize_family_order(base)),
-        canonicalize_family_order(strip_variant_suffix(base)),
-        _dot_folded(canonicalize_family_order(strip_variant_suffix(base))),
-        _date_stripped(_dot_folded(canonicalize_family_order(strip_variant_suffix(base)))),
+        family,
+        _dot_folded(family),
+        _date_stripped(family),
+        stripped,
+        stripped_dot,
+        _date_stripped(stripped_dot),
         # Cursor display labels and cursor- prefixed SKUs:
         # each is candidate-only — adopted solely on an exact card hit.
         slugged,
-        strip_variant_suffix(slugged),
-        _cursor_prefix_stripped(strip_variant_suffix(slugged)),
+        slugged_stripped,
+        _cursor_prefix_stripped(slugged_stripped),
     ):
         if cand in MODEL_RATES:
             return cand

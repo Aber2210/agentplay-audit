@@ -131,6 +131,21 @@ def _cursor_uri_to_path(uri: str) -> str | None:
     return unquote(parsed.path)
 
 
+def _cursor_fetch_blobs(con: sqlite3.Connection, ids: list[str]) -> dict[str, object]:
+    """Fetch child blobs in bounded batches instead of one query per message."""
+    out: dict[str, object] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        if not chunk:
+            continue
+        marks = ",".join("?" for _ in chunk)
+        for blob_id, data in con.execute(
+            f"SELECT id, data FROM blobs WHERE id IN ({marks})", chunk
+        ):
+            out[blob_id] = data
+    return out
+
+
 def _cursor_read_copied(db: Path) -> tuple[dict, list[dict]] | None:
     """Decode a (temp-copied) store.db -> (header, ordered messages). Raises sqlite3.Error."""
     con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
@@ -185,13 +200,13 @@ def _cursor_read_copied(db: Path) -> tuple[dict, list[dict]] | None:
             elif fnum == _CURSOR_F_TIMEZONE and wire == 2:
                 header["timezone"] = _cursor_utf8(value)
 
+        blobs = _cursor_fetch_blobs(con, child_ids)
         messages: list[dict] = []
         for cid in child_ids:
-            hit = con.execute("SELECT data FROM blobs WHERE id=?", (cid,)).fetchone()
-            if hit is None:
+            if cid not in blobs:
                 continue  # child blob missing — skip it, keep the rest of the conversation
             try:
-                msg = json.loads(hit[0])
+                msg = json.loads(blobs[cid])
             except (TypeError, ValueError):
                 continue
             if isinstance(msg, dict) and "role" in msg:

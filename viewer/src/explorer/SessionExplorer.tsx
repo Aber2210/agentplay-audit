@@ -233,6 +233,12 @@ export function SessionExplorer({
   );
   const setCollapsed = setSidebarCollapsed;
 
+  useEffect(() => {
+    if (list.isError && !list.data) {
+      console.error('session explorer: session list failed', list.error);
+    }
+  }, [list.isError, list.data, list.error]);
+
   if (list.isLoading && !list.data)
     return (
       <div className="flex flex-col gap-3">
@@ -240,7 +246,6 @@ export function SessionExplorer({
       </div>
     );
   if (list.isError && !list.data) {
-    console.error('session explorer: session list failed', list.error);
     return (
       <div className="flex flex-col gap-3">
         <InlineError
@@ -356,6 +361,11 @@ function ExplorerBody({
   row: SessionExplorerSession | null;
   sidebar: SidebarCtl;
 }) {
+  useEffect(() => {
+    if (mapQuery.isError) {
+      console.error('session explorer: map failed', mapQuery.error);
+    }
+  }, [mapQuery.isError, mapQuery.error]);
   // Without a loaded map there is no session to show: the list (or rail).
   const listSidebar = (
     <SidebarSlot>
@@ -387,7 +397,6 @@ function ExplorerBody({
     );
   }
   if (mapQuery.isError) {
-    console.error('session explorer: map failed', mapQuery.error);
     const copy = mapErrorCopy(mapQuery.error);
     return (
       <>
@@ -489,7 +498,7 @@ function MapPlayer({
   const x = useExplorerScope(sessionId, map);
   return (
     <MapPlayerBody
-      key={x.key}
+      key={`${x.key}|${row?.contentHash ?? ''}|${map.events.length}`}
       x={x}
       row={row}
       sidebar={sidebar}

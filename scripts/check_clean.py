@@ -97,6 +97,20 @@ def _walk_files(root: str = ".") -> list[str]:
     return sorted(out)
 
 
+def _git_files() -> list[str]:
+    """Tracked + untracked-unignored paths, NUL-separated so odd names survive.
+
+    `git ls-files` without `-z` quotes non-ASCII paths according to
+    `core.quotePath`; opening the quoted string then failed and the file was
+    silently skipped by the guard.
+    """
+    raw = subprocess.run(
+        ["git", "ls-files", "-z", "-co", "--exclude-standard"],
+        capture_output=True, check=True,
+    ).stdout
+    return [os.fsdecode(p) for p in raw.split(b"\0") if p]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Scan files for private references or credentials.")
     ap.add_argument(
@@ -106,10 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
     try:
-        files = subprocess.run(
-            ["git", "ls-files", "-co", "--exclude-standard"],
-            capture_output=True, text=True, check=True,
-        ).stdout.splitlines()
+        files = _git_files()
     except (FileNotFoundError, subprocess.CalledProcessError) as exc:
         if args.strict:
             print(f"check_clean: --strict needs a git checkout ({type(exc).__name__})",
@@ -126,7 +137,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with open(f, encoding="utf-8") as fh:
                 text = fh.read()
-        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
+        except UnicodeDecodeError:
+            continue
+        except OSError as exc:
+            print(f"{f}: unreadable ({exc.strerror or exc})", file=sys.stderr)
+            bad += 1
             continue
         for n, line in enumerate(text.splitlines(), 1):
             for label in scan_line(line):

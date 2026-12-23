@@ -208,6 +208,26 @@ describe('usePlaybackWindow', () => {
     view.key(field, ' ');
     expect(view.p()).toBe(2);
     expect(view.playing()).toBe(false);
+
+    // Focused buttons keep Space/Arrows for activation/navigation.
+    view.click('seek-0');
+    const button = view.q<HTMLButtonElement>('[data-testid="seek-2"]')!;
+    view.key(button, ' ');
+    view.key(button, 'ArrowRight');
+    expect(view.p()).toBe(0);
+    expect(view.playing()).toBe(false);
+  });
+
+  it('syncs the window when a refreshed map shortens', () => {
+    const view = mount(<Harness map={MAP} />);
+    view.click('seek-2');
+    const short = makeMap([
+      { kind: 'user', chars: 12 },
+      { kind: 'edit', tool: 'Edit' },
+    ]);
+    act(() => root!.render(<Harness map={short} />));
+    expect(view.n()).toBe(2);
+    expect(view.p()).toBeLessThan(2);
   });
 
   it('plays through rAF ticks, pauses on seek and stops scheduling on unmount', () => {

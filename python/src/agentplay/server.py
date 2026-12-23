@@ -32,6 +32,7 @@ import mimetypes
 import os
 import re
 import threading
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -59,6 +60,16 @@ _LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 DEV_ORIGINS_ENV = "AGENTPLAY_DEV_ORIGINS"
 _FETCH_SITES = {"same-origin", "none"}
 _INLINE_SCRIPT_RE = re.compile(rb"<script>(.*?)</script>", re.S)
+
+
+@lru_cache(maxsize=128)
+def _static_entry(path_str: str, mtime_ns: int, size: int) -> tuple[bytes, str, str]:
+    """Bytes, ETag and Content-Type for one immutable/stat-keyed static file."""
+    path = Path(path_str)
+    data = path.read_bytes()
+    etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
+    ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return data, etag, ctype
 
 
 def viewer_root() -> Path | None:
@@ -251,6 +262,7 @@ def _transfer_codings(header: str | None) -> set[str]:
 
 
 BODY_READ_TIMEOUT = 2.0  # seconds to wait for a declared request body
+MAX_TRAILER_LINES = 64  # bounded chunked-trailer drain (see _drain_chunked)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -341,9 +353,16 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 if size == 0:
+                    trails = 0
+                    trailer_bytes = 0
                     while True:  # trailers
                         trailer = self.rfile.readline(256)
                         if trailer in (b"\r\n", b"\n", b""):
+                            return
+                        trails += 1
+                        trailer_bytes += len(trailer)
+                        if trails > MAX_TRAILER_LINES or trailer_bytes > MAX_READ_BODY:
+                            self.close_connection = True
                             return
                 total += size
                 if total > MAX_READ_BODY:
@@ -367,8 +386,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_cors_headers(self) -> None:
+        """Echo CORS only for an explicitly allowed dev Origin on this machine."""
+        origin = self.headers.get("Origin")
+        if (
+            origin
+            and _is_loopback(self.client_address)
+            and _local_origin(self.headers.get("Host"))
+            and self._allowed_origin(origin)
+        ):
+            self.send_header("Access-Control-Allow-Origin", origin.strip())
+            self.send_header("Vary", "Origin")
 
     def _bytes(self, content_type: str, data: bytes) -> None:
         """Send a user's image: private, and inert if a browser is steered into rendering it as a page."""
@@ -398,10 +430,10 @@ class _Handler(BaseHTTPRequestHandler):
         if not found:
             target = root / "index.html"  # SPA fallback
         try:
-            data = target.read_bytes()
+            st = target.stat()
+            data, etag, ctype = _static_entry(str(target), st.st_mtime_ns, st.st_size)
         except OSError:
             return self._error(404, "not_found", "That file was not found.")
-        etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
         # Vite fingerprints everything under assets/, so a name there is immutable;
         # HTML (and the SPA fallback) must revalidate so a rebuild is picked up.
         cache = (
@@ -416,7 +448,6 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", cache)
             self.end_headers()
             return
-        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -465,7 +496,12 @@ class _Handler(BaseHTTPRequestHandler):
         # calls are same-origin; anything else (an <img> or <script> on another
         # site) gets nothing. Pages stay open to a typed URL or a link.
         site = self.headers.get("Sec-Fetch-Site")
-        if url.path.startswith("/api/") and site is not None and site.lower() not in _FETCH_SITES:
+        if (
+            url.path.startswith("/api/")
+            and site is not None
+            and site.lower() not in _FETCH_SITES
+            and not self._allowed_origin(self.headers.get("Origin"))
+        ):
             return self._error(403, "forbidden", "Only the local viewer can read this.")
         if url.path.startswith("/api/"):
             # `agentplay view` scans in the background, so the index can change
@@ -499,6 +535,26 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - never leak a traceback to the page
             logger.exception("unhandled error handling GET %s", url.path)
             return self._error(500, "internal_error", "Something went wrong reading your local sessions.")
+
+    def do_OPTIONS(self) -> None:  # noqa: N802 - http.server naming
+        """CORS preflight for the viewer's documented cross-origin ?server= mode."""
+        url = urlsplit(self.path)
+        origin = self.headers.get("Origin")
+        if not (
+            _is_loopback(self.client_address)
+            and _local_origin(self.headers.get("Host"))
+            and self._allowed_origin(origin)
+        ):
+            return self._error(403, "forbidden", "Only the local viewer can read this.")
+        if not url.path.startswith("/api/"):
+            return self._error(404, "not_found", "Unknown endpoint.")
+        self.send_response(204)
+        self._send_cors_headers()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802 - http.server naming
         url = urlsplit(self.path)

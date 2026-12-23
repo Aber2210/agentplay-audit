@@ -198,6 +198,7 @@ class MapBuilder:
         self, *, tool: str, inp: dict[str, Any], cwd: str | None, agent: str, ts: float | None
     ) -> dict[str, Any]:
         inp = inp if isinstance(inp, dict) else {}
+        cwd = cwd if isinstance(cwd, str) else None
         # Never trust a transcript-supplied identifier verbatim: see `_safe_label`.
         tool = _safe_label(tool, 80) or "tool"
         if tool in SHELL_TOOLS or tool == "js":
@@ -311,7 +312,8 @@ class MapBuilder:
         )
         if intents:
             ev["_intents"] = intents
-            base = inp.get("workdir") or cwd
+            base = inp.get("workdir")
+            base = base if isinstance(base, str) and base else cwd
             cmd = inp.get("command") or inp.get("cmd") or ""
             m = _CD_RE.match(cmd) if isinstance(cmd, str) else None
             if m:
@@ -947,6 +949,8 @@ def _read_claude_transcript(
                 b.skipped_lines += 1
                 continue
             msg = d.get("message") if isinstance(d.get("message"), dict) else {}
+            content = msg.get("content")
+            blocks = content if isinstance(content, list) else []
             typ = d.get("type")
             if typ == "system":
                 sub = d.get("subtype")
@@ -1131,7 +1135,7 @@ def _read_claude_transcript(
                         }
                     if msg.get("stop_reason"):
                         m["stop"] = str(msg["stop_reason"])[:32]
-                    for c in msg.get("content") or []:
+                    for c in blocks:
                         if not isinstance(c, dict):
                             continue
                         if c.get("type") in ("thinking", "redacted_thinking"):
@@ -1143,12 +1147,12 @@ def _read_claude_transcript(
                                 last_text = text
                         elif c.get("type") == "tool_use":
                             m["toolCalls"] += 1
-                for c in msg.get("content") or []:
+                for c in blocks:
                     if not isinstance(c, dict) or c.get("type") != "tool_use":
                         continue
                     ev = b.tool_event(
                         tool=str(c.get("name") or "tool"),
-                        inp=c.get("input") or {},
+                        inp=c.get("input") if isinstance(c.get("input"), dict) else {},
                         cwd=d.get("cwd"),
                         agent=agent_id,
                         ts=ts,
@@ -1207,6 +1211,7 @@ def build_claude_code_map(
     b.task_specs = tasks
     links: dict[str, str] = {}
     _read_claude_transcript(b, transcript, "main", links)
+    launch_by_child = {e["child"]: e for e in b.events if e.get("child")}
     sub_dir = transcript.with_suffix("") / "subagents"
     if sub_dir.is_dir():
         for f in sorted(sub_dir.glob("agent-*.jsonl")):
@@ -1228,7 +1233,7 @@ def build_claude_code_map(
                     model = _safe_label(m.get("model") or "", 60)
                 except (ValueError, OSError):
                     pass
-            launch = next((e for e in b.events if e.get("child") == aid), None)
+            launch = launch_by_child.get(aid)
             if launch is not None:
                 sub_type = launch.get("subagentType", sub_type)
             b.agents.append(
@@ -1240,7 +1245,12 @@ def build_claude_code_map(
                     **({"model": model} if model else {}),
                 }
             )
+            before = len(b.events)
             _read_claude_transcript(b, f, aid, {})
+            for ev in b.events[before:]:
+                child = ev.get("child")
+                if child:
+                    launch_by_child.setdefault(child, ev)
     doc = b.finish(
         session={
             "id": f"local:claude-code:{transcript.stem}",
@@ -1250,8 +1260,13 @@ def build_claude_code_map(
             "parentSessionId": None,
         }
     )
+    launch_by_child = {}
+    for e in doc["events"]:
+        child = e.get("child")
+        if child:
+            launch_by_child.setdefault(child, e)
     for a in doc["agents"]:
-        launch = next((e for e in doc["events"] if e.get("child") == a["id"]), None)
+        launch = launch_by_child.get(a["id"])
         if launch is not None:
             a["launchSeq"] = launch["seq"]
     return doc

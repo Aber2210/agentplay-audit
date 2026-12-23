@@ -116,9 +116,22 @@ function startStaticServer() {
         res.writeHead(200, { 'content-type': 'text/plain' }).end('static');
         return;
       }
-      let file = path.join(DIST, decodeURIComponent(url.pathname));
+      let pathname;
+      try {
+        pathname = decodeURIComponent(url.pathname);
+      } catch {
+        res.writeHead(400).end('bad url');
+        return;
+      }
+      const root = path.resolve(DIST);
+      let file = path.resolve(root, '.' + pathname);
+      const inside = (p) => p === root || p.startsWith(root + path.sep);
+      if (!inside(file)) {
+        res.writeHead(404).end('not found');
+        return;
+      }
       if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-      if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      if (!inside(file) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
         res.writeHead(404).end('not found');
         return;
       }

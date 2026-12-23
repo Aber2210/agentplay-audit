@@ -59,6 +59,12 @@ export function usePlaybackWindow(map: SessionMap) {
     })
   );
 
+  // A refreshed map can arrive with a different event count while this
+  // component stays mounted (same session, new contentHash). Keep n/p valid.
+  useEffect(() => {
+    dispatch({ type: 'sync', n: map.events.length });
+  }, [map.events.length]);
+
   // rAF loop while playing; the reducer turns elapsed ms into events.
   useEffect(() => {
     if (!pb.playing) return;
@@ -99,7 +105,12 @@ export function usePlaybackWindow(map: SessionMap) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
-    if (t.closest('input, textarea, [contenteditable="true"]')) return;
+    if (
+      t.closest(
+        'input, textarea, select, button, a[href], summary, [contenteditable], [role="button"], [role="tab"], [role="option"]'
+      )
+    )
+      return;
     const action = replayKeyAction(e);
     if (!action) return;
     if (action.type === 'jump') {

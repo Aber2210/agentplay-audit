@@ -1,0 +1,483 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-23T19:34:57+08:00",
+  "stage": "T4-validation",
+  "strategy": "docs/context/STRATEGY.md",
+  "context_strategy": {
+    "reviewed_at": "2026-12-23T19:34:57+08:00",
+    "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
+    "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
+  },
+  "gate": {
+    "last_checkpoint": "CP-014"
+  },
+  "tasks": [
+    {
+      "id": "CTX-1",
+      "title": "建立无限上下文机制、台账与强制门禁",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "AGENTS.md",
+        "docs/context/STRATEGY.md",
+        "docs/context/LEDGER.json",
+        "docs/context/LEDGER.md",
+        "scripts/context_gate.py",
+        "Makefile check -> context_gate.py check --final",
+        ".github/workflows/ci.yml Context ledger gate",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "python scripts/context_gate.py checkpoint ... -> CP-000 written",
+        "python scripts/context_gate.py check --repo . -> PASS"
+      ],
+      "notes": "创建 AGENTS.md、STRATEGY.md、LEDGER.json、context_gate.py，并接入 make check / CI。"
+    },
+    {
+      "id": "PY-1",
+      "title": "修复头部非对象 JSON 行导致的整轮索引崩溃",
+      "priority": "P1",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:698-737,798-835,870-891",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:573-588",
+        "python/tests/core/test_head_scan_robustness.py"
+      ],
+      "verification": [
+        "pytest tests/core/test_head_scan_robustness.py -> 5 passed",
+        "ruff check src tests/core/test_head_scan_robustness.py -> All checks passed"
+      ],
+      "notes": "所有 head helper 在 json.loads 后跳过非 dict 行；codex payload 非 dict 时跳过；sidechain 循环补 isinstance 守卫。"
+    },
+    {
+      "id": "PY-2",
+      "title": "修复未可信导入校验与 Store 非对象 map 崩溃",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/cli.py:453-461,501-550",
+        "python/src/agentplay/store.py:559-582",
+        "python/tests/test_import_validation.py"
+      ],
+      "verification": [
+        "pytest test_import_validation.py + round1/2026-11-12/B2 regressions -> 51 passed",
+        "ruff check src tests/test_import_validation.py -> All checks passed"
+      ],
+      "notes": "校验 session.id/startedAt 字符串、repos/prs 元素形状；Store.get 拒绝非 dict 文档；put 拒绝非字符串 id；导入失败仍保存已完成索引并输出单行错误。"
+    },
+    {
+      "id": "PY-3",
+      "title": "修复 Claude 直接构建路径与规则层的字段类型护栏",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/builder.py:200-202,315-321,949-951,1135-1160",
+        "python/src/agentplay/_builder_rules.py:254-264,709-750,1038-1078",
+        "python/tests/test_robustness.py"
+      ],
+      "verification": [
+        "pytest test_robustness.py + test_builder*.py -> 192 passed, 1 skipped",
+        "pytest tests/test_robustness.py -> 48 passed, 1 skipped",
+        "ruff check src tests/test_robustness.py -> All checks passed"
+      ],
+      "notes": "message.content 非 list 时不再迭代崩溃；tool input/cwd/workdir 非字符串/非 dict 时归一化；_isabs/classify/file_ops 非字符串路径安全。"
+    },
+    {
+      "id": "PY-4",
+      "title": "增强索引字段类型校验与扫描文件竞态容错",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/store.py:506-524,585-587",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:264-485",
+        "python/tests/test_robustness.py"
+      ],
+      "verification": [
+        "pytest test_robustness.py + local_source_discovery_stats/detection_noise -> 71 passed, 1 skipped",
+        "ruff check src tests/test_robustness.py -> All checks passed"
+      ],
+      "notes": "is_fresh 对非法 sourceMtime 返回 False；rows 排序键强制 str；_build_index 全部文件 indexer 经 _safe_index 捕获 OSError 并计 empty_or_unreadable（含 zcode slim 检查）。注意：某次组合运行中既有 test_store_processes 出现一次 p2 缺失，随后单测 3/3 通过，最终全量时需复核。"
+    },
+    {
+      "id": "PY-5",
+      "title": "修复 Copilot >5MB、Claude 标题口径、Cursor composer 排序与 Trae URI",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:1099-1118",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:926-985",
+        "python/src/agentplay/discover.py:476-513",
+        "python/src/agentplay/materialize/_cursor_composer.py:403-420,373",
+        "python/src/agentplay/materialize/_trae.py:71-82",
+        "python/tests/core/test_local_source_copilot_vscode.py",
+        "python/tests/test_materialize_cursor_composer.py",
+        "python/tests/test_materialize_trae_path.py",
+        "python/tests/test_robustness.py"
+      ],
+      "verification": [
+        "pytest copilot_vscode + cursor_composer + trae_path + robustness -> 84 passed, 1 skipped",
+        "ruff check src 与相关测试 -> All checks passed"
+      ],
+      "notes": "大型 .json 截断前缀按 requests 标记识别并以文件名回退 sessionId；Claude 首标题改用 user_turn_text；composer 混合时间戳按数值/ISO 解析排序；Trae 仅剥离 Windows 盘符前导斜杠。同时移除 discover 不可达 break。"
+    },
+    {
+      "id": "PY-6",
+      "title": "修复 server chunked trailer 无上限并实现受控 CORS/OPTIONS",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/server.py:253-254,343-360,362-386,478-494,521-545",
+        "python/tests/test_robustness.py"
+      ],
+      "verification": [
+        "pytest test_robustness.py -k 'cors or trailer or local_host' -> 4 passed",
+        "此前相关 server/account/协议回归 -> 238 passed, 1 skipped",
+        "ruff check src tests/test_robustness.py -> All checks passed"
+      ],
+      "notes": "trailer 限制 64 行/MAX_READ_BODY 字节；新增 do_OPTIONS 与仅对通过 _allowed_origin 的 Origin 回显 ACAO/Vary；Sec-Fetch-Site 跨站 API GET 对受信 Origin 放行；未做真实浏览器 E2E（见 R-003）。"
+    },
+    {
+      "id": "PY-7",
+      "title": "优化 Cursor store / OpenCode 的 SQLite N+1 查询",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/materialize/_cursor_store.py:134-220",
+        "python/src/agentplay/materialize/_opencode.py:58-96"
+      ],
+      "verification": [
+        "pytest test_materialize_cursor_store + kiro_opencode + warnings -> 36 passed",
+        "ruff check src 与相关测试 -> All checks passed"
+      ],
+      "notes": "Cursor 子 blob 按 500 条 IN 批量查询并保持 child_ids 顺序与缺失/坏 JSON 容错；OpenCode part 按 500 条批量查并按 message_id 分组，保持每消息内 time_created,id 顺序。"
+    },
+    {
+      "id": "VIEW-1",
+      "title": "修复地图更新后的播放状态与 FeedCard 越界",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "viewer/src/core/playback.ts:22-31,55-68",
+        "viewer/src/explorer/usePlaybackWindow.ts:61-67",
+        "viewer/src/explorer/SessionExplorer.tsx:491-496",
+        "viewer/src/explorer/SidePanels.tsx:1116-1124",
+        "viewer/src/core/playback.test.ts",
+        "viewer/src/explorer/usePlaybackWindow.test.tsx"
+      ],
+      "verification": [
+        "vitest playback.test.ts + usePlaybackWindow.test.tsx -> 17 passed",
+        "vitest SidePanels.test.tsx -> 6 passed"
+      ],
+      "notes": "新增 sync reducer action 并在地图事件数变化时钳制 p/n；MapPlayerBody key 纳入 contentHash 与事件数；FeedCard 起始索引钳制到 events.length-1。"
+    },
+    {
+      "id": "VIEW-2",
+      "title": "修复复盘区快捷键吞掉交互控件 Space/方向键",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "viewer/src/explorer/usePlaybackWindow.ts:103-116",
+        "viewer/src/explorer/usePlaybackWindow.test.tsx"
+      ],
+      "verification": [
+        "vitest usePlaybackWindow.test.tsx -> 4 passed（含 button Space/Arrow 不触发）"
+      ],
+      "notes": "onKeyDown 忽略 input/textarea/select/button/a[href]/summary/contenteditable/[role=button|tab|option] 目标。"
+    },
+    {
+      "id": "VIEW-3",
+      "title": "优化 viewer 热路径并修复 deriveLensDoc PR seq 不一致",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "viewer/src/explorer/MapPlayerParts.tsx:92-97,113-118",
+        "viewer/src/core/sessionLayout.ts:1281-1410,1450-1475",
+        "viewer/src/core/sessionMapModel.ts:1226-1315,1350-1366",
+        "viewer/src/core/sessionMapModel.test.ts"
+      ],
+      "verification": [
+        "vitest sessionLayout/sessionMapModel/sessionScope/MapPlayerParts/SessionExplorer -> 183 passed"
+      ],
+      "notes": "wholeSessionErrors/taskErrors 用 useMemo 按 fullMap 缓存；sessionErrors/taskErrors 改单遍分组与在线 run 统计；recomputeTotals/outputTotals 单遍；deriveLensDoc 用 oldToNew 过滤并重映射 pr.seq（测试期望 seq 4）。"
+    },
+    {
+      "id": "VIEW-4",
+      "title": "清理 viewer 小型脏代码与可测试性问题",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "viewer/src/core/sessionScope.ts:135-160",
+        "viewer/src/explorer/SessionExplorer.tsx:235-250,358-366,395-405",
+        "viewer/src/app/useFileDrop.ts:8-15",
+        "viewer/src/App.tsx:1,75-100,142-151",
+        "viewer/src/app/sampleMode.tsx:1-2,30",
+        "viewer/src/data/demoSource.ts:1-12,34-40",
+        "viewer/src/core/eventColors.ts:129-143"
+      ],
+      "verification": [
+        "vitest App/useFileDrop/demoSource/eventColors/sessionScope -> 67 passed",
+        "tsc -b --noEmit -> exit 0"
+      ],
+      "notes": "docblock 归位；console.error 移入 useEffect；useFileDrop ref 写入移入 effect；win 统一由 useQueryStates(枚举) 管理、filesVersion 实际参与 source memo；demoSource 用 zod schema 校验；eventColors 用 in 判断。App.test 仍保留既有两条 React act 警告（不阻塞）。"
+    },
+    {
+      "id": "PERF-1",
+      "title": "修复 Python 侧低效点与琐碎冗余",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/store.py:225-235",
+        "python/src/agentplay/server.py:61-73,405-445",
+        "python/src/agentplay/builder.py:1210-1270",
+        "python/src/agentplay/_core/pricing.py:510-528",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/_jsonl_utils.py:186-230,265-320",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:750-790"
+      ],
+      "verification": [
+        "pytest builder/check_clean/parser_robustness/robustness -> 287 passed, 1 skipped",
+        "pytest static cache tests -> 2 passed",
+        "ruff check src 及相关测试 -> All checks passed",
+        "python scripts/benchmark.py --check -> claude 0.295s/3.6s, codex 0.254s/4.502s ok"
+      ],
+      "notes": "store drop_set 预计算；server 静态文件按 (path,mtime_ns,size) 缓存 bytes/ETag/ctype；builder 用 child->launch 映射替代双层 next；pricing 候选复用中间变换；JSONL 合法 UTF-8 不再 decode/encode 复制，extract_session_signals 只提取一次文本；branch 扫描先按 agent 关键字预过滤。"
+    },
+    {
+      "id": "SCRIPT-1",
+      "title": "修复检查脚本与基准脚本的硬化/数据问题",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "scripts/check_clean.py:100-150",
+        "scripts/benchmark.py:140-158",
+        "viewer/scripts/screenshots.mjs:48-70",
+        "viewer/e2e/smoke.mjs:118-140",
+        "python/tests/test_check_clean.py"
+      ],
+      "verification": [
+        "pytest tests/test_check_clean.py -> 3 passed",
+        "node --check viewer/scripts/screenshots.mjs && node --check viewer/e2e/smoke.mjs -> exit 0",
+        "python scripts/benchmark.py --check -> ok",
+        "python scripts/check_clean.py --strict -> clean"
+      ],
+      "notes": "check_clean 用 git ls-files -z 并按 NUL 解析，不可读文件计为错误；benchmark 只在开头放一次 session_meta；两个静态测试服务器改用 resolve + 目录边界并捕获 URIError。"
+    },
+    {
+      "id": "PY-8",
+      "title": "修复 Store.index 读盘与磁盘戳捕获之间的并发竞态",
+      "priority": "P2",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/store.py:158-190",
+        "python/tests/test_robustness.py",
+        "python/tests/test_store_processes.py"
+      ],
+      "verification": [
+        "pytest tests/test_store_processes.py 连续 5 次 -> 5/5 passed",
+        "pytest test_tpir_2026_11_12 + b2..b7 regressions -> 50 passed",
+        "pytest tests/test_robustness.py -k index_stamp -> 1 passed",
+        "全量 pytest -> 1195 passed, 1 skipped"
+      ],
+      "notes": "全量前偶发并发丢行根因：Store.index 先读 index.json 再取 _disk_stamp()，若另一进程在两者之间首次写入 index，会把对方文件的戳误当成自己空索引的戳，随后 save_index 跳过合并并覆盖对方行。修复为读盘前捕获 read_stamp 并保留给正常加载路径；修复后组合/全量测试未再复现。"
+    },
+    {
+      "id": "DEFER-1",
+      "title": "大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件",
+      "priority": "P3",
+      "status": "deferred",
+      "evidence": [],
+      "verification": [],
+      "notes": "保留为后续独立重构批次：涉及公共/测试 API 与高回归风险，本批只做低风险局部修复；已记录在 decisions。"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-001",
+      "at": "2026-12-23T18:25:23+08:00",
+      "decision": "采用“磁盘台账 + 强制脚本门禁”实现无限上下文；先评估可行性，再按局部可验证缺陷分批修复。",
+      "rationale": "当前仓库有既有审计报告但无项目级上下文机制；用户要求每个节点回顾策略并更新台账，必须结构化、可自动校验。"
+    },
+    {
+      "id": "D-002",
+      "at": "2026-12-23T18:25:23+08:00",
+      "decision": "本批优先修复可局部验证的崩溃、输入校验、跨平台、并发、性能与可访问性缺陷；大范围重构延期并写入台账。",
+      "rationale": "session_pure 删除、materialize 私有再导出清理、parser helper 合并与巨型文件拆分涉及公共/测试契约且回归面大，不适合与缺陷修复混批。"
+    },
+    {
+      "id": "D-003",
+      "at": "2026-12-23T18:25:23+08:00",
+      "decision": "保留 ?server= 跨源模式并实现仅限受信 Origin 的 CORS/OPTIONS，而不是删除已文档化的能力。",
+      "rationale": "服务端已有 _allowed_origin 与 Host/loopback 校验，补齐预检与响应头即可恢复文档承诺且不扩大信任边界。"
+    },
+    {
+      "id": "D-004",
+      "at": "2026-12-23T19:40:00+08:00",
+      "decision": "把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。",
+      "rationale": "定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。"
+    }
+  ],
+  "risks": [
+    {
+      "id": "R-001",
+      "risk": "长任务上下文漂移或压缩丢失判断。",
+      "mitigation": "每个节点先更新台账并 checkpoint，必要时提前压缩重建。",
+      "status": "open"
+    },
+    {
+      "id": "R-002",
+      "risk": "修改解析/索引核心路径可能引入回归。",
+      "mitigation": "每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。",
+      "status": "open"
+    },
+    {
+      "id": "R-003",
+      "risk": "跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。",
+      "mitigation": "用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。",
+      "status": "open"
+    },
+    {
+      "id": "R-004",
+      "risk": "既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。",
+      "mitigation": "已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。",
+      "status": "closed"
+    }
+  ],
+  "verification": [
+    {
+      "at": "2026-12-23T18:15:00+08:00",
+      "command": "python pytest -q -p no:cacheprovider",
+      "result": "1171 passed, 1 skipped（基线，整治前）"
+    },
+    {
+      "at": "2026-12-23T18:15:00+08:00",
+      "command": "cd viewer && ./node_modules/.bin/vitest run",
+      "result": "50 files / 483 tests passed（基线，整治前）"
+    },
+    {
+      "at": "2026-12-23T18:15:00+08:00",
+      "command": "python -m ruff check src tests && tsc -b --noEmit",
+      "result": "ruff clean；tsc exit 0"
+    },
+    {
+      "at": "2026-12-23T19:21:05+08:00",
+      "command": "cd viewer && ./node_modules/.bin/vitest run && ./node_modules/.bin/tsc -b --noEmit",
+      "result": "50 test files / 485 tests passed；tsc exit 0"
+    },
+    {
+      "at": "2026-12-23T19:42:00+08:00",
+      "command": "cd python && pytest -q -p no:cacheprovider && ruff check src tests",
+      "result": "1195 passed, 1 skipped；ruff All checks passed"
+    },
+    {
+      "at": "2026-12-23T19:42:00+08:00",
+      "command": "python scripts/benchmark.py --check && python scripts/check_clean.py --strict",
+      "result": "benchmark gate ok（claude 0.295s <= 3.600s，codex 0.254s <= 4.502s）；check_clean clean"
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "CP-000",
+      "at": "2026-12-23T18:27:06+08:00",
+      "stage": "T0-context-mechanism",
+      "title": "建立无限上下文机制与台账门禁",
+      "strategy_review": "首个节点：磁盘台账+脚本门禁已落盘；后续每个任务批次完成即检查点，按可行性分批推进并延期高风险大重构。"
+    },
+    {
+      "id": "CP-001",
+      "at": "2026-12-23T18:27:43+08:00",
+      "stage": "T1-python-robustness",
+      "title": "机制建成并接入 make check/CI；开始缺陷修复",
+      "strategy_review": "上下文策略通过：台账+门禁已落盘并接入 make check/CI。下一节点 PY-1 局部修复头部 JSON 崩溃，改动范围可控，保持逐批测试。"
+    },
+    {
+      "id": "CP-002",
+      "at": "2026-12-23T18:29:32+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-1 头部非对象 JSON 崩溃修复并测试通过",
+      "strategy_review": "距离上次 checkpoint 仅一个任务，策略仍适用；台账准确记录证据与测试，下一步 PY-2 导入校验/Store 非对象 map。"
+    },
+    {
+      "id": "CP-003",
+      "at": "2026-12-23T18:31:29+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-2 导入校验与 Store 非对象 map 修复并测试通过",
+      "strategy_review": "当前策略仍适用；新增测试覆盖导入错误与部分成功保存，下一步 PY-3 Claude builder 字段类型护栏。"
+    },
+    {
+      "id": "CP-004",
+      "at": "2026-12-23T18:35:21+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-3 Claude builder 字段类型护栏修复并测试通过",
+      "strategy_review": "策略仍适用：改动集中在 builder/规则层，新增模糊类型测试通过；下一步 PY-4 索引字段类型与扫描文件竞态。"
+    },
+    {
+      "id": "CP-005",
+      "at": "2026-12-23T18:39:52+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-4 索引字段类型与文件竞态修复，测试通过",
+      "strategy_review": "策略仍适用；记录了一个待复核的既有并发测试偶发失败（R-004 待记录），继续 PY-5 四个独立局部缺陷。"
+    },
+    {
+      "id": "CP-006",
+      "at": "2026-12-23T18:44:40+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-5 四个跨平台/健壮性缺陷修复并测试通过",
+      "strategy_review": "策略仍适用；PY-5 测试 84 passed。下一节点 PY-6 服务端 trailer 上限与受控 CORS/OPTIONS，涉及网络协议需补 handler 单测。"
+    },
+    {
+      "id": "CP-007",
+      "at": "2026-12-23T18:50:17+08:00",
+      "stage": "T1-python-robustness",
+      "title": "PY-6 server trailer 上限与受控 CORS/OPTIONS 修复并测试通过",
+      "strategy_review": "策略仍适用；协议测试覆盖 204/403/GET/POST 含 CORS，下一节点 PY-7 SQLite N+1 批量化，风险较低但需保持顺序测试。"
+    },
+    {
+      "id": "CP-008",
+      "at": "2026-12-23T18:56:06+08:00",
+      "stage": "T2-viewer",
+      "title": "PY-7 SQLite N+1 批量化完成并测试通过",
+      "strategy_review": "Python 侧 PY-1..PY-7 完成；策略仍适用。接下来进入 View 批次，先做 VIEW-1 playback/FeedCard 状态修复。"
+    },
+    {
+      "id": "CP-009",
+      "at": "2026-12-23T19:01:22+08:00",
+      "stage": "T2-viewer",
+      "title": "VIEW-1/VIEW-2 播放状态同步与键盘可访问性修复",
+      "strategy_review": "策略仍适用；viewer 播放/面板单测通过，下一步 VIEW-3 热路径单遍化与 deriveLensDoc PR seq，需补前后端无关的纯函数测试。"
+    },
+    {
+      "id": "CP-010",
+      "at": "2026-12-23T19:05:19+08:00",
+      "stage": "T2-viewer",
+      "title": "VIEW-3 viewer 热路径与 PR seq 修复并测试通过",
+      "strategy_review": "策略仍适用；核心模型/布局/Explorer 183 测试通过。下一步 VIEW-4 小型脏代码清理与可测性，随后脚本与 Python 性能收尾。"
+    },
+    {
+      "id": "CP-011",
+      "at": "2026-12-23T19:10:50+08:00",
+      "stage": "T3-scripts-perf",
+      "title": "VIEW-4 viewer 小型脏代码清理并测试/类型检查通过",
+      "strategy_review": "Viewer 批次 VIEW-1..4 完成且 tsc/目标测试通过；策略仍适用。下一步 SCRIPT-1/PERF-1，然后全量测试与文档收尾。"
+    },
+    {
+      "id": "CP-012",
+      "at": "2026-12-23T19:18:24+08:00",
+      "stage": "T4-validation",
+      "title": "SCRIPT-1/PERF-1 脚本硬化与 Python 低效点优化完成",
+      "strategy_review": "策略仍适用；所有计划内实现任务均已完成，进入全量验证与收尾阶段。需要确认 R-004 并发测试、全量 pytest/vitest/coverage、make check 门禁。"
+    },
+    {
+      "id": "CP-013",
+      "at": "2026-12-23T19:33:47+08:00",
+      "stage": "T4-validation",
+      "title": "全部节点完成并通过全量验证，台账收口",
+      "strategy_review": "全量 Python 1195 passed、Viewer 485 passed、ruff/tsc/benchmark/check_clean 全绿；补齐 PY-8 并发竞态与 R-004 关闭。策略继续有效：后续如进入大重构批次，先读台账 DEFER-1/D-002 再创建新任务并重新评估。"
+    },
+    {
+      "id": "CP-014",
+      "at": "2026-12-23T19:34:57+08:00",
+      "stage": "T4-validation",
+      "title": "最终门禁收口：脚本 lint 与 clean guard 通过",
+      "strategy_review": "收尾复验完成：Python 1195 passed/1 skipped、Viewer 485 passed、ruff/tsc/benchmark/check_clean 通过，context_gate 脚本 lint 通过且 check --final PASS；无需修改范围，DEFER-1 留待独立重构批次。"
+    }
+  ]
+}

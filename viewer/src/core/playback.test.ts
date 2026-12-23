@@ -80,6 +80,16 @@ describe('playbackReducer', () => {
     const s = loaded();
     expect(playbackReducer(s, { type: 'tick', dtMs: 1000 })).toBe(s);
   });
+
+  it('sync clamps the playhead when a refreshed map changes length', () => {
+    const s = loaded(10, 9);
+    const smaller = playbackReducer(s, { type: 'sync', n: 4 });
+    expect(smaller.n).toBe(4);
+    expect(smaller.p).toBe(3);
+    expect(playbackReducer(smaller, { type: 'sync', n: 0 }).p).toBe(0);
+    expect(playbackReducer(smaller, { type: 'sync', n: 0 }).playing).toBe(false);
+    expect(playbackReducer(smaller, { type: 'sync', n: 4 })).toBe(smaller);
+  });
 });
 
 describe('replayKeyAction', () => {

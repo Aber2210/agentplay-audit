@@ -139,17 +139,16 @@ def build_claude_code(turns: int) -> bytes:
 
 def build_codex(turns: int) -> bytes:
     """One user turn + function call/output + token_count + assistant message per turn."""
-    lines: list[dict[str, Any]] = []
+    lines: list[dict[str, Any]] = [
+        {
+            "type": "session_meta",
+            "timestamp": _ts(0),
+            "payload": {"id": "bench-codex", "cwd": "/repo/bench"},
+        }
+    ]
     cumulative = 0
     for i in range(turns):
         base = i * 5
-        lines.append(
-            {
-                "type": "session_meta",
-                "timestamp": _ts(0),
-                "payload": {"id": "bench-codex", "cwd": "/repo/bench"},
-            }
-        )
         lines.append(
             {
                 "type": "response_item",

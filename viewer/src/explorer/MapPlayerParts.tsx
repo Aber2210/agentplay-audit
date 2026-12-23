@@ -90,6 +90,10 @@ export function ExplorerSidebar({
   onJumpToTaskErrors?: (task: number | null, seq: number) => void;
 }) {
   const { fullMap, tasks, subs } = x;
+  // Whole-session error views depend only on the map; ExplorerSidebar
+  // re-renders on every playback tick, so keep these off the hot path.
+  const errs = useMemo(() => wholeSessionErrors(fullMap), [fullMap]);
+  const errsByTask = useMemo(() => taskErrors(fullMap), [fullMap]);
   if (sidebar.collapsed) {
     return (
       <SidebarRail
@@ -110,11 +114,8 @@ export function ExplorerSidebar({
   // Over the whole session, whatever the prompt or model scope, so the Errors
   // count and list never narrow. A row is addressed by its whole-session `seq`;
   // `onSelectError` seeks in place or re-scopes first when the scope hides it.
-  const errs = wholeSessionErrors(fullMap);
   const playhead = x.map.events[p];
   const playheadSeq = playhead ? (srcSeqOf(playhead) ?? p) : null;
-  // Over the whole session, like the rest of the task list.
-  const errsByTask = taskErrors(fullMap);
   const tabs = sidebarTabs(tasks.length, subs.length, errs.total);
   const s = x.map.session;
   return (

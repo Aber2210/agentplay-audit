@@ -28,3 +28,18 @@ def test_placeholders_pass() -> None:
         "-Users-ada-work-app", "adas-MacBook-Pro.local",
     ):
         assert check_clean.scan_line(line) == [], line
+
+
+def test_git_files_uses_nul_delimited_paths(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    class Result:
+        stdout = "a b.py\0dir/中文.md\0".encode()
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return Result()
+
+    monkeypatch.setattr(check_clean.subprocess, "run", fake_run)
+    assert check_clean._git_files() == ["a b.py", "dir/中文.md"]  # noqa: SLF001
+    assert "-z" in seen["cmd"]  # type: ignore[operator]

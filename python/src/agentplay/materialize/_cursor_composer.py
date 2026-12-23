@@ -351,7 +351,7 @@ def _cursor_read_composers(
                             bubbles.append(bubble)
                     if not bubbles:
                         continue
-                    bubbles.sort(key=lambda b: b.get("createdAt") or "")
+                    bubbles.sort(key=_bubble_sort_key)
 
                     model = None
                     mc = composer.get("modelConfig")
@@ -398,6 +398,24 @@ def _cursor_read_composers(
     except (OSError, sqlite3.Error) as exc:
         _warn_unreadable_db("cursor_composer", db_path, exc)
         return []
+
+
+def _bubble_sort_key(bubble: dict) -> tuple[int, float]:
+    """Chronological key tolerant of mixed/missing bubble timestamps."""
+    value = bubble.get("createdAt")
+    if isinstance(value, bool):
+        return (2, 0.0)
+    if isinstance(value, (int, float)):
+        return (0, float(value))
+    if isinstance(value, str) and value:
+        try:
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return (1, 0.0)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return (0, when.timestamp() * 1000)
+    return (1, 0.0)
 
 
 def _cursor_composer_last_activity_ms(composer: dict, bubbles: list[dict]) -> int | None:

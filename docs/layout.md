@@ -24,12 +24,14 @@ for the session-map contract see [format.md](format.md).
 │   ├── layout.md                   # this file
 │   ├── RELEASING.md
 │   ├── signup-endpoint.md          # the optional email signup endpoint
+│   ├── context/                    # durable task context: STRATEGY.md, LEDGER.json/.md
 │   └── images/                     # explorer-light.png, explorer-dark.png
 ├── schema/
 │   └── agentplay-v1.schema.json    # JSON Schema for a map document
 ├── scripts/
 │   ├── benchmark.py                # synthetic 600-turn parse benchmark (--check gate)
 │   ├── check_clean.py              # hygiene guard: private refs, credentials, personal paths
+│   ├── context_gate.py             # mandatory context-ledger checkpoint/validation gate
 │   ├── collect_viewer_licenses.mjs # writes viewer/dist/THIRD_PARTY_LICENSES.txt during build
 │   └── fake_signup_endpoint.py     # local echo endpoint for the signup card
 ├── python/

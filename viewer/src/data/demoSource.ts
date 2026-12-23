@@ -1,13 +1,14 @@
-import {
-  sessionExplorerSessionSchema,
-  type SessionExplorerSession,
-} from '@/core/schema';
+import { z } from 'zod';
+import { sessionExplorerSessionSchema } from '@/core/schema';
 import { SessionExplorerError } from './errors';
 import { listRows } from './memoryListing';
 import { parseMapBytes } from './parse';
 import type { SessionMapSource } from './source';
 
-type DemoRow = SessionExplorerSession & { file?: string };
+const demoRowSchema = sessionExplorerSessionSchema.extend({
+  file: z.string().optional(),
+});
+type DemoRow = z.infer<typeof demoRowSchema>;
 
 /**
  * The bundled synthetic sessions: `demo/index.json` (`{sessions: [row +
@@ -25,10 +26,7 @@ export function demoSource(root = 'demo/'): SessionMapSource {
         return r.json() as Promise<{ sessions?: unknown[] }>;
       })
       .then((body) =>
-        (body.sessions ?? []).map((raw) => {
-          const row = sessionExplorerSessionSchema.parse(raw) as DemoRow;
-          return row;
-        })
+        (body.sessions ?? []).map((raw) => demoRowSchema.parse(raw))
       )
       .catch((err) => {
         index = null;

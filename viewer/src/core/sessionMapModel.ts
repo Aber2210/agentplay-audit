@@ -1226,52 +1226,116 @@ export function srcSeqOf(e: SessionMapEvent): number | null | undefined {
 export function recomputeTotals(
   events: SessionMapEvent[]
 ): SessionMap['totals'] {
-  const llm = events.filter((e) => e.kind === 'llm');
   const errorsBySource: Record<string, number> = {};
   const errorsByClass: Record<string, number> = {};
-  for (const e of events) {
-    if (!e.err) continue;
-    const src = errSource(e);
-    errorsBySource[src] = (errorsBySource[src] ?? 0) + 1;
-    const cls = errClassOf(e);
-    errorsByClass[cls] = (errorsByClass[cls] ?? 0) + 1;
-  }
   const files = new Set<number>();
   const created = new Set<number>();
   const deleted = new Set<number>();
+  const latencies: number[] = [];
+  let calls = 0;
+  let requests = 0;
+  let userTurns = 0;
+  let errors = 0;
+  let tokens = 0;
+  let costSum = 0;
+  let outputTokens = 0;
+  let maxContext = 0;
+  let retries = 0;
+  let delays = 0;
+  let delayMs = 0;
+  let compactions = 0;
+  let prsCreated = 0;
+  let commits = 0;
+  let prsMerged = 0;
+  let prsClosed = 0;
+  let prComments = 0;
+  let ticketsCreated = 0;
+  let ticketsUpdated = 0;
+  let artifacts = 0;
+  let skillsCreated = 0;
+  let skillsUpdated = 0;
+  let modelSwitches = 0;
+
   for (const e of events) {
+    if (!NON_CALL.has(e.kind)) calls += 1;
+    if (e.kind === 'llm') {
+      requests += 1;
+      const ctx = ctxOf(e);
+      tokens += ctx + (e.out ?? 0);
+      costSum += e.cost ?? 0;
+      outputTokens += e.out ?? 0;
+      if (ctx > maxContext) maxContext = ctx;
+      if (e.latency != null) latencies.push(e.latency ?? 0);
+    }
+    if (e.kind === 'user') userTurns += 1;
+    if (e.kind === 'compaction') compactions += 1;
+    if (e.kind === 'delay') {
+      delays += 1;
+      delayMs += e.ms ?? 0;
+    }
+    if (e.retryOf != null) retries += 1;
+    if (e.vcs?.action === 'pr_create') prsCreated += 1;
+    if (e.err) {
+      errors += 1;
+      const src = errSource(e);
+      errorsBySource[src] = (errorsBySource[src] ?? 0) + 1;
+      const cls = errClassOf(e);
+      errorsByClass[cls] = (errorsByClass[cls] ?? 0) + 1;
+    }
     for (const t of e.targets ?? []) {
       if (t.scope || t.file == null) continue;
       files.add(t.file);
       if (t.op === 'create') created.add(t.file);
       if (t.op === 'delete') deleted.add(t.file);
     }
+    switch (e.kind) {
+      case 'commit':
+        commits += 1;
+        break;
+      case 'pr_merge':
+        prsMerged += 1;
+        break;
+      case 'pr_close':
+        prsClosed += 1;
+        break;
+      case 'pr_comment':
+        prComments += 1;
+        break;
+      case 'ticket':
+        if (e.action === 'create') ticketsCreated += 1;
+        else ticketsUpdated += 1;
+        break;
+      case 'artifact':
+        artifacts += 1;
+        break;
+      case 'skill_write':
+        if (e.action === 'create') skillsCreated += 1;
+        else skillsUpdated += 1;
+        break;
+      case 'model_switch':
+        modelSwitches += 1;
+        break;
+    }
   }
-  const latencies = events
-    .filter((e) => e.kind === 'llm' && e.latency != null)
-    .map((e) => e.latency ?? 0)
-    .sort((a, b) => a - b);
-  const delays = events.filter((e) => e.kind === 'delay');
-  const contexts = llm.map((e) => ctxOf(e));
+  latencies.sort((a, b) => a - b);
   return {
-    calls: events.filter((e) => !NON_CALL.has(e.kind)).length,
-    requests: llm.length,
-    userTurns: events.filter((e) => e.kind === 'user').length,
+    calls,
+    requests,
+    userTurns,
     // a lens has no further nesting (contract), so it never has its own
     // subagents even when the full session did
     subagents: 0,
-    errors: events.filter((e) => e.err).length,
-    tokens: llm.reduce((s, e) => s + ctxOf(e) + (e.out ?? 0), 0),
-    costUsd:
-      Math.round(llm.reduce((s, e) => s + (e.cost ?? 0), 0) * 10000) / 10000,
+    errors,
+    tokens,
+    costUsd: Math.round(costSum * 10000) / 10000,
     filesTouched: files.size,
     errorsBySource,
     errorsByClass,
-    retries: events.filter((e) => e.retryOf != null).length,
-    delays: delays.length,
-    delayMs: delays.reduce((s, e) => s + (e.ms ?? 0), 0),
-    maxContext: Math.max(0, ...contexts),
-    compactions: events.filter((e) => e.kind === 'compaction').length,
+    retries,
+    delays,
+    delayMs,
+    maxContext,
+    compactions,
     llmLatencyP50: latencies.length
       ? latencies[Math.floor(latencies.length / 2)]
       : 0,
@@ -1280,11 +1344,20 @@ export function recomputeTotals(
           Math.min(latencies.length - 1, Math.floor(latencies.length * 0.95))
         ]
       : 0,
-    outputTokens: llm.reduce((s, e) => s + (e.out ?? 0), 0),
-    prsCreated: events.filter((e) => e.vcs?.action === 'pr_create').length,
+    outputTokens,
+    prsCreated,
     filesCreated: created.size,
     filesDeleted: deleted.size,
-    ...outputTotals(events),
+    commits,
+    prsMerged,
+    prsClosed,
+    prComments,
+    ticketsCreated,
+    ticketsUpdated,
+    artifacts,
+    skillsCreated,
+    skillsUpdated,
+    modelSwitches,
   };
 }
 
@@ -1303,19 +1376,57 @@ export interface OutputTotals {
 
 /** Output counts over an event subset (a task, a model, a lens). */
 export function outputTotals(events: SessionMapEvent[]): OutputTotals {
-  const n = (test: (e: SessionMapEvent) => boolean) =>
-    events.filter(test).length;
+  let commits = 0;
+  let prsMerged = 0;
+  let prsClosed = 0;
+  let prComments = 0;
+  let ticketsCreated = 0;
+  let ticketsUpdated = 0;
+  let artifacts = 0;
+  let skillsCreated = 0;
+  let skillsUpdated = 0;
+  let modelSwitches = 0;
+  for (const e of events) {
+    switch (e.kind) {
+      case 'commit':
+        commits += 1;
+        break;
+      case 'pr_merge':
+        prsMerged += 1;
+        break;
+      case 'pr_close':
+        prsClosed += 1;
+        break;
+      case 'pr_comment':
+        prComments += 1;
+        break;
+      case 'ticket':
+        if (e.action === 'create') ticketsCreated += 1;
+        else ticketsUpdated += 1;
+        break;
+      case 'artifact':
+        artifacts += 1;
+        break;
+      case 'skill_write':
+        if (e.action === 'create') skillsCreated += 1;
+        else skillsUpdated += 1;
+        break;
+      case 'model_switch':
+        modelSwitches += 1;
+        break;
+    }
+  }
   return {
-    commits: n((e) => e.kind === 'commit'),
-    prsMerged: n((e) => e.kind === 'pr_merge'),
-    prsClosed: n((e) => e.kind === 'pr_close'),
-    prComments: n((e) => e.kind === 'pr_comment'),
-    ticketsCreated: n((e) => e.kind === 'ticket' && e.action === 'create'),
-    ticketsUpdated: n((e) => e.kind === 'ticket' && e.action !== 'create'),
-    artifacts: n((e) => e.kind === 'artifact'),
-    skillsCreated: n((e) => e.kind === 'skill_write' && e.action === 'create'),
-    skillsUpdated: n((e) => e.kind === 'skill_write' && e.action !== 'create'),
-    modelSwitches: n((e) => e.kind === 'model_switch'),
+    commits,
+    prsMerged,
+    prsClosed,
+    prComments,
+    ticketsCreated,
+    ticketsUpdated,
+    artifacts,
+    skillsCreated,
+    skillsUpdated,
+    modelSwitches,
   };
 }
 
@@ -1363,9 +1474,9 @@ export function deriveLensDoc(full: SessionMap, agentId: string): SessionMap {
   const lastEvent = events[events.length - 1];
   const durationMs = lastEvent ? lastEvent.t : 0;
   const meta = full.agents.find((a) => a.id === agentId);
-  const prs = full.prs.filter((pr) =>
-    src.some(({ oldIndex }) => oldIndex === pr.seq)
-  );
+  const prs = full.prs
+    .filter((pr) => oldToNew.has(pr.seq))
+    .map((pr) => ({ ...pr, seq: oldToNew.get(pr.seq)! }));
 
   // Reduced approximation of the map's outcome heuristic, used only when
   // deriving an agent-lens view; it does not attempt `verified`,

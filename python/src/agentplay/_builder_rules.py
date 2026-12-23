@@ -251,13 +251,15 @@ def _is_local_remote(url: str) -> bool:
     return url.startswith(("/", "~", ".", "\\", "file:")) or bool(re.match(r"[A-Za-z]:[\\/]", url))
 
 
-def _isabs(path: str) -> bool:
+def _isabs(path: Any) -> bool:
     """`os.path.isabs`, but a rooted path like `/tmp/x` counts on every OS.
 
     Transcripts recorded on macOS, Linux or WSL carry POSIX paths. Windows
     stopped treating those as absolute in Python 3.13 (it now wants a drive or
     UNC root), which sent them down the relative-path branches.
     """
+    if not isinstance(path, str):
+        return False
     return os.path.isabs(path) or path.startswith(("/", "\\"))
 
 
@@ -710,15 +712,23 @@ def classify(
     tool: str, inp: dict[str, Any], cwd: str | None
 ) -> tuple[str, list[str], str | None, str | None]:
     """``(kind, abs_paths, touch, verb)`` for one tool call."""
+    if not isinstance(inp, dict):
+        inp = {}
+    if not isinstance(cwd, str):
+        cwd = None
 
-    def _abs(p: str) -> str:
+    def _abs(p: Any) -> str:
+        if not isinstance(p, str) or not p:
+            return ""
         return p if _isabs(p) or not cwd else os.path.join(cwd, p)
 
     if tool == "Read":
         p = inp.get("file_path") or inp.get("path") or ""
+        p = p if isinstance(p, str) else ""
         return "read", [_abs(p)] if p else [], "read", None
     if tool in EDIT_TOOLS:
         p = inp.get("file_path") or inp.get("notebook_path") or ""
+        p = p if isinstance(p, str) else ""
         if tool == "apply_patch" and not p:
             patch = inp.get("input") or inp.get("patch") or ""
             paths = re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", str(patch), re.M)
@@ -726,6 +736,7 @@ def classify(
         return "edit", [_abs(p)] if p else [], "edit", None
     if tool in SEARCH_TOOLS:
         p = inp.get("path") or ""
+        p = p if isinstance(p, str) else ""
         return "search", [_abs(p)] if p else [], "hit", None
     if tool in SHELL_TOOLS:
         cmd = inp.get("command") or inp.get("cmd") or ""
@@ -733,7 +744,9 @@ def classify(
             cmd = " ".join(str(c) for c in cmd)
         cmd = str(cmd)
         verb = _shell_verb(cmd)
-        paths = _shell_paths(cmd, inp.get("workdir") or cwd)
+        workdir = inp.get("workdir")
+        base = workdir if isinstance(workdir, str) and workdir else cwd
+        paths = _shell_paths(cmd, base)
         if _is_verify(cmd):
             return "verify", paths, "hit", verb
         head = verb.split()[0]
@@ -1037,8 +1050,14 @@ def pr_create_intent(tool: str, inp: dict[str, Any]) -> dict[str, Any] | None:
 
 def file_ops(tool: str, inp: dict[str, Any], cwd: str | None) -> dict[str, str]:
     """abs path -> create | modify | delete | rename-from | rename-to for file-changing calls."""
+    if not isinstance(inp, dict):
+        inp = {}
+    if not isinstance(cwd, str):
+        cwd = None
 
-    def _abs(p: str) -> str:
+    def _abs(p: Any) -> str:
+        if not isinstance(p, str) or not p:
+            return ""
         return os.path.normpath(p if _isabs(p) or not cwd else os.path.join(cwd, p))
 
     ops: dict[str, str] = {}
@@ -1055,7 +1074,8 @@ def file_ops(tool: str, inp: dict[str, Any], cwd: str | None) -> dict[str, str]:
         cmd = inp.get("command") or inp.get("cmd") or ""
         if isinstance(cmd, list):
             cmd = " ".join(str(c) for c in cmd)
-        base = inp.get("workdir") or cwd
+        workdir = inp.get("workdir")
+        base = workdir if isinstance(workdir, str) and workdir else cwd
         m = _CD_RE.match(str(cmd))
         if m:
             base = os.path.expanduser(m.group(2).strip())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -72,7 +73,12 @@ def _trae_workspace_path(ws_dir: Path) -> str | None:
 
     parsed = urlparse(raw)
     if parsed.scheme == "file":
-        return unquote(parsed.path).lstrip("/") or None
+        path = unquote(parsed.path)
+        # Windows writes file:///C:/repo (strip the drive-leading slash), but a
+        # POSIX file:///Users/x/repo must keep its root slash.
+        if re.match(r"^/[A-Za-z]:", path):
+            path = path[1:]
+        return path or None
     return unquote(raw) or None
 
 

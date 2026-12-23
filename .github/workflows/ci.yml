@@ -81,6 +81,9 @@ jobs:
       - name: Clean-tree guard
         run: python3 scripts/check_clean.py --strict
 
+      - name: Context ledger gate
+        run: python3 scripts/context_gate.py check --repo . --final
+
       - name: CLI smoke
         run: |
           cd python && uv run --frozen --no-sync agentplay --version
@@ -111,3 +114,6 @@ jobs:
 
       - name: Clean-tree guard
         run: python scripts/check_clean.py --strict
+
+      - name: Context ledger gate
+        run: python scripts/context_gate.py check --repo . --final

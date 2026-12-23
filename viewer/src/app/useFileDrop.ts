@@ -8,7 +8,9 @@ export function useFileDrop(onFiles: (files: File[]) => void) {
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
   const cb = useRef(onFiles);
-  cb.current = onFiles;
+  useEffect(() => {
+    cb.current = onFiles;
+  }, [onFiles]);
   useEffect(() => {
     const enter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;

@@ -55,6 +55,23 @@ def _opencode_json(raw: str) -> dict:
         return {}
 
 
+def _opencode_fetch_parts(con: sqlite3.Connection, message_ids: list[str]) -> dict[str, list[object]]:
+    """Fetch parts for many messages in bounded batches, preserving per-message order."""
+    grouped: dict[str, list[object]] = {}
+    for start in range(0, len(message_ids), 500):
+        chunk = message_ids[start : start + 500]
+        if not chunk:
+            continue
+        marks = ",".join("?" for _ in chunk)
+        for message_id, data in con.execute(
+            f"SELECT message_id, data FROM part WHERE message_id IN ({marks}) "
+            "ORDER BY time_created, id",
+            chunk,
+        ):
+            grouped.setdefault(message_id, []).append(data)
+    return grouped
+
+
 def _opencode_synthesize(con: sqlite3.Connection, session_id: str) -> bytes:
     """One NDJSON line per message (parts merged), ordered by creation time. b'' if empty."""
     lines: list[str] = []
@@ -62,16 +79,14 @@ def _opencode_synthesize(con: sqlite3.Connection, session_id: str) -> bytes:
         "SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id",
         (session_id,),
     ).fetchall()
+    parts_by_message = _opencode_fetch_parts(con, [msg_id for msg_id, _ in messages])
     for msg_id, msg_data in messages:
-        parts = con.execute(
-            "SELECT data FROM part WHERE message_id = ? ORDER BY time_created, id",
-            (msg_id,),
-        ).fetchall()
+        parts = parts_by_message.get(msg_id, [])
         record = {
             "id": msg_id,
             "sessionID": session_id,
             "message": _opencode_json(msg_data),
-            "parts": [_opencode_json(p[0]) for p in parts],
+            "parts": [_opencode_json(p) for p in parts],
         }
         lines.append(json.dumps(record, separators=(",", ":")))
     return ("\n".join(lines) + "\n").encode() if lines else b""

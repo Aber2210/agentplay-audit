@@ -183,6 +183,15 @@ def _drop_bad_timestamp(obj: dict) -> None:
         del obj["timestamp"]
 
 
+def _normalize_jsonl_bytes(data: bytes) -> bytes:
+    """Replace invalid UTF-8 for stable anchors; valid bytes pass through uncopied."""
+    try:
+        data.decode("utf-8")
+        return data
+    except UnicodeDecodeError:
+        return data.decode("utf-8", errors="replace").encode("utf-8")
+
+
 def parse_jsonl_records(data: bytes) -> list[dict]:
     """Every dict line of a JSONL document, each stamped with its source anchors.
 
@@ -194,8 +203,7 @@ def parse_jsonl_records(data: bytes) -> list[dict]:
     every append-only JSONL agent (codex, kiro, opencode, cursor-agent
     transcripts) so all of them carry the same anchor block.
     """
-    if isinstance(data, bytes):
-        data = data.decode("utf-8", errors="replace").encode("utf-8")
+    data = _normalize_jsonl_bytes(data)
     records: list[dict] = []
     offset = 0
     skipped = 0
@@ -263,8 +271,7 @@ def parse_lines(data: bytes) -> list[dict]:
     and stability across re-parses (which all run the same normalization)
     is the property that matters, not agreement with `stat().st_size`.
     """
-    if isinstance(data, bytes):
-        data = data.decode("utf-8", errors="replace").encode("utf-8")
+    data = _normalize_jsonl_bytes(data)
     lines = []
     offset = 0
     skipped = 0
@@ -296,20 +303,22 @@ def parse_lines(data: bytes) -> list[dict]:
     return lines
 
 
-def _is_image_source_line(msg: dict) -> bool:
+def _is_image_source_line(msg: dict, text: str | None = None) -> bool:
     """Image-source reference lines aren't real user turns."""
-    text = extract_user_content(msg)
+    if text is None:
+        text = extract_user_content(msg)
     return text.startswith("[Image source:") or text.startswith("[Image: source:")
 
 
-def _is_meta_message(msg: dict) -> bool:
+def _is_meta_message(msg: dict, text: str | None = None) -> bool:
     """Claude Code's own system markers + slash-command wrappers.
 
     Signals from these lines (slash-command counts, skill loads,
     interrupt counts) should be extracted via `extract_session_signals`
     BEFORE this filter runs — otherwise the data is gone.
     """
-    text = extract_user_content(msg).strip()
+    text = extract_user_content(msg) if text is None else text
+    text = text.strip()
     if not text:
         return True
     head = text[:200]
@@ -558,16 +567,16 @@ def extract_session_signals(
         if line_type != "user":
             continue
         msg = line.get("message", {})
+        text = extract_user_content(msg)
         # Same predicate group_into_turns uses to decide "still this turn":
         # a tool-result reply, an image-source line, or a meta message never
         # opens a new one.
         if (
             not extract_tool_results(msg)
-            and not _is_image_source_line(msg)
-            and not _is_meta_message(msg)
+            and not _is_image_source_line(msg, text)
+            and not _is_meta_message(msg, text)
         ):
             turn_index += 1
-        text = extract_user_content(msg)
         if not text:
             continue
 

@@ -514,9 +514,9 @@ describe('agent lens (deriveLensDoc / recomputeTotals)', () => {
     expect(lens.totals.subagents).toBe(0);
   });
 
-  it('carries only PRs created within the lens, and derives its outcome', () => {
+  it('carries only PRs created within the lens, remaps their seq, and derives outcome', () => {
     const lens = deriveLensDoc(lensMap, 'sa-1');
-    expect(lens.prs).toEqual(lensMap.prs);
+    expect(lens.prs).toEqual([{ ...lensMap.prs[0], seq: 4 }]);
     expect(lens.session.outcome).toBe('pr_created');
   });
 

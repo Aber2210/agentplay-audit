@@ -1,0 +1,133 @@
+# 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
+
+- 更新时间：`2026-12-23T19:34:57+08:00`
+- 当前阶段：`T4-validation`
+- 上下文策略文件：`docs/context/STRATEGY.md`
+- 最新 checkpoint：`CP-014`
+
+## 上下文策略回顾
+
+- 上次回顾时间：`2026-12-23T19:34:57+08:00`
+- 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
+- 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
+
+## 任务台账
+
+| ID | 优先级 | 状态 | 任务 | 证据 | 验证 / 说明 |
+| --- | --- | --- | --- | --- | --- |
+| CTX-1 | P0 | done | 建立无限上下文机制、台账与强制门禁 | - AGENTS.md<br>- docs/context/STRATEGY.md<br>- docs/context/LEDGER.json<br>- docs/context/LEDGER.md<br>- scripts/context_gate.py<br>- Makefile check -> context_gate.py check --final<br>- .github/workflows/ci.yml Context ledger gate<br>- docs/layout.md | - python scripts/context_gate.py checkpoint ... -> CP-000 written<br>- python scripts/context_gate.py check --repo . -> PASS |
+| PY-1 | P1 | done | 修复头部非对象 JSON 行导致的整轮索引崩溃 | - python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:698-737,798-835,870-891<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:573-588<br>- python/tests/core/test_head_scan_robustness.py | - pytest tests/core/test_head_scan_robustness.py -> 5 passed<br>- ruff check src tests/core/test_head_scan_robustness.py -> All checks passed |
+| PY-2 | P2 | done | 修复未可信导入校验与 Store 非对象 map 崩溃 | - python/src/agentplay/cli.py:453-461,501-550<br>- python/src/agentplay/store.py:559-582<br>- python/tests/test_import_validation.py | - pytest test_import_validation.py + round1/2026-11-12/B2 regressions -> 51 passed<br>- ruff check src tests/test_import_validation.py -> All checks passed |
+| PY-3 | P2 | done | 修复 Claude 直接构建路径与规则层的字段类型护栏 | - python/src/agentplay/builder.py:200-202,315-321,949-951,1135-1160<br>- python/src/agentplay/_builder_rules.py:254-264,709-750,1038-1078<br>- python/tests/test_robustness.py | - pytest test_robustness.py + test_builder*.py -> 192 passed, 1 skipped<br>- pytest tests/test_robustness.py -> 48 passed, 1 skipped<br>- ruff check src tests/test_robustness.py -> All checks passed |
+| PY-4 | P2 | done | 增强索引字段类型校验与扫描文件竞态容错 | - python/src/agentplay/store.py:506-524,585-587<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:264-485<br>- python/tests/test_robustness.py | - pytest test_robustness.py + local_source_discovery_stats/detection_noise -> 71 passed, 1 skipped<br>- ruff check src tests/test_robustness.py -> All checks passed |
+| PY-5 | P2 | done | 修复 Copilot >5MB、Claude 标题口径、Cursor composer 排序与 Trae URI | - python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:1099-1118<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py:926-985<br>- python/src/agentplay/discover.py:476-513<br>- python/src/agentplay/materialize/_cursor_composer.py:403-420,373<br>- python/src/agentplay/materialize/_trae.py:71-82<br>- python/tests/core/test_local_source_copilot_vscode.py<br>- python/tests/test_materialize_cursor_composer.py<br>- python/tests/test_materialize_trae_path.py<br>- python/tests/test_robustness.py | - pytest copilot_vscode + cursor_composer + trae_path + robustness -> 84 passed, 1 skipped<br>- ruff check src 与相关测试 -> All checks passed |
+| PY-6 | P2 | done | 修复 server chunked trailer 无上限并实现受控 CORS/OPTIONS | - python/src/agentplay/server.py:253-254,343-360,362-386,478-494,521-545<br>- python/tests/test_robustness.py | - pytest test_robustness.py -k 'cors or trailer or local_host' -> 4 passed<br>- 此前相关 server/account/协议回归 -> 238 passed, 1 skipped<br>- ruff check src tests/test_robustness.py -> All checks passed |
+| PY-7 | P2 | done | 优化 Cursor store / OpenCode 的 SQLite N+1 查询 | - python/src/agentplay/materialize/_cursor_store.py:134-220<br>- python/src/agentplay/materialize/_opencode.py:58-96 | - pytest test_materialize_cursor_store + kiro_opencode + warnings -> 36 passed<br>- ruff check src 与相关测试 -> All checks passed |
+| VIEW-1 | P2 | done | 修复地图更新后的播放状态与 FeedCard 越界 | - viewer/src/core/playback.ts:22-31,55-68<br>- viewer/src/explorer/usePlaybackWindow.ts:61-67<br>- viewer/src/explorer/SessionExplorer.tsx:491-496<br>- viewer/src/explorer/SidePanels.tsx:1116-1124<br>- viewer/src/core/playback.test.ts<br>- viewer/src/explorer/usePlaybackWindow.test.tsx | - vitest playback.test.ts + usePlaybackWindow.test.tsx -> 17 passed<br>- vitest SidePanels.test.tsx -> 6 passed |
+| VIEW-2 | P2 | done | 修复复盘区快捷键吞掉交互控件 Space/方向键 | - viewer/src/explorer/usePlaybackWindow.ts:103-116<br>- viewer/src/explorer/usePlaybackWindow.test.tsx | - vitest usePlaybackWindow.test.tsx -> 4 passed（含 button Space/Arrow 不触发） |
+| VIEW-3 | P2 | done | 优化 viewer 热路径并修复 deriveLensDoc PR seq 不一致 | - viewer/src/explorer/MapPlayerParts.tsx:92-97,113-118<br>- viewer/src/core/sessionLayout.ts:1281-1410,1450-1475<br>- viewer/src/core/sessionMapModel.ts:1226-1315,1350-1366<br>- viewer/src/core/sessionMapModel.test.ts | - vitest sessionLayout/sessionMapModel/sessionScope/MapPlayerParts/SessionExplorer -> 183 passed |
+| VIEW-4 | P3 | done | 清理 viewer 小型脏代码与可测试性问题 | - viewer/src/core/sessionScope.ts:135-160<br>- viewer/src/explorer/SessionExplorer.tsx:235-250,358-366,395-405<br>- viewer/src/app/useFileDrop.ts:8-15<br>- viewer/src/App.tsx:1,75-100,142-151<br>- viewer/src/app/sampleMode.tsx:1-2,30<br>- viewer/src/data/demoSource.ts:1-12,34-40<br>- viewer/src/core/eventColors.ts:129-143 | - vitest App/useFileDrop/demoSource/eventColors/sessionScope -> 67 passed<br>- tsc -b --noEmit -> exit 0 |
+| PERF-1 | P3 | done | 修复 Python 侧低效点与琐碎冗余 | - python/src/agentplay/store.py:225-235<br>- python/src/agentplay/server.py:61-73,405-445<br>- python/src/agentplay/builder.py:1210-1270<br>- python/src/agentplay/_core/pricing.py:510-528<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/_jsonl_utils.py:186-230,265-320<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:750-790 | - pytest builder/check_clean/parser_robustness/robustness -> 287 passed, 1 skipped<br>- pytest static cache tests -> 2 passed<br>- ruff check src 及相关测试 -> All checks passed<br>- python scripts/benchmark.py --check -> claude 0.295s/3.6s, codex 0.254s/4.502s ok |
+| SCRIPT-1 | P3 | done | 修复检查脚本与基准脚本的硬化/数据问题 | - scripts/check_clean.py:100-150<br>- scripts/benchmark.py:140-158<br>- viewer/scripts/screenshots.mjs:48-70<br>- viewer/e2e/smoke.mjs:118-140<br>- python/tests/test_check_clean.py | - pytest tests/test_check_clean.py -> 3 passed<br>- node --check viewer/scripts/screenshots.mjs && node --check viewer/e2e/smoke.mjs -> exit 0<br>- python scripts/benchmark.py --check -> ok<br>- python scripts/check_clean.py --strict -> clean |
+| PY-8 | P2 | done | 修复 Store.index 读盘与磁盘戳捕获之间的并发竞态 | - python/src/agentplay/store.py:158-190<br>- python/tests/test_robustness.py<br>- python/tests/test_store_processes.py | - pytest tests/test_store_processes.py 连续 5 次 -> 5/5 passed<br>- pytest test_tpir_2026_11_12 + b2..b7 regressions -> 50 passed<br>- pytest tests/test_robustness.py -k index_stamp -> 1 passed<br>- 全量 pytest -> 1195 passed, 1 skipped |
+| DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 保留为后续独立重构批次：涉及公共/测试 API 与高回归风险，本批只做低风险局部修复；已记录在 decisions。 |
+
+## 关键决策
+
+- `D-001` (2026-12-23T18:25:23+08:00) **采用“磁盘台账 + 强制脚本门禁”实现无限上下文；先评估可行性，再按局部可验证缺陷分批修复。** — 当前仓库有既有审计报告但无项目级上下文机制；用户要求每个节点回顾策略并更新台账，必须结构化、可自动校验。
+- `D-002` (2026-12-23T18:25:23+08:00) **本批优先修复可局部验证的崩溃、输入校验、跨平台、并发、性能与可访问性缺陷；大范围重构延期并写入台账。** — session_pure 删除、materialize 私有再导出清理、parser helper 合并与巨型文件拆分涉及公共/测试契约且回归面大，不适合与缺陷修复混批。
+- `D-003` (2026-12-23T18:25:23+08:00) **保留 ?server= 跨源模式并实现仅限受信 Origin 的 CORS/OPTIONS，而不是删除已文档化的能力。** — 服务端已有 _allowed_origin 与 Host/loopback 校验，补齐预检与响应头即可恢复文档承诺且不扩大信任边界。
+- `D-004` (2026-12-23T19:40:00+08:00) **把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。** — 定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。
+
+## 风险与待确认
+
+- `R-001` [open] 长任务上下文漂移或压缩丢失判断。 — 缓解：每个节点先更新台账并 checkpoint，必要时提前压缩重建。
+- `R-002` [open] 修改解析/索引核心路径可能引入回归。 — 缓解：每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。
+- `R-003` [open] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。
+- `R-004` [closed] 既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。 — 缓解：已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。
+
+## 验证记录
+
+- 2026-12-23T18:15:00+08:00 `python pytest -q -p no:cacheprovider` → 1171 passed, 1 skipped（基线，整治前）
+- 2026-12-23T18:15:00+08:00 `cd viewer && ./node_modules/.bin/vitest run` → 50 files / 483 tests passed（基线，整治前）
+- 2026-12-23T18:15:00+08:00 `python -m ruff check src tests && tsc -b --noEmit` → ruff clean；tsc exit 0
+- 2026-12-23T19:21:05+08:00 `cd viewer && ./node_modules/.bin/vitest run && ./node_modules/.bin/tsc -b --noEmit` → 50 test files / 485 tests passed；tsc exit 0
+- 2026-12-23T19:42:00+08:00 `cd python && pytest -q -p no:cacheprovider && ruff check src tests` → 1195 passed, 1 skipped；ruff All checks passed
+- 2026-12-23T19:42:00+08:00 `python scripts/benchmark.py --check && python scripts/check_clean.py --strict` → benchmark gate ok（claude 0.295s <= 3.600s，codex 0.254s <= 4.502s）；check_clean clean
+
+## Checkpoint 历史
+
+### CP-000 · 2026-12-23T18:27:06+08:00 · 建立无限上下文机制与台账门禁
+
+- 阶段：`T0-context-mechanism`
+- 上下文策略回顾：首个节点：磁盘台账+脚本门禁已落盘；后续每个任务批次完成即检查点，按可行性分批推进并延期高风险大重构。
+
+### CP-001 · 2026-12-23T18:27:43+08:00 · 机制建成并接入 make check/CI；开始缺陷修复
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：上下文策略通过：台账+门禁已落盘并接入 make check/CI。下一节点 PY-1 局部修复头部 JSON 崩溃，改动范围可控，保持逐批测试。
+
+### CP-002 · 2026-12-23T18:29:32+08:00 · PY-1 头部非对象 JSON 崩溃修复并测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：距离上次 checkpoint 仅一个任务，策略仍适用；台账准确记录证据与测试，下一步 PY-2 导入校验/Store 非对象 map。
+
+### CP-003 · 2026-12-23T18:31:29+08:00 · PY-2 导入校验与 Store 非对象 map 修复并测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：当前策略仍适用；新增测试覆盖导入错误与部分成功保存，下一步 PY-3 Claude builder 字段类型护栏。
+
+### CP-004 · 2026-12-23T18:35:21+08:00 · PY-3 Claude builder 字段类型护栏修复并测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：策略仍适用：改动集中在 builder/规则层，新增模糊类型测试通过；下一步 PY-4 索引字段类型与扫描文件竞态。
+
+### CP-005 · 2026-12-23T18:39:52+08:00 · PY-4 索引字段类型与文件竞态修复，测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：策略仍适用；记录了一个待复核的既有并发测试偶发失败（R-004 待记录），继续 PY-5 四个独立局部缺陷。
+
+### CP-006 · 2026-12-23T18:44:40+08:00 · PY-5 四个跨平台/健壮性缺陷修复并测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：策略仍适用；PY-5 测试 84 passed。下一节点 PY-6 服务端 trailer 上限与受控 CORS/OPTIONS，涉及网络协议需补 handler 单测。
+
+### CP-007 · 2026-12-23T18:50:17+08:00 · PY-6 server trailer 上限与受控 CORS/OPTIONS 修复并测试通过
+
+- 阶段：`T1-python-robustness`
+- 上下文策略回顾：策略仍适用；协议测试覆盖 204/403/GET/POST 含 CORS，下一节点 PY-7 SQLite N+1 批量化，风险较低但需保持顺序测试。
+
+### CP-008 · 2026-12-23T18:56:06+08:00 · PY-7 SQLite N+1 批量化完成并测试通过
+
+- 阶段：`T2-viewer`
+- 上下文策略回顾：Python 侧 PY-1..PY-7 完成；策略仍适用。接下来进入 View 批次，先做 VIEW-1 playback/FeedCard 状态修复。
+
+### CP-009 · 2026-12-23T19:01:22+08:00 · VIEW-1/VIEW-2 播放状态同步与键盘可访问性修复
+
+- 阶段：`T2-viewer`
+- 上下文策略回顾：策略仍适用；viewer 播放/面板单测通过，下一步 VIEW-3 热路径单遍化与 deriveLensDoc PR seq，需补前后端无关的纯函数测试。
+
+### CP-010 · 2026-12-23T19:05:19+08:00 · VIEW-3 viewer 热路径与 PR seq 修复并测试通过
+
+- 阶段：`T2-viewer`
+- 上下文策略回顾：策略仍适用；核心模型/布局/Explorer 183 测试通过。下一步 VIEW-4 小型脏代码清理与可测性，随后脚本与 Python 性能收尾。
+
+### CP-011 · 2026-12-23T19:10:50+08:00 · VIEW-4 viewer 小型脏代码清理并测试/类型检查通过
+
+- 阶段：`T3-scripts-perf`
+- 上下文策略回顾：Viewer 批次 VIEW-1..4 完成且 tsc/目标测试通过；策略仍适用。下一步 SCRIPT-1/PERF-1，然后全量测试与文档收尾。
+
+### CP-012 · 2026-12-23T19:18:24+08:00 · SCRIPT-1/PERF-1 脚本硬化与 Python 低效点优化完成
+
+- 阶段：`T4-validation`
+- 上下文策略回顾：策略仍适用；所有计划内实现任务均已完成，进入全量验证与收尾阶段。需要确认 R-004 并发测试、全量 pytest/vitest/coverage、make check 门禁。
+
+### CP-013 · 2026-12-23T19:33:47+08:00 · 全部节点完成并通过全量验证，台账收口
+
+- 阶段：`T4-validation`
+- 上下文策略回顾：全量 Python 1195 passed、Viewer 485 passed、ruff/tsc/benchmark/check_clean 全绿；补齐 PY-8 并发竞态与 R-004 关闭。策略继续有效：后续如进入大重构批次，先读台账 DEFER-1/D-002 再创建新任务并重新评估。
+
+### CP-014 · 2026-12-23T19:34:57+08:00 · 最终门禁收口：脚本 lint 与 clean guard 通过
+
+- 阶段：`T4-validation`
+- 上下文策略回顾：收尾复验完成：Python 1195 passed/1 skipped、Viewer 485 passed、ruff/tsc/benchmark/check_clean 通过，context_gate 脚本 lint 通过且 check --final PASS；无需修改范围，DEFER-1 留待独立重构批次。

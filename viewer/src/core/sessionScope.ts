@@ -133,11 +133,6 @@ export function sessionTasks(map: SessionMap): {
 }
 
 /**
- * Stamp every event with its task (and give the map a `tasks` block) so the
- * task survives later reindexing by an agent lens or a scope. A no-op when
- * the CLI already stamped every event.
- */
-/**
  * Drop any `srcSeq` a document arrived with. It is the viewer's own field,
  * stamped by `deriveScopeDoc` / `deriveLensDoc` (see `srcSeqOf`), and rides the
  * schema's passthrough, so a map loaded from disk could carry one: trusted, it
@@ -156,6 +151,11 @@ export function withoutSrcSeq(map: SessionMap): SessionMap {
   };
 }
 
+/**
+ * Stamp every event with its task (and give the map a `tasks` block) so the
+ * task survives later reindexing by an agent lens or a scope. A no-op when
+ * the CLI already stamped every event.
+ */
 export function stampTasks(map: SessionMap): SessionMap {
   if (map.events.every((e) => typeof e.task === 'number' && e.task > 0))
     return map;

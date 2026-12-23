@@ -483,9 +483,7 @@ def _claude_head_titles(path: str) -> tuple[str | None, list[str | None] | None]
     first_prompt: str | None = None
     turns: list[tuple[float, str]] = []
     with open(path, encoding="utf-8", errors="replace") as fh:
-        for i, line in enumerate(islice(fh, 4001)):
-            if i > 4000:
-                break
+        for line in islice(fh, 4001):
             try:
                 rec = json.loads(line)
             except ValueError:
@@ -497,18 +495,9 @@ def _claude_head_titles(path: str) -> tuple[str | None, list[str | None] | None]
                 t = _clean_title(rec.get("title") or rec.get("summary") or "")
                 if t:
                     title = t
-            if first_prompt is None and kind == "user" and not rec.get("isMeta"):
-                msg = rec.get("message") or {}
-                content = msg.get("content")
-                if isinstance(content, list):
-                    content = " ".join(
-                        b["text"] for b in content
-                        if isinstance(b, dict) and b.get("type") == "text"
-                        and isinstance(b.get("text"), str)
-                    )
-                if isinstance(content, str):
-                    first_prompt = _clean_title(content)
             text = builder.user_turn_text(rec)
+            if first_prompt is None and text is not None:
+                first_prompt = _clean_title(text)
             if text is not None:
                 turns.append((builder._parse_ts(rec.get("timestamp")) or 0.0, text))
     turns.sort(key=lambda t: t[0])

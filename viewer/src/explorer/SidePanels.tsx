@@ -1116,7 +1116,8 @@ function FeedCard({
   const rows = useMemo(() => {
     const want = feedWant(filter, selected);
     const out: number[] = [];
-    for (let i = p; i >= 0 && out.length < FEED_LEN; i--) {
+    const start = Math.min(p, map.events.length - 1);
+    for (let i = start; i >= 0 && out.length < FEED_LEN; i--) {
       if (want(map.events[i])) out.push(i);
     }
     return out;

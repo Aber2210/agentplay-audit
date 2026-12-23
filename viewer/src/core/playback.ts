@@ -21,6 +21,7 @@ export interface PlaybackState {
 
 export type PlaybackAction =
   | { type: 'load'; n: number; start: number }
+  | { type: 'sync'; n: number }
   | { type: 'seek'; index: number }
   | { type: 'step'; delta: number }
   | { type: 'play' }
@@ -52,6 +53,17 @@ export function playbackReducer(
         playing: false,
         acc: 0,
       };
+    case 'sync': {
+      if (s.n === a.n) return s;
+      const p = a.n ? clamp(s.p, a.n) : 0;
+      return {
+        ...s,
+        n: a.n,
+        p,
+        playing: a.n ? s.playing : false,
+        acc: a.n ? s.acc : 0,
+      };
+    }
     case 'seek':
       if (!s.n) return s;
       return { ...s, p: clamp(a.index, s.n), playing: false, acc: 0 };
