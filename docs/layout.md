@@ -70,7 +70,8 @@ never uploads session data, and the only network call is the optional signup in
 | `pipeline.py` | Incremental build loop: discover sessions, parse, call the builder, save through the store. |
 | `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. |
 | `_builder_claude.py` | Claude Code transcript to map reader (extracted from `builder.py`); shares record decoding/usage cleaning with the core parser via `claude_common.py`. |
-| `_builder_rules.py` | Rule helpers shared by the builder (edits, outcomes, PR intents). |
+| `_builder_outputs.py` | Output-intent extraction/confirmation, outcome labels and signal totals (split from `_builder_rules.py`). |
+| `_builder_rules.py` | Rule helpers shared by the builder (input classification, PR intents, file ops). |
 | `_builder_shell.py` | Shell command analysis (verbs, paths, verification) shared by the builder rules. |
 | `_claude_role.py` | Claude Code transcript role detection. |
 | `store.py` | Local map store at `AGENTPLAY_HOME` (default `~/.agentplay`): `maps/`, `index.json`, atomic writes and cross-process locking. |
