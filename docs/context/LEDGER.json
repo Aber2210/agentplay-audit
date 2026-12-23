@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T22:45:53+08:00",
+  "updated_at": "2026-12-23T23:40:11+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T22:45:53+08:00",
+    "reviewed_at": "2026-12-23T23:40:11+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-021"
+    "last_checkpoint": "CP-022"
   },
   "tasks": [
     {
@@ -445,6 +445,22 @@
         "local: head_scan/local_source/parser_robustness/local_tool/reachability tests -> 204 passed; ruff -> All checks passed"
       ],
       "notes": "按变化原因（各 agent 头部格式 vs 索引/manifest 簿记）拆分；source.py 拆成两个显式 import 来源，测试直接引用 _head_scan；head 模块不反向依赖 _local_support。"
+    },
+    {
+      "id": "REF-8",
+      "title": "按职责边界从 MapBuilder.finish 拆出地图文档聚合辅助",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_builder_document.py (159 lines: number_events/prune_created_prs/summarize_agents/resolve_prs/aggregate_totals)",
+        "python/src/agentplay/builder.py (MapBuilder.finish 降为编排，文件 1000 -> 919 行)",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51370882751 -> success (ubuntu + windows)",
+        "local: builder/stage2/PR outcome/robustness/launch/reachability tests -> 206 passed, 1 skipped; ruff -> All checks passed"
+      ],
+      "notes": "把 finish 中的时间线编号/文件计数、PR 截断链接、agent 汇总、PR 状态推导与 totals 计算移入 _builder_document；finish 只保留事件派生/模型切换/重试/任务编排与文档键组装，行为不变。"
     }
   ],
   "decisions": [
@@ -512,8 +528,8 @@
     },
     {
       "id": "R-005",
-      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；MapBuilder.finish 混合派生统计、任务分配与文档组装。（_builder_rules 输出域、_local_support head 扫描已分别拆出 _builder_outputs.py / _head_scan.py）",
-      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/6/7 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs/_head_scan。",
+      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；MapBuilder.finish 编排（聚合计算已拆出 _builder_document.py）。（_builder_rules 输出域、_local_support head 扫描已分别拆出 _builder_outputs.py / _head_scan.py）",
+      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/6/7/8 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs/_head_scan/_builder_document。",
       "status": "open"
     }
   ],
@@ -581,6 +597,11 @@
     {
       "at": "2026-12-23T23:15:00+08:00",
       "command": "gh run view 51359137997 (REF-7 commit e06af76)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
+    },
+    {
+      "at": "2026-12-23T23:45:00+08:00",
+      "command": "gh run view 51370882751 (REF-8 commit 254b9f8)",
       "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
@@ -738,6 +759,13 @@
       "stage": "T5-refactor",
       "title": "REF-7 拆出 _head_scan 通过 GHA；R-005 仅余 LocalSource 与 MapBuilder.finish",
       "strategy_review": "验收回顾：先评估剩余台账——任务 22/22 done、R-001/R-002 为流程监控项、R-003 已由真实跨源 E2E 关闭；本轮推进 R-005 结构候选中边界最清晰的 head 扫描拆分（REF-7），由 CI 51359137997 验证 ubuntu/windows 通过。剩余 R-005 候选（LocalSource per-agent 索引/解析分发、MapBuilder.finish 编排）风险更高，保持触发式治理。"
+    },
+    {
+      "id": "CP-022",
+      "at": "2026-12-23T23:40:11+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-8 拆出 _builder_document 通过 GHA；R-005 仅余 LocalSource 索引/解析分发",
+      "strategy_review": "继续推进 R-005：MapBuilder.finish 的纯聚合/组装辅助已按职责拆入 _builder_document（REF-8），GHA 51370882751 验证通过。剩余仅 LocalSource 的 per-agent 索引与解析分发候选，耦合与回归面最大，保持触发式治理。"
     }
   ]
 }
