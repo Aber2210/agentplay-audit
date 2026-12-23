@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T22:17:34+08:00`
+- 更新时间：`2026-12-23T22:29:00+08:00`
 - 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-019`
+- 最新 checkpoint：`CP-020`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T22:17:34+08:00`
+- 上次回顾时间：`2026-12-23T22:29:00+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -36,6 +36,7 @@
 | REF-4 | P3 | done | 清理 materialize 私有再导出与 _hook 动态查找 | - python/src/agentplay/materialize/__init__.py<br>- python/src/agentplay/materialize/_common.py<br>- python/src/agentplay/materialize/_cursor_composer.py<br>- python/src/agentplay/materialize/_cursor_store.py<br>- python/src/agentplay/materialize/_kiro.py<br>- python/src/agentplay/materialize/_opencode.py<br>- python/src/agentplay/materialize/_trae.py<br>- python/src/agentplay/discover.py<br>- python/tests/test_materialize_cursor_composer.py<br>- python/tests/test_materialize_cursor_store.py<br>- python/tests/test_materialize_kiro_opencode.py<br>- python/tests/test_materialize_warnings.py<br>- python/tests/test_launch_regressions.py<br>- python/tests/core/test_round1_regressions.py | - GitHub Actions ci run 51330169954 -> success (ubuntu + windows)<br>- local: materialize/launch/round1 tests -> 109 passed; ruff -> All checks passed |
 | REF-2 | P3 | done | 合并 Claude 双解析器：共享解码/清洗内核 + 未引用模块门禁 | - python/src/agentplay/_core/ingestion/coding_agent/claude_common.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_claude_code_support.py<br>- python/src/agentplay/builder.py<br>- python/tests/test_claude_common.py<br>- python/tests/test_module_reachability.py | - GitHub Actions ci run 51333298004 -> success (ubuntu + windows)<br>- local: claude_common/reachability/builder/parser tests -> 249 passed; ruff -> All checks passed |
 | REF-5 | P3 | done | 拆分巨型文件：提取 shell 分析与 Claude 读取器 | - python/src/agentplay/_builder_shell.py (439 lines, extracted from _builder_rules.py)<br>- python/src/agentplay/_builder_claude.py (535 lines, extracted from builder.py)<br>- python/src/agentplay/_builder_rules.py (1620 -> 1206 lines)<br>- python/src/agentplay/builder.py (1506 -> 1000 lines)<br>- docs/layout.md | - GitHub Actions ci run 51333298004 -> success (ubuntu + windows)<br>- local: builder/robustness/parser tests -> 285 passed, 1 skipped; reachability/claude tests -> 145 passed, 1 skipped; ruff -> All checks passed |
+| REF-6 | P3 | done | 按职责边界拆分 _builder_rules 输出域并补齐跨源 CORS 真实浏览器 E2E | - python/src/agentplay/_builder_outputs.py (510 lines, output intents/confirmation/outcome/signals from _builder_rules.py)<br>- python/src/agentplay/_builder_rules.py (1206 -> 714 lines)<br>- python/src/agentplay/builder.py<br>- viewer/e2e/smoke.mjs (crossOriginScenario: static viewer origin -> agentplay server origin; GET + preflighted JSON POST)<br>- docs/layout.md | - GitHub Actions ci run 51355376788 -> success (ubuntu 含真实 Chromium E2E 跨源场景，windows 通过)<br>- local: builder/output/robustness/reachability tests -> 206 passed, 1 skipped; node --check viewer/e2e/smoke.mjs -> exit 0; ruff -> All checks passed |
 
 ## 关键决策
 
@@ -50,9 +51,9 @@
 
 - `R-001` [open] 长任务上下文漂移或压缩丢失判断。 — 缓解：每个节点先更新台账并 checkpoint，必要时提前压缩重建。
 - `R-002` [open] 修改解析/索引核心路径可能引入回归。 — 缓解：每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。
-- `R-003` [open] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。
+- `R-003` [closed] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：已在 viewer/e2e/smoke.mjs 增加真实 Chromium 跨源场景（静态 viewer 源 -> agentplay server 源，覆盖 GET 与 JSON POST 的 OPTIONS 预检/ACAO），由 GitHub Actions ubuntu E2E 执行并通过（run 51355376788）。
 - `R-004` [closed] 既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。 — 缓解：已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。
-- `R-005` [open] 结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；_builder_rules.py 混合仓库解析、成本、错误词表、PR/输出与结果分类；builder.MapBuilder.finish 混合派生统计、任务分配与文档组装。 — 缓解：500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5 已按内聚边界拆出 _builder_shell 与 _builder_claude。
+- `R-005` [open] 结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；MapBuilder.finish 混合派生统计、任务分配与文档组装。（_builder_rules 输出域已拆出 _builder_outputs.py） — 缓解：500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/REF-6 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs。
 
 ## 验证记录
 
@@ -67,6 +68,7 @@
 - 2026-12-23T21:10:00+08:00 `gh run view 51328529907 (REF-3 commit a1fc4fe)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T21:32:00+08:00 `gh run view 51330169954 (REF-4 commit 4ad7abb)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T21:40:00+08:00 `gh run view 51333298004 (REF-2 + REF-5 commit 45c438f)` → GitHub Actions ci success：ubuntu + windows 均通过
+- 2026-12-23T22:50:00+08:00 `gh run view 51355376788 (REF-6 commit 4d7ef23)` → GitHub Actions ci success：ubuntu（含真实 Chromium 跨源 CORS E2E）+ windows 均通过
 
 ## Checkpoint 历史
 
@@ -169,3 +171,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：策略回顾：用户指出 500 行拆分为审计启发式而非项目规定。已核实仓库 ruff/CI 无行数门禁；R-005 重写为结构候选（LocalSource 多职责、_local_support 混杂、_builder_rules 多领域、MapBuilder.finish 编排），并记录 D-006。下一步推进 R-003 真实浏览器跨源 CORS E2E 验证与 R-005 结构候选。
+
+### CP-020 · 2026-12-23T22:29:00+08:00 · REF-6 输出域拆分 + 跨源 CORS 真实浏览器 E2E 通过 GHA，关闭 R-003
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：策略仍适用：R-005 已按结构职责重写并推进 _builder_rules 输出域拆分（REF-6）；R-003 通过真实 Chromium 跨源 E2E 验证并由 CI 51355376788 关闭。剩余 open 为 R-001/R-002 流程监控项与 R-005 结构候选（LocalSource/_local_support/MapBuilder.finish）。
