@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T20:33:03+08:00`
+- 更新时间：`2026-12-23T20:37:42+08:00`
 - 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-017`
+- 最新 checkpoint：`CP-018`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T20:33:03+08:00`
+- 上次回顾时间：`2026-12-23T20:37:42+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -30,10 +30,12 @@
 | PERF-1 | P3 | done | 修复 Python 侧低效点与琐碎冗余 | - python/src/agentplay/store.py:225-235<br>- python/src/agentplay/server.py:61-73,405-445<br>- python/src/agentplay/builder.py:1210-1270<br>- python/src/agentplay/_core/pricing.py:510-528<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/_jsonl_utils.py:186-230,265-320<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py:750-790 | - pytest builder/check_clean/parser_robustness/robustness -> 287 passed, 1 skipped<br>- pytest static cache tests -> 2 passed<br>- ruff check src 及相关测试 -> All checks passed<br>- python scripts/benchmark.py --check -> claude 0.295s/3.6s, codex 0.254s/4.502s ok |
 | SCRIPT-1 | P3 | done | 修复检查脚本与基准脚本的硬化/数据问题 | - scripts/check_clean.py:100-150<br>- scripts/benchmark.py:140-158<br>- viewer/scripts/screenshots.mjs:48-70<br>- viewer/e2e/smoke.mjs:118-140<br>- python/tests/test_check_clean.py | - pytest tests/test_check_clean.py -> 3 passed<br>- node --check viewer/scripts/screenshots.mjs && node --check viewer/e2e/smoke.mjs -> exit 0<br>- python scripts/benchmark.py --check -> ok<br>- python scripts/check_clean.py --strict -> clean |
 | PY-8 | P2 | done | 修复 Store.index 读盘与磁盘戳捕获之间的并发竞态 | - python/src/agentplay/store.py:158-190<br>- python/tests/test_robustness.py<br>- python/tests/test_store_processes.py | - pytest tests/test_store_processes.py 连续 5 次 -> 5/5 passed<br>- pytest test_tpir_2026_11_12 + b2..b7 regressions -> 50 passed<br>- pytest tests/test_robustness.py -k index_stamp -> 1 passed<br>- 全量 pytest -> 1195 passed, 1 skipped |
-| DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。 |
+| DEFER-1 | P3 | done | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - REF-1: 删除 session_pure.py 与 4 个测试文件<br>- REF-3: _common.make_tool_span + normalize_file_path_arg 去重<br>- REF-4: materialize 门面只导出公开 API，移除 _hook 动态查找<br>- REF-2: claude_common.py 共享清洗/解码内核 + test_module_reachability.py 死模块门禁<br>- REF-5: _builder_shell.py 与 _builder_claude.py 从巨型文件拆出 | - GitHub Actions ci run 51325989384 (REF-1) -> success<br>- GitHub Actions ci run 51328529907 (REF-3) -> success<br>- GitHub Actions ci run 51330169954 (REF-4) -> success<br>- GitHub Actions ci run 51333298004 (REF-2 + REF-5) -> success (ubuntu + windows) |
 | REF-1 | P3 | done | 删除测试专用模块 session_pure 及其测试 | - deleted: python/src/agentplay/_core/ingestion/coding_agent/session_pure.py<br>- deleted: python/tests/core/test_codex_cost_events.py<br>- deleted: python/tests/core/test_codex_total_only.py<br>- deleted: python/tests/core/test_null_safe_token_coercion.py<br>- python/tests/core/test_edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- docs/layout.md | - GitHub Actions ci run 51325989384 -> success (ubuntu + windows)<br>- local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate |
 | REF-3 | P3 | done | 去重 parser helper（tool span 骨架与文件路径归一化） | - python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_common.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/antigravity.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/kiro.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/workbuddy.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/zcode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/trae.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/opencode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot_vscode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_cursor_store_tools.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_agent_transcript.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_store.py<br>- python/tests/core/test_cursor_skill_detection.py<br>- python/tests/core/test_tool_taxonomy.py | - GitHub Actions ci run 51328529907 -> success (ubuntu + windows)<br>- local: tests/core -> 582 passed; builder/robustness/parser subset -> 254 passed, 1 skipped; ruff -> All checks passed |
 | REF-4 | P3 | done | 清理 materialize 私有再导出与 _hook 动态查找 | - python/src/agentplay/materialize/__init__.py<br>- python/src/agentplay/materialize/_common.py<br>- python/src/agentplay/materialize/_cursor_composer.py<br>- python/src/agentplay/materialize/_cursor_store.py<br>- python/src/agentplay/materialize/_kiro.py<br>- python/src/agentplay/materialize/_opencode.py<br>- python/src/agentplay/materialize/_trae.py<br>- python/src/agentplay/discover.py<br>- python/tests/test_materialize_cursor_composer.py<br>- python/tests/test_materialize_cursor_store.py<br>- python/tests/test_materialize_kiro_opencode.py<br>- python/tests/test_materialize_warnings.py<br>- python/tests/test_launch_regressions.py<br>- python/tests/core/test_round1_regressions.py | - GitHub Actions ci run 51330169954 -> success (ubuntu + windows)<br>- local: materialize/launch/round1 tests -> 109 passed; ruff -> All checks passed |
+| REF-2 | P3 | done | 合并 Claude 双解析器：共享解码/清洗内核 + 未引用模块门禁 | - python/src/agentplay/_core/ingestion/coding_agent/claude_common.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_claude_code_support.py<br>- python/src/agentplay/builder.py<br>- python/tests/test_claude_common.py<br>- python/tests/test_module_reachability.py | - GitHub Actions ci run 51333298004 -> success (ubuntu + windows)<br>- local: claude_common/reachability/builder/parser tests -> 249 passed; ruff -> All checks passed |
+| REF-5 | P3 | done | 拆分巨型文件：提取 shell 分析与 Claude 读取器 | - python/src/agentplay/_builder_shell.py (439 lines, extracted from _builder_rules.py)<br>- python/src/agentplay/_builder_claude.py (535 lines, extracted from builder.py)<br>- python/src/agentplay/_builder_rules.py (1620 -> 1206 lines)<br>- python/src/agentplay/builder.py (1506 -> 1000 lines)<br>- docs/layout.md | - GitHub Actions ci run 51333298004 -> success (ubuntu + windows)<br>- local: builder/robustness/parser tests -> 285 passed, 1 skipped; reachability/claude tests -> 145 passed, 1 skipped; ruff -> All checks passed |
 
 ## 关键决策
 
@@ -41,6 +43,7 @@
 - `D-002` (2026-12-23T18:25:23+08:00) **本批优先修复可局部验证的崩溃、输入校验、跨平台、并发、性能与可访问性缺陷；大范围重构延期并写入台账。** — session_pure 删除、materialize 私有再导出清理、parser helper 合并与巨型文件拆分涉及公共/测试契约且回归面大，不适合与缺陷修复混批。
 - `D-003` (2026-12-23T18:25:23+08:00) **保留 ?server= 跨源模式并实现仅限受信 Origin 的 CORS/OPTIONS，而不是删除已文档化的能力。** — 服务端已有 _allowed_origin 与 Host/loopback 校验，补齐预检与响应头即可恢复文档承诺且不扩大信任边界。
 - `D-004` (2026-12-23T19:40:00+08:00) **把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。** — 定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。
+- `D-005` (2026-12-23T21:40:00+08:00) **REF-2 采用“共享清洗/解码内核 + 未引用模块门禁”而非把 builder map 流水线整体并入 span parser。** — 两套输出语义不同（map 需要逐请求 llm/子代理/hook/PR 事件，span parser 输出聚合 span）；共享 claude_common 并按 #15 建议加可达性测试，可消除漂移且回归风险可控。本轮全部节点通过 GitHub Actions ubuntu/windows 验证。
 
 ## 风险与待确认
 
@@ -48,6 +51,7 @@
 - `R-002` [open] 修改解析/索引核心路径可能引入回归。 — 缓解：每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。
 - `R-003` [open] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：用 handler 级单测覆盖 OPTIONS/ACAO/不受信 Origin；并在台账标明未执行真实浏览器验证。
 - `R-004` [closed] 既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。 — 缓解：已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。
+- `R-005` [open] 部分 Python 文件仍超过 500 行（source.py ~1677、_local_support.py ~1380、_builder_rules.py ~1206、builder.py ~1000），属度量型债务。 — 缓解：本批已拆出 _builder_shell/_builder_claude/_common/claude_common；剩余文件可按 LocalSource 索引/头部扫描/规则输出继续拆分，不影响当前功能门禁。
 
 ## 验证记录
 
@@ -61,6 +65,7 @@
 - 2026-12-23T20:50:00+08:00 `gh run view 51325989384 (REF-1 commit c53792a)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T21:10:00+08:00 `gh run view 51328529907 (REF-3 commit a1fc4fe)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T21:32:00+08:00 `gh run view 51330169954 (REF-4 commit 4ad7abb)` → GitHub Actions ci success：ubuntu + windows 均通过
+- 2026-12-23T21:40:00+08:00 `gh run view 51333298004 (REF-2 + REF-5 commit 45c438f)` → GitHub Actions ci success：ubuntu + windows 均通过
 
 ## Checkpoint 历史
 
@@ -153,3 +158,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：策略仍适用：REF-4 由 CI 51330169954 验证通过。REF-2 采用共享清洗/解码内核加未引用模块门禁（完整 pipeline 合并会丢失 builder 特性，见 ledger 说明）；REF-5 已完成 shell 分析与 Claude 读取器提取。待本轮 GitHub Actions 验证后更新 REF-2/REF-5/DEFER-1。
+
+### CP-018 · 2026-12-23T20:37:42+08:00 · DEFER-1 全部子项完成：REF-1..REF-5 均由 GitHub Actions 验证通过
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：收尾回顾：DEFER-1 五项子任务均已完成并在 GHA ubuntu/windows 验证；台账无 pending/in_progress，剩余大文件度量债务记录为 R-005 open。后续若继续治理可按 R-005 拆分 source.py/_local_support.py/_builder_rules.py，不影响当前功能与门禁。

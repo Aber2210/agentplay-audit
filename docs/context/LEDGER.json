@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T20:33:03+08:00",
+  "updated_at": "2026-12-23T20:37:42+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T20:33:03+08:00",
+    "reviewed_at": "2026-12-23T20:37:42+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-017"
+    "last_checkpoint": "CP-018"
   },
   "tasks": [
     {
@@ -283,10 +283,21 @@
       "id": "DEFER-1",
       "title": "大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件",
       "priority": "P3",
-      "status": "deferred",
-      "evidence": [],
-      "verification": [],
-      "notes": "已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。"
+      "status": "done",
+      "evidence": [
+        "REF-1: 删除 session_pure.py 与 4 个测试文件",
+        "REF-3: _common.make_tool_span + normalize_file_path_arg 去重",
+        "REF-4: materialize 门面只导出公开 API，移除 _hook 动态查找",
+        "REF-2: claude_common.py 共享清洗/解码内核 + test_module_reachability.py 死模块门禁",
+        "REF-5: _builder_shell.py 与 _builder_claude.py 从巨型文件拆出"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51325989384 (REF-1) -> success",
+        "GitHub Actions ci run 51328529907 (REF-3) -> success",
+        "GitHub Actions ci run 51330169954 (REF-4) -> success",
+        "GitHub Actions ci run 51333298004 (REF-2 + REF-5) -> success (ubuntu + windows)"
+      ],
+      "notes": "已拆分为 REF-1..REF-5 全部完成；剩余大文件（source.py/_local_support.py/_builder_rules.py/builder.py）度量债务记入 R-005。"
     },
     {
       "id": "REF-1",
@@ -362,6 +373,42 @@
         "local: materialize/launch/round1 tests -> 109 passed; ruff -> All checks passed"
       ],
       "notes": "移除 _hook 动态 getattr 与门面的 40+ 私有再导出，门面只导出 __all__ 公开 API；default_state_db_path 公开；测试改为直接 patch/引用所属子模块。"
+    },
+    {
+      "id": "REF-2",
+      "title": "合并 Claude 双解析器：共享解码/清洗内核 + 未引用模块门禁",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_core/ingestion/coding_agent/claude_common.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_claude_code_support.py",
+        "python/src/agentplay/builder.py",
+        "python/tests/test_claude_common.py",
+        "python/tests/test_module_reachability.py"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51333298004 -> success (ubuntu + windows)",
+        "local: claude_common/reachability/builder/parser tests -> 249 passed; ruff -> All checks passed"
+      ],
+      "notes": "两套 Claude 输出语义不同（builder map 需要逐请求 llm/子代理/hook/PR 事件，core span parser 输出聚合 span），直接合一流水线会丢功能；按 #15 的替代方案抽出共享 claude_common（行解码 + usage 计数清洗）供 builder 与 span parser 共用，并新增生产入口可达性测试阻止再出现仅测试引用的死模块。顺带完成 R-4：parse_jsonl_records/parse_lines 共用 _iter_stamped_records 循环。"
+    },
+    {
+      "id": "REF-5",
+      "title": "拆分巨型文件：提取 shell 分析与 Claude 读取器",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_builder_shell.py (439 lines, extracted from _builder_rules.py)",
+        "python/src/agentplay/_builder_claude.py (535 lines, extracted from builder.py)",
+        "python/src/agentplay/_builder_rules.py (1620 -> 1206 lines)",
+        "python/src/agentplay/builder.py (1506 -> 1000 lines)",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51333298004 -> success (ubuntu + windows)",
+        "local: builder/robustness/parser tests -> 285 passed, 1 skipped; reachability/claude tests -> 145 passed, 1 skipped; ruff -> All checks passed"
+      ],
+      "notes": "按内聚边界拆出 _builder_shell（tokenizer/verb/path guard/verify）与 _builder_claude（Claude map 读取器），原模块通过显式 import 保持旧名称；剩余大文件度量债务记入 R-005。"
     }
   ],
   "decisions": [
@@ -388,6 +435,12 @@
       "at": "2026-12-23T19:40:00+08:00",
       "decision": "把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。",
       "rationale": "定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。"
+    },
+    {
+      "id": "D-005",
+      "at": "2026-12-23T21:40:00+08:00",
+      "decision": "REF-2 采用“共享清洗/解码内核 + 未引用模块门禁”而非把 builder map 流水线整体并入 span parser。",
+      "rationale": "两套输出语义不同（map 需要逐请求 llm/子代理/hook/PR 事件，span parser 输出聚合 span）；共享 claude_common 并按 #15 建议加可达性测试，可消除漂移且回归风险可控。本轮全部节点通过 GitHub Actions ubuntu/windows 验证。"
     }
   ],
   "risks": [
@@ -414,6 +467,12 @@
       "risk": "既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。",
       "mitigation": "已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。",
       "status": "closed"
+    },
+    {
+      "id": "R-005",
+      "risk": "部分 Python 文件仍超过 500 行（source.py ~1677、_local_support.py ~1380、_builder_rules.py ~1206、builder.py ~1000），属度量型债务。",
+      "mitigation": "本批已拆出 _builder_shell/_builder_claude/_common/claude_common；剩余文件可按 LocalSource 索引/头部扫描/规则输出继续拆分，不影响当前功能门禁。",
+      "status": "open"
     }
   ],
   "verification": [
@@ -465,6 +524,11 @@
     {
       "at": "2026-12-23T21:32:00+08:00",
       "command": "gh run view 51330169954 (REF-4 commit 4ad7abb)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
+    },
+    {
+      "at": "2026-12-23T21:40:00+08:00",
+      "command": "gh run view 51333298004 (REF-2 + REF-5 commit 45c438f)",
       "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
@@ -594,6 +658,13 @@
       "stage": "T5-refactor",
       "title": "REF-4 materialize 清理通过 GHA；推进 REF-2 共享 Claude 内核与 REF-5 巨型文件拆分",
       "strategy_review": "策略仍适用：REF-4 由 CI 51330169954 验证通过。REF-2 采用共享清洗/解码内核加未引用模块门禁（完整 pipeline 合并会丢失 builder 特性，见 ledger 说明）；REF-5 已完成 shell 分析与 Claude 读取器提取。待本轮 GitHub Actions 验证后更新 REF-2/REF-5/DEFER-1。"
+    },
+    {
+      "id": "CP-018",
+      "at": "2026-12-23T20:37:42+08:00",
+      "stage": "T5-refactor",
+      "title": "DEFER-1 全部子项完成：REF-1..REF-5 均由 GitHub Actions 验证通过",
+      "strategy_review": "收尾回顾：DEFER-1 五项子任务均已完成并在 GHA ubuntu/windows 验证；台账无 pending/in_progress，剩余大文件度量债务记录为 R-005 open。后续若继续治理可按 R-005 拆分 source.py/_local_support.py/_builder_rules.py，不影响当前功能与门禁。"
     }
   ]
 }
