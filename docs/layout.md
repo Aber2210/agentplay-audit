@@ -71,6 +71,7 @@ never uploads session data, and the only network call is the optional signup in
 | `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. |
 | `_builder_claude.py` | Claude Code transcript to map reader (extracted from `builder.py`); shares record decoding/usage cleaning with the core parser via `claude_common.py`. |
 | `_builder_outputs.py` | Output-intent extraction/confirmation, outcome labels and signal totals (split from `_builder_rules.py`). |
+| `_builder_document.py` | Map document assembly helpers: event numbering/file counters, agent summaries, PR states and totals (split from `builder.py`). |
 | `_builder_rules.py` | Rule helpers shared by the builder (input classification, PR intents, file ops). |
 | `_builder_shell.py` | Shell command analysis (verbs, paths, verification) shared by the builder rules. |
 | `_claude_role.py` | Claude Code transcript role detection. |
