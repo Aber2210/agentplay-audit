@@ -42,7 +42,7 @@ per ``assistant.message`` and the per-model ``session.shutdown.modelMetrics``
 aggregate written when the session ends. So turn spans carry real completion
 tokens and zero prompt / cache tokens, and when ``session.shutdown`` is present
 the root span carries the billed session totals as ``session.token_count.*``,
-which ``session_pure.aggregate_session_spans`` prefers over the turn sums
+which consuming aggregators prefer over the turn sums
 (the same override Cursor's billed-usage path uses). A session that has not
 shut down yet is priced from completion tokens only until its next re-index.
 ``inputTokens`` is the TOTAL input count, inclusive of cache reads and writes.

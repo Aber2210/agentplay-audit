@@ -1,15 +1,13 @@
 """Unit tests for `ingestion/coding_agent/edit_lines.py` — AI lines of code.
 
 Two properties matter and are pinned here: an `Edit` in context charges only
-the lines it actually changed (not the whole surrounding block), and a session
-that never produced a countable payload stays unmeasured (None) rather than
-reporting 0.
+the lines it actually changed (not the whole surrounding block), and a payload
+that cannot be counted stays unmeasured (None) rather than reporting 0.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,30 +15,6 @@ from agentplay._core.ingestion.coding_agent.edit_lines import (
     count_patch_lines,
     edit_line_counts,
 )
-from agentplay._core.ingestion.coding_agent.session_pure import (
-    edit_line_totals,
-    session_derived_metrics,
-)
-from agentplay._core.ingestion.coding_agent.spans import SpanData
-
-
-def _ts(offset_min: int = 0) -> datetime:
-    return datetime(2026, 5, 30, 10, 0, 0, tzinfo=UTC) + timedelta(minutes=offset_min)
-
-
-def _tool(name: str, payload: dict, *, ok: bool = True, at: int = 0) -> SpanData:
-    return SpanData(
-        span_id=f"trace:tool:{name}:{at}",
-        trace_id="trace",
-        parent_id="trace:turn:1",
-        name=name,
-        span_kind="TOOL",
-        status_code="OK" if ok else "ERROR",
-        start_time=_ts(at),
-        end_time=_ts(at),
-        attributes={"tool.name": name, "input.value": json.dumps(payload)},
-    )
-
 
 # ── per-call counting ───────────────────────────────────────────────
 
@@ -101,8 +75,8 @@ def test_multiedit_sums_its_edits() -> None:
 
 def test_unhashable_tool_name_returns_none_not_typeerror() -> None:
     """`tool.name` is a span attribute, so a malformed transcript can put a list
-    or dict there. `in` on an unhashable raises, and `edit_line_totals` has no
-    per-call guard — one malformed tool would abort the whole session's counts.
+    or dict there. `in` on an unhashable raises TypeError; one malformed tool
+    must not abort counting.
     """
     assert edit_line_counts(["Edit"], '{"new_string": "x"}') is None
     assert edit_line_counts({"tool": "Edit"}, '{"new_string": "x"}') is None
@@ -176,46 +150,3 @@ def test_unstamped_patch_payload_is_still_unmeasured() -> None:
     complete = json.dumps({"file_path": "a.py", "patch": "*** Begin Patch\n+x\n"})
     assert edit_line_counts("Edit", complete) is None
 
-
-# ── session fold ────────────────────────────────────────────────────
-
-
-def test_session_totals_sum_successful_edits() -> None:
-    calls = [
-        _tool("Write", {"content": "a\nb\n"}, at=0),
-        _tool("Edit", {"old_string": "a\n", "new_string": "z\n"}, at=1),
-    ]
-    from agentplay._core.ingestion.coding_agent.session_pure import _tool_calls
-
-    assert edit_line_totals(_tool_calls(calls)) == (3, 1)
-
-
-def test_failed_edit_changed_no_lines() -> None:
-    from agentplay._core.ingestion.coding_agent.session_pure import _tool_calls
-
-    calls = _tool_calls([_tool("Edit", {"old_string": "a\n", "new_string": "z\n"}, ok=False)])
-    assert edit_line_totals(calls) == (None, None)
-
-
-def test_session_with_no_edits_is_unmeasured() -> None:
-    from agentplay._core.ingestion.coding_agent.session_pure import _tool_calls
-
-    calls = _tool_calls([_tool("Read", {"file_path": "/a/b.py"})])
-    assert edit_line_totals(calls) == (None, None)
-
-
-# ── output keys ──────────────────────────────────────────────────────
-
-
-def test_keys_reach_the_wire_when_measured() -> None:
-    spans = [_tool("Write", {"content": "a\nb\nc\n"})]
-    out = session_derived_metrics(spans)
-    assert out["lines_added"] == 3
-    assert out["lines_removed"] == 0
-
-
-def test_keys_omitted_when_unmeasured() -> None:
-    """Omitted, not null-valued, so a consumer can show "unmeasured" instead of 0."""
-    out = session_derived_metrics([_tool("Read", {"file_path": "/a/b.py"})])
-    assert "lines_added" not in out
-    assert "lines_removed" not in out

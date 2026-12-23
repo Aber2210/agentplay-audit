@@ -17,8 +17,7 @@ Deliberately narrow, in the same spirit as `file_paths.py`: only the four tools
 whose input genuinely carries the changed text, and a strict `json.loads` rather
 than a regex. A payload that does not parse yields None (unknown), never 0 —
 persisting a fabricated 0 would launder an unmeasured session into a real-looking
-measurement, the same distinction `session_pure.interrupt_count_measured`
-documents.
+measurement.
 
 Per-agent coverage is NOT uniform, and the gap is deliberate rather than hidden.
 The local parsers do normalize every agent's edits into this tool taxonomy, so
@@ -191,9 +190,7 @@ def edit_line_counts(tool_name: object, input_value: object) -> tuple[int, int] 
     """
     # `str` check before set membership: `tool.name` is a span attribute, so a
     # malformed transcript can put a list or dict there, and `in` on an
-    # unhashable raises TypeError. `edit_line_totals` has no per-call guard, so
-    # one malformed tool would abort the whole session's counts instead of the
-    # documented None.
+    # unhashable raises TypeError instead of returning the documented None.
     if not isinstance(tool_name, str) or tool_name not in EDIT_LINE_TOOLS:
         return None
     if not isinstance(input_value, str) or not input_value:

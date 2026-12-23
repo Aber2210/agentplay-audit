@@ -85,7 +85,7 @@ never uploads session data, and the only network call is the optional signup in
 | `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
 | `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
 | `_core/` | Pure compute: `pricing.py` (rate card), `code_authorship.py`, `claude_edit_evidence.py`. |
-| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `session_pure.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
+| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
 | `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | Source adapter base and JSONL parsing helpers. |
 | `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py` | Local filesystem walkers for the agent transcript directories. |
 | `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py`, `claude_cost_summary.py`, and private helpers for Claude Code, Codex usage and Cursor stores. |
