@@ -42,18 +42,12 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
 )
 from agentplay._core.ingestion.coding_agent.spans import DiscoveredSession, SpanData
 
-from ._local_support import (
+from ._head_scan import (
     _COPILOT_CWD_SCAN_MAX_BYTES,
-    ManifestIdentity,
     _agent_detected,
     _branch_from_cc_head,
     _branch_from_copilot_head,
     _branch_metadata,
-    _carry_collision_mtimes,
-    _claude_code_subagent_files,
-    _codex_imported_thread_ids,
-    _codex_is_uncontinued_import,
-    _codex_ran_a_turn,  # noqa: F401
     _copilot_cwd_present,
     _copilot_has_conversation,
     _copilot_session_key,
@@ -71,25 +65,33 @@ from ._local_support import (
     _cwd_from_qoder_sidecar,
     _cwd_from_trae_head,
     _cwd_from_workbuddy_head,
-    _FileRef,
     _has_cursor_store_header,
-    _index_put,
     _is_metadata_only,
     _kiro_event_count,
-    _load_manifest_identity,
     _looks_like_zed_conversation,
+    _qoder_shape_confirmed,
+    _qoder_sidecar,
+    _zcode_head_has_session,
+    _zcode_session_id,
+)
+from ._local_support import (
+    ManifestIdentity,
+    _carry_collision_mtimes,
+    _claude_code_subagent_files,
+    _codex_imported_thread_ids,
+    _codex_is_uncontinued_import,
+    _codex_ran_a_turn,  # noqa: F401
+    _FileRef,
+    _index_put,
+    _load_manifest_identity,
     _os_error_reason,
     _project_from_cc_slug,
     _project_from_cwd,
-    _qoder_shape_confirmed,
-    _qoder_sidecar,
     _read_head,
     _ref_cache_key,
     _rglob_homes,
     _safe_session_component,
     _with_claude_code_subagents,
-    _zcode_head_has_session,
-    _zcode_session_id,
     codex_rollout_dirs,
 )
 
