@@ -7,12 +7,12 @@ import logging
 import pytest
 
 from agentplay import materialize
-from agentplay.materialize import AgentKind, HomeSpec
+from agentplay.materialize import AgentKind, HomeSpec, _common
 
 
 @pytest.fixture(autouse=True)
 def _fresh_warnings(monkeypatch):
-    monkeypatch.setattr(materialize, "_warned", set())
+    monkeypatch.setattr(_common, "_warned", set())
 
 
 def _warnings(caplog) -> list[str]:

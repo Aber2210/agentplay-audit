@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agentplay import builder as sm
 from agentplay import cli, materialize
-from agentplay.materialize import AgentKind, HomeSpec
+from agentplay.materialize import AgentKind, HomeSpec, _kiro, _opencode
 from agentplay.store import Store
 
 
@@ -43,7 +43,7 @@ def test_opencode_session_with_out_of_range_time_does_not_abort_discovery(tmp_pa
     )
     con.commit()
     con.close()
-    monkeypatch.setattr(materialize, "_opencode_synthesize", lambda _con, _sid: b"x\n")
+    monkeypatch.setattr(_opencode, "_opencode_synthesize", lambda _con, _sid: b"x\n")
 
     spec = HomeSpec(AgentKind.OPENCODE, home)
     sessions = list(materialize.find_opencode_candidates(spec, cache_root=tmp_path / "c"))
@@ -64,8 +64,8 @@ def test_kiro_cache_survives_a_failed_rewrite(tmp_path, monkeypatch):
     cached.write_bytes(b"OLD\n")
     os.utime(cached, (1_000_000, 1_000_000))  # older than messages.jsonl: forces a rewrite
 
-    monkeypatch.setattr(materialize, "_kiro_synthesize", lambda *_a: b"NEW CONTENT\n")
-    real_write = materialize._write_bytes_private
+    monkeypatch.setattr(_kiro, "_kiro_synthesize", lambda *_a: b"NEW CONTENT\n")
+    real_write = _kiro._write_bytes_private
 
     def torn_write(path, data):
         # The write seam moved to a 0600 open (see `_write_bytes_private`), so
@@ -76,7 +76,7 @@ def test_kiro_cache_survives_a_failed_rewrite(tmp_path, monkeypatch):
             raise OSError("disk full")
         return real_write(path, data)
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", torn_write)
+    monkeypatch.setattr(_kiro, "_write_bytes_private", torn_write)
     list(materialize.find_kiro_candidates(HomeSpec(AgentKind.KIRO, home), cache_root=cache))
 
     assert cached.read_bytes() == b"OLD\n"
@@ -110,7 +110,7 @@ def test_opencode_cache_digest_avoids_rereading_unchanged_transcripts(tmp_path, 
     con.commit()
     con.close()
     payload = b'{"m":1}\n'
-    monkeypatch.setattr(materialize, "_opencode_synthesize", lambda _con, _sid: payload)
+    monkeypatch.setattr(_opencode, "_opencode_synthesize", lambda _con, _sid: payload)
     spec = HomeSpec(AgentKind.OPENCODE, home)
     cache = tmp_path / "c"
 

@@ -246,7 +246,7 @@ def materialize_all(homes: Homes, agents: set[str]) -> dict[str, int]:
             if h.is_dir():
                 jobs.append(("cursor", lambda h=h: materialize.find_cursor_store_candidates(
                     materialize.HomeSpec(kind=kinds.CURSOR, path=h))))
-        if materialize._default_state_db_path().is_file():  # noqa: SLF001
+        if materialize.default_state_db_path().is_file():
             jobs.append(("cursor", materialize.find_cursor_composer_candidates))
     if "trae" in agents:
         for h in homes.trae:

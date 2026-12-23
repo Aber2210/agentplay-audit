@@ -91,7 +91,7 @@ def _session_context_path_attrs(header: dict) -> dict:
     / tracked-repo roots — but none of that is a tool call, so none of it reaches
     the tool spans that repo attribution normally reads. Materialization collects
     those paths into the header's ``contextFiles``
-    (``agentplay.materialize._cursor_composer_context_paths``); this
+    (``agentplay.materialize._cursor_composer._cursor_composer_context_paths``); this
     forwards them so they can be leaf-matched against known repos.
 
     Absent, not empty, when nothing was found - an older materialization omits

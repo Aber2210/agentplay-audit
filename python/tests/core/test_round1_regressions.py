@@ -19,6 +19,7 @@ import pytest
 from agentplay import builder, cli, materialize
 from agentplay._core.ingestion.coding_agent._sources.local.source import LocalSource
 from agentplay._core.ingestion.coding_agent.spans import SpanData
+from agentplay.materialize import _trae
 
 T0 = datetime(2026, 10, 20, 7, 0, 0, tzinfo=UTC)
 
@@ -259,14 +260,14 @@ def test_trae_warm_cache_does_not_decode_the_database(tmp_path, monkeypatch):
     con.close()
 
     reads = 0
-    real = materialize._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob  # noqa: SLF001
 
     def counting(path):  # noqa: ANN001
         nonlocal reads
         reads += 1
         return real(path)
 
-    monkeypatch.setattr(materialize, "_trae_read_blob", counting)
+    monkeypatch.setattr(_trae, "_trae_read_blob", counting)
     spec = materialize.HomeSpec(kind=materialize.AgentKind.TRAE, path=home)
     cache = tmp_path / "cache"
 
@@ -412,14 +413,14 @@ def test_trae_empty_workspace_is_never_redecoded(tmp_path, monkeypatch):
     """A workspace that never opened the agent panel used to be decoded every run."""
     home = _trae_home(tmp_path, with_session=False)
     reads = 0
-    real = materialize._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob  # noqa: SLF001
 
     def counting(path):  # noqa: ANN001
         nonlocal reads
         reads += 1
         return real(path)
 
-    monkeypatch.setattr(materialize, "_trae_read_blob", counting)
+    monkeypatch.setattr(_trae, "_trae_read_blob", counting)
     spec = materialize.HomeSpec(kind=materialize.AgentKind.TRAE, path=home)
     cache = tmp_path / "cache"
 
@@ -535,7 +536,7 @@ def test_trae_unreadable_db_is_not_stamped(tmp_path, monkeypatch):
         reads += 1
         return None
 
-    monkeypatch.setattr(materialize, "_trae_read_blob", broken)
+    monkeypatch.setattr(_trae, "_trae_read_blob", broken)
 
     assert list(materialize.find_trae_candidates(spec, cache_root=cache)) == []
     assert list(materialize.find_trae_candidates(spec, cache_root=cache)) == []
@@ -549,7 +550,7 @@ def test_trae_stale_cache_file_does_not_defeat_the_warm_cache(tmp_path, monkeypa
     spec = materialize.HomeSpec(kind=materialize.AgentKind.TRAE, path=home)
     cache = tmp_path / "cache"
     reads = 0
-    real = materialize._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob  # noqa: SLF001
 
     def counting(path):  # noqa: ANN001
         nonlocal reads
@@ -561,7 +562,7 @@ def test_trae_stale_cache_file_does_not_defeat_the_warm_cache(tmp_path, monkeypa
 
     orphan = first[0].abs_path.with_name("orphan.jsonl")
     orphan.write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(materialize, "_trae_read_blob", counting)
+    monkeypatch.setattr(_trae, "_trae_read_blob", counting)
 
     second = list(materialize.find_trae_candidates(spec, cache_root=cache))
     assert len(second) == 1
@@ -578,7 +579,7 @@ def test_trae_failed_write_is_not_stamped(tmp_path, monkeypatch):
     def no_write(path, data):  # noqa: ANN001, ARG001
         return None
 
-    monkeypatch.setattr(materialize, "_write_private", no_write)
+    monkeypatch.setattr(_trae, "_write_private", no_write)
 
     assert list(materialize.find_trae_candidates(spec, cache_root=cache)) == []
     assert not list(cache.rglob(".stamp"))

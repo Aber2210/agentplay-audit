@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T20:08:21+08:00",
+  "updated_at": "2026-12-23T20:16:56+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T20:08:21+08:00",
+    "reviewed_at": "2026-12-23T20:16:56+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-015"
+    "last_checkpoint": "CP-016"
   },
   "tasks": [
     {
@@ -308,6 +308,33 @@
         "local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate"
       ],
       "notes": "session_pure 仅被 4 个测试文件引用、生产代码无引用；同时清理 edit_lines/copilot 文档中失效引用与 layout.md。"
+    },
+    {
+      "id": "REF-3",
+      "title": "去重 parser helper（tool span 骨架与文件路径归一化）",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_common.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/antigravity.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/kiro.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/workbuddy.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/zcode.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/trae.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/opencode.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot_vscode.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_cursor_store_tools.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_agent_transcript.py",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_store.py",
+        "python/tests/core/test_cursor_skill_detection.py",
+        "python/tests/core/test_tool_taxonomy.py"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51328529907 -> success (ubuntu + windows)",
+        "local: tests/core -> 582 passed; builder/robustness/parser subset -> 254 passed, 1 skipped; ruff -> All checks passed"
+      ],
+      "notes": "_common.make_tool_span 统一所有 tool span 的属性/截断/编辑证据骨架；_common.normalize_file_path_arg 统一 8 处路径别名归一化（各 parser 只声明键顺序）；移除 cursor_store 对 _cursor_store_tools 私名的再导出，测试改为直接引用所属子模块。"
     }
   ],
   "decisions": [
@@ -401,6 +428,11 @@
     {
       "at": "2026-12-23T20:50:00+08:00",
       "command": "gh run view 51325989384 (REF-1 commit c53792a)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
+    },
+    {
+      "at": "2026-12-23T21:10:00+08:00",
+      "command": "gh run view 51328529907 (REF-3 commit a1fc4fe)",
       "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
@@ -516,6 +548,13 @@
       "stage": "T5-refactor",
       "title": "REF-1 删除测试专用 session_pure 模块（GHA 通过）并推进 REF-3 parser helper 去重",
       "strategy_review": "策略仍适用：逐项拆分 DEFER-1，每项推送后以 GitHub Actions 结果为准再更新台账与 checkpoint；REF-1 已由 CI 51325989384 验证通过，REF-3 本地定向测试通过待下一轮 CI 验证。"
+    },
+    {
+      "id": "CP-016",
+      "at": "2026-12-23T20:16:56+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-3 parser helper 去重（GHA 通过）并推进 REF-4 materialize 清理",
+      "strategy_review": "策略仍适用：REF-3 已由 CI 51328529907 验证通过；REF-4 已移除 materialize 门面的私有再导出与 _hook 动态查找，测试改为直连子模块并本地通过 109 项，待下一轮 GitHub Actions 验证。"
     }
   ]
 }

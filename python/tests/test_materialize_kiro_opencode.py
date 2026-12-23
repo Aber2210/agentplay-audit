@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from agentplay import materialize
-from agentplay.materialize import AgentKind, HomeSpec, _opencode
+from agentplay.materialize import AgentKind, HomeSpec, _common, _kiro, _opencode
 
 
 @pytest.fixture(autouse=True)
 def _fresh_warnings(monkeypatch):
-    monkeypatch.setattr(materialize, "_warned", set())
+    monkeypatch.setattr(_common, "_warned", set())
 
 
 # ------------------------------------------------------------------ Kiro
@@ -130,8 +130,8 @@ def test_kiro_cache_is_reused_until_a_sub_execution_changes(tmp_path, monkeypatc
     def boom(*_args, **_kwargs):
         raise AssertionError("fresh cache must not re-synthesize")
 
-    original = materialize._kiro_synthesize
-    monkeypatch.setattr(materialize, "_kiro_synthesize", boom)
+    original = _kiro._kiro_synthesize
+    monkeypatch.setattr(_kiro, "_kiro_synthesize", boom)
     (again,) = list(materialize.find_kiro_candidates(spec, cache_root=cache))
     assert again.abs_path == cached
 
@@ -146,7 +146,7 @@ def test_kiro_cache_is_reused_until_a_sub_execution_changes(tmp_path, monkeypatc
     )
     future = max(time.time(), cached.stat().st_mtime) + 5
     os.utime(sub_file, (future, future))
-    monkeypatch.setattr(materialize, "_kiro_synthesize", original)
+    monkeypatch.setattr(_kiro, "_kiro_synthesize", original)
     (rebuilt,) = list(materialize.find_kiro_candidates(spec, cache_root=cache))
     payloads = [line["payload"]["type"] for line in map(json.loads, rebuilt.abs_path.read_text(encoding="utf-8").splitlines()[1:])]
     assert payloads == ["user", "turn_end", "sub-1", "sub-2"]
@@ -154,30 +154,30 @@ def test_kiro_cache_is_reused_until_a_sub_execution_changes(tmp_path, monkeypatc
 
 def test_kiro_helpers_edge_cases(tmp_path):
     repo = tmp_path / "repo"
-    assert materialize._kiro_cwd({"workspacePaths": [str(repo)]}) == repo
-    assert materialize._kiro_cwd({"workspacePaths": []}) is None
-    assert materialize._kiro_cwd({"workspacePaths": "not a list"}) is None
-    assert materialize._kiro_cwd({"workspacePaths": [None]}) is None
-    assert materialize._kiro_cwd({"workspacePaths": ["   "]}) is None
-    assert materialize._kiro_cwd({}) is None
+    assert _kiro._kiro_cwd({"workspacePaths": [str(repo)]}) == repo
+    assert _kiro._kiro_cwd({"workspacePaths": []}) is None
+    assert _kiro._kiro_cwd({"workspacePaths": "not a list"}) is None
+    assert _kiro._kiro_cwd({"workspacePaths": [None]}) is None
+    assert _kiro._kiro_cwd({"workspacePaths": ["   "]}) is None
+    assert _kiro._kiro_cwd({}) is None
 
     session_dir = tmp_path / "session"
     session_dir.mkdir()
-    assert materialize._kiro_source_mtime(100.0, session_dir) == 100.0
+    assert _kiro._kiro_source_mtime(100.0, session_dir) == 100.0
     sub_dir = session_dir / "sub-executions"
     sub_dir.mkdir()
     (sub_dir / "ignore.txt").write_text("x", encoding="utf-8")
-    assert materialize._kiro_source_mtime(100.0, session_dir) == 100.0
+    assert _kiro._kiro_source_mtime(100.0, session_dir) == 100.0
     sub = sub_dir / "newer.jsonl"
     sub.write_text("{}\n", encoding="utf-8")
     os.utime(sub, (250.0, 250.0))
-    assert materialize._kiro_source_mtime(100.0, session_dir) == 250.0
+    assert _kiro._kiro_source_mtime(100.0, session_dir) == 250.0
 
     missing = tmp_path / "missing.jsonl"
-    assert materialize._kiro_read_events(missing) == []
+    assert _kiro._kiro_read_events(missing) == []
     broken = tmp_path / "broken.jsonl"
     broken.write_bytes(b"\xff\xfe\n" + json.dumps({"ok": True}).encode() + b"\n")
-    assert materialize._kiro_read_events(broken) == [{"ok": True}]
+    assert _kiro._kiro_read_events(broken) == [{"ok": True}]
 
 
 def test_kiro_skips_unusable_sessions_and_unsafe_ids(tmp_path, caplog):
@@ -234,7 +234,7 @@ def test_kiro_write_failure_skips_only_that_session(tmp_path, monkeypatch, caplo
     def fail(_path, _data):
         raise OSError("disk full")
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", fail)
+    monkeypatch.setattr(_kiro, "_write_bytes_private", fail)
     sessions = list(materialize.find_kiro_candidates(HomeSpec(AgentKind.KIRO, home), cache_root=tmp_path / "cache"))
     assert sessions == []
     assert "kiro materialize failed" in caplog.text
@@ -269,15 +269,15 @@ def _make_opencode_db(
 
 
 def test_opencode_json_and_db_selection(tmp_path):
-    assert materialize._opencode_json('{"a": 1}') == {"a": 1}
-    assert materialize._opencode_json("[1, 2]") == {"value": [1, 2]}
-    assert materialize._opencode_json("null") == {"value": None}
-    assert materialize._opencode_json(None) == {}
-    assert materialize._opencode_json("{") == {}
+    assert _opencode._opencode_json('{"a": 1}') == {"a": 1}
+    assert _opencode._opencode_json("[1, 2]") == {"value": [1, 2]}
+    assert _opencode._opencode_json("null") == {"value": None}
+    assert _opencode._opencode_json(None) == {}
+    assert _opencode._opencode_json("{") == {}
 
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert materialize._opencode_db(empty) is None
+    assert _opencode._opencode_db(empty) is None
 
     named = tmp_path / "named"
     named.mkdir()
@@ -285,10 +285,10 @@ def test_opencode_json_and_db_selection(tmp_path):
     beta = named / "opencode-beta.db"
     alpha.write_bytes(b"")
     beta.write_bytes(b"")
-    assert materialize._opencode_db(named) == alpha
+    assert _opencode._opencode_db(named) == alpha
     plain = named / "opencode.db"
     plain.write_bytes(b"")
-    assert materialize._opencode_db(named) == plain
+    assert _opencode._opencode_db(named) == plain
 
 
 def test_opencode_synthesizes_sessions_and_sanitizes_paths(tmp_path):
@@ -356,15 +356,15 @@ def test_opencode_verifies_cache_with_digest_and_rewrites_changed_bytes(tmp_path
     assert abs(cached.stat().st_mtime - updated / 1000) <= 1
 
     # Unchanged bytes with a matching digest: no write at all on the second run.
-    original_write = materialize._write_bytes_private
+    original_write = _opencode._write_bytes_private
 
     def explode(*_args, **_kwargs):
         raise AssertionError("verified cache must not be rewritten")
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", explode)
+    monkeypatch.setattr(_opencode, "_write_bytes_private", explode)
     (again,) = list(materialize.find_opencode_candidates(spec, cache_root=cache))
     assert again.abs_path == cached
-    monkeypatch.setattr(materialize, "_write_bytes_private", original_write)
+    monkeypatch.setattr(_opencode, "_write_bytes_private", original_write)
 
     # A corrupted cache file (same size, new mtime) fails verification and is restored.
     cached.write_bytes(b"x" * cached.stat().st_size)
@@ -477,7 +477,7 @@ def test_opencode_write_failure_skips_the_session(tmp_path, monkeypatch, caplog)
     def fail(_path, _data):
         raise OSError("read-only cache")
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", fail)
+    monkeypatch.setattr(_opencode, "_write_bytes_private", fail)
     sessions = list(materialize.find_opencode_candidates(HomeSpec(AgentKind.OPENCODE, home), cache_root=tmp_path / "c"))
     assert sessions == []
     assert "opencode materialize failed" in caplog.text

@@ -13,8 +13,8 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
-    _hook,
     _safe_component,
+    _write_bytes_private,
     cache_root,
     logger,
 )
@@ -184,7 +184,7 @@ def find_kiro_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
             with contextlib.suppress(OSError):
                 fresh = abs_path.stat().st_mtime >= source_mtime
             if not fresh:
-                data = _hook("_kiro_synthesize")(session_meta, messages_path, session_dir)
+                data = _kiro_synthesize(session_meta, messages_path, session_dir)
                 if data is None:
                     continue
                 # Atomic: freshness is judged by mtime, so a torn write would
@@ -192,7 +192,7 @@ def find_kiro_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
                 tmp_path = abs_path.with_name(abs_path.name + ".tmp")
                 try:
                     abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    _hook("_write_bytes_private")(tmp_path, data)
+                    _write_bytes_private(tmp_path, data)
                     os.replace(tmp_path, abs_path)
                 except OSError as exc:
                     logger.debug("kiro materialize failed %s: %s", abs_path, exc)

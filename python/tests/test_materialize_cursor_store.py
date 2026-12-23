@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 from agentplay import materialize
-from agentplay.materialize import AgentKind, HomeSpec
+from agentplay.materialize import AgentKind, HomeSpec, _common, _cursor_store
 
 
 @pytest.fixture(autouse=True)
 def _fresh_warnings(monkeypatch):
-    monkeypatch.setattr(materialize, "_warned", set())
+    monkeypatch.setattr(_common, "_warned", set())
 
 
 # ------------------------------------------------------------------ helpers
@@ -125,7 +125,7 @@ def _read_lines(path: Path) -> list[dict]:
 
 
 def test_read_varint_and_parse_protobuf_wire_types():
-    assert materialize._cursor_read_varint(_varint(300), 0) == (300, 2)
+    assert _cursor_store._cursor_read_varint(_varint(300), 0) == (300, 2)
     payload = (
         _f_varint(1, 150)
         + _varint((2 << 3) | 1)
@@ -134,7 +134,7 @@ def test_read_varint_and_parse_protobuf_wire_types():
         + _varint((4 << 3) | 5)
         + b"\x01\x02\x03\x04"
     )
-    assert materialize._cursor_parse_protobuf(payload) == [
+    assert _cursor_store._cursor_parse_protobuf(payload) == [
         (1, 0, 150),
         (2, 1, b"\x01\x02\x03\x04\x05\x06\x07\x08"),
         (3, 2, b"abc"),
@@ -144,32 +144,32 @@ def test_read_varint_and_parse_protobuf_wire_types():
 
 def test_parse_protobuf_stops_cleanly_on_malformed_input():
     # Unknown wire type (group start): stop, keep what parsed before it.
-    assert materialize._cursor_parse_protobuf(_f_varint(1, 7) + _varint((3 << 3) | 3)) == [
+    assert _cursor_store._cursor_parse_protobuf(_f_varint(1, 7) + _varint((3 << 3) | 3)) == [
         (1, 0, 7)
     ]
     # Truncated varint at end of buffer.
-    assert materialize._cursor_parse_protobuf(b"\x80") == []
+    assert _cursor_store._cursor_parse_protobuf(b"\x80") == []
     # Length-delimited field whose length runs past the buffer.
     truncated = _varint((1 << 3) | 2) + _varint(10) + b"ab"
-    assert materialize._cursor_parse_protobuf(truncated) == []
+    assert _cursor_store._cursor_parse_protobuf(truncated) == []
 
 
 def test_decode_meta_accepts_hex_text_or_bytes():
     doc = {"agentId": "a1", "name": "n"}
     hexed = json.dumps(doc).encode().hex()
-    assert materialize._cursor_decode_meta(hexed) == doc
-    assert materialize._cursor_decode_meta(f"  {hexed}  ".encode()) == doc
-    assert materialize._cursor_decode_meta("not-hex") is None
-    assert materialize._cursor_decode_meta(json.dumps([1, 2]).encode().hex()) is None
-    assert materialize._cursor_decode_meta(123) is None
+    assert _cursor_store._cursor_decode_meta(hexed) == doc
+    assert _cursor_store._cursor_decode_meta(f"  {hexed}  ".encode()) == doc
+    assert _cursor_store._cursor_decode_meta("not-hex") is None
+    assert _cursor_store._cursor_decode_meta(json.dumps([1, 2]).encode().hex()) is None
+    assert _cursor_store._cursor_decode_meta(123) is None
 
 
 def test_utf8_and_uri_to_path():
-    assert materialize._cursor_utf8(b"ok") == "ok"
-    assert materialize._cursor_utf8(b"\xff") is None
-    assert materialize._cursor_uri_to_path("file:///Users/a%20b/proj") == "/Users/a b/proj"
-    assert materialize._cursor_uri_to_path("https://example.com/x") is None
-    assert materialize._cursor_uri_to_path("file:") is None
+    assert _cursor_store._cursor_utf8(b"ok") == "ok"
+    assert _cursor_store._cursor_utf8(b"\xff") is None
+    assert _cursor_store._cursor_uri_to_path("file:///Users/a%20b/proj") == "/Users/a b/proj"
+    assert _cursor_store._cursor_uri_to_path("https://example.com/x") is None
+    assert _cursor_store._cursor_uri_to_path("file:") is None
 
 
 def test_last_message_model_prefers_the_last_message_or_part():
@@ -187,9 +187,9 @@ def test_last_message_model_prefers_the_last_message_or_part():
         },
         {"content": "not-a-list"},
     ]
-    assert materialize._cursor_last_message_model(messages) == "m2"
-    assert materialize._cursor_last_message_model([]) is None
-    assert materialize._cursor_last_message_model([{"providerOptions": None}]) is None
+    assert _cursor_store._cursor_last_message_model(messages) == "m2"
+    assert _cursor_store._cursor_last_message_model([]) is None
+    assert _cursor_store._cursor_last_message_model([{"providerOptions": None}]) is None
 
 
 # ------------------------------------------------------------ end to end
@@ -358,7 +358,7 @@ def test_unusable_meta_skips_the_database(tmp_path, raw_meta):
         children=[{"role": "user", "content": "hi"}],
         insert_meta=raw_meta is not None,
     )
-    assert materialize._cursor_read_store_db(db) is None
+    assert _cursor_store._cursor_read_store_db(db) is None
 
 
 def test_corrupt_child_blobs_are_skipped_without_losing_the_rest(tmp_path):
@@ -382,7 +382,7 @@ def test_corrupt_child_blobs_are_skipped_without_losing_the_rest(tmp_path):
         },
     )
 
-    result = materialize._cursor_read_store_db(db)
+    result = _cursor_store._cursor_read_store_db(db)
     assert result is not None
     header, messages = result
     assert header["agentId"] == "a1"
@@ -402,14 +402,14 @@ def test_corrupt_root_protobuf_keeps_the_children_parsed_before_it(tmp_path):
         extra_blobs={digest.hex(): good_raw},
     )
 
-    header, messages = materialize._cursor_read_store_db(db)
+    header, messages = _cursor_store._cursor_read_store_db(db)
     assert header["agentId"] == "a1"
     assert messages == [good]
 
 
 def test_missing_database_and_os_errors_are_handled(tmp_path, monkeypatch, caplog):
     spec = HomeSpec(AgentKind.CURSOR, tmp_path / "cursor_home")
-    assert materialize._cursor_read_store_db(tmp_path / "nope.db") is None
+    assert _cursor_store._cursor_read_store_db(tmp_path / "nope.db") is None
 
     db = tmp_path / "cursor_home" / "chats" / "ws" / "s" / "store.db"
     _make_store_db(
@@ -439,13 +439,13 @@ def test_unchanged_cache_is_not_rewritten_and_new_bytes_are_written(tmp_path, mo
     spec = HomeSpec(AgentKind.CURSOR, tmp_path / "cursor_home")
     cache = tmp_path / "c"
     writes: list[Path] = []
-    real_write = materialize._write_bytes_private
+    real_write = _cursor_store._write_bytes_private
 
     def counting(path, data):
         writes.append(path)
         real_write(path, data)
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", counting)
+    monkeypatch.setattr(_cursor_store, "_write_bytes_private", counting)
 
     first = list(materialize.find_cursor_store_candidates(spec, cache_root=cache))
     assert len(first) == 1

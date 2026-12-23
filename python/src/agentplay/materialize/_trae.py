@@ -17,10 +17,10 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
-    _hook,
     _read_stamp,
     _safe_component,
     _warn_unreadable_db,
+    _write_private,
     _write_stamp,
     cache_root,
     logger,
@@ -296,7 +296,7 @@ def find_trae_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
                     )
                 continue
 
-        sessions = _hook("_trae_read_blob")(db_path)
+        sessions = _trae_read_blob(db_path)
         if sessions is None:
             # Unreadable (locked, hot, or a shape we do not recognise) is not
             # the same as "this workspace has no sessions". Stamping it would
@@ -316,7 +316,7 @@ def find_trae_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
                 data = _trae_synthesize(session, workspace_path)
                 if data is None:
                     continue
-                _hook("_write_private")(abs_path, data)
+                _write_private(abs_path, data)
                 # `_write_private` swallows its own errors, and a previous
                 # copy of the file is still there when it does: "a file
                 # exists" proves nothing. The bytes are deterministic for a

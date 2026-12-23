@@ -15,11 +15,11 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
-    _hook,
     _pin_cache_mtime,
     _safe_component,
     _sqlite_ro_uri,
     _warn_unreadable_db,
+    _write_bytes_private,
     _write_digest,
     cache_root,
     logger,
@@ -124,7 +124,7 @@ def find_opencode_candidates(
             # A schema mismatch (missing message/part table) raises sqlite3.Error mid-generator;
             # contain it per-session so one bad db doesn't abort the whole run.
             try:
-                data = _hook("_opencode_synthesize")(con, s["id"])
+                data = _opencode_synthesize(con, s["id"])
             except sqlite3.Error as exc:
                 logger.debug("opencode synthesize failed for session %s: %s", s["id"], exc)
                 continue
@@ -181,7 +181,7 @@ def find_opencode_candidates(
                 if not unchanged:
                     abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     tmp_path = abs_path.with_name(abs_path.name + ".tmp")
-                    _hook("_write_bytes_private")(tmp_path, data)
+                    _write_bytes_private(tmp_path, data)
                     os.replace(tmp_path, abs_path)
             except OSError as exc:
                 logger.debug("opencode materialize failed %s: %s", abs_path, exc)

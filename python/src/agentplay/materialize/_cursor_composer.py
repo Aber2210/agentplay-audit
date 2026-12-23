@@ -16,17 +16,17 @@ from pathlib import Path
 from ._common import (
     AgentKind,
     Session,
-    _hook,
     _pin_cache_mtime,
     _safe_component,
     _warn_unreadable_db,
+    _write_bytes_private,
     cache_root,
     logger,
 )
 from ._cursor_store import _cursor_last_message_model, _cursor_uri_to_path
 
 
-def _default_state_db_path() -> Path:
+def default_state_db_path() -> Path:
     """Cursor's global ``state.vscdb`` for the current OS."""
     home = Path.home()
     if sys.platform == "darwin":
@@ -51,7 +51,7 @@ _CURSOR_COMPOSER_HOME_LABEL = "cursor-ide"
 
 def _default_cursor_state_db() -> Path:
     """Cursor's global ``state.vscdb``."""
-    return _default_state_db_path()
+    return default_state_db_path()
 
 
 def _cursor_composer_cwd(composer: dict) -> str | None:
@@ -537,7 +537,7 @@ def find_cursor_composer_candidates(
                 # Atomic: unchanged files are never rewritten, so a .jsonl
                 # truncated by a crash mid-write would otherwise be permanent.
                 tmp_path = abs_path.with_name(abs_path.name + ".tmp")
-                _hook("_write_bytes_private")(tmp_path, data)
+                _write_bytes_private(tmp_path, data)
                 os.replace(tmp_path, abs_path)
             except OSError as exc:
                 logger.debug("cursor_composer materialize failed %s: %s", abs_path, exc)

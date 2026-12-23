@@ -16,10 +16,10 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
-    _hook,
     _pin_cache_mtime,
     _safe_component,
     _warn_unreadable_db,
+    _write_bytes_private,
     cache_root,
     logger,
 )
@@ -349,7 +349,7 @@ def find_cursor_store_candidates(
                 # above, a .jsonl truncated by a crash mid-write would never be
                 # rewritten.
                 tmp_path = abs_path.with_name(abs_path.name + ".tmp")
-                _hook("_write_bytes_private")(tmp_path, data)
+                _write_bytes_private(tmp_path, data)
                 os.replace(tmp_path, abs_path)
             # Stamp with the STORE's own activity time, not "now" — and do it
             # whether or not we just wrote.

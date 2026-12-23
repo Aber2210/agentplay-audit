@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T20:08:21+08:00`
+- 更新时间：`2026-12-23T20:16:56+08:00`
 - 当前阶段：`T5-refactor`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-015`
+- 最新 checkpoint：`CP-016`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T20:08:21+08:00`
+- 上次回顾时间：`2026-12-23T20:16:56+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -32,6 +32,7 @@
 | PY-8 | P2 | done | 修复 Store.index 读盘与磁盘戳捕获之间的并发竞态 | - python/src/agentplay/store.py:158-190<br>- python/tests/test_robustness.py<br>- python/tests/test_store_processes.py | - pytest tests/test_store_processes.py 连续 5 次 -> 5/5 passed<br>- pytest test_tpir_2026_11_12 + b2..b7 regressions -> 50 passed<br>- pytest tests/test_robustness.py -k index_stamp -> 1 passed<br>- 全量 pytest -> 1195 passed, 1 skipped |
 | DEFER-1 | P3 | deferred | 大范围重构：删除测试专用模块、合并双解析器、去重 parser helper、拆分巨型文件 | - | 已拆分为 REF-1..REF-5 逐项推进（REF-1 完成，REF-2 合并 Claude 双解析器/REF-3 parser helper 去重/REF-4 materialize 私有再导出与 _hook/REF-5 巨型文件拆分）；其余项仍保留为独立重构节点。 |
 | REF-1 | P3 | done | 删除测试专用模块 session_pure 及其测试 | - deleted: python/src/agentplay/_core/ingestion/coding_agent/session_pure.py<br>- deleted: python/tests/core/test_codex_cost_events.py<br>- deleted: python/tests/core/test_codex_total_only.py<br>- deleted: python/tests/core/test_null_safe_token_coercion.py<br>- python/tests/core/test_edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/edit_lines.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- docs/layout.md | - GitHub Actions ci run 51325989384 -> success (ubuntu + windows)<br>- local: ruff check src tests -> All checks passed; coverage 82% >= 77% gate |
+| REF-3 | P3 | done | 去重 parser helper（tool span 骨架与文件路径归一化） | - python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_common.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/antigravity.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/kiro.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/workbuddy.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/zcode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/trae.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/opencode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/copilot_vscode.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/_cursor_store_tools.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_agent_transcript.py<br>- python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/cursor_store.py<br>- python/tests/core/test_cursor_skill_detection.py<br>- python/tests/core/test_tool_taxonomy.py | - GitHub Actions ci run 51328529907 -> success (ubuntu + windows)<br>- local: tests/core -> 582 passed; builder/robustness/parser subset -> 254 passed, 1 skipped; ruff -> All checks passed |
 
 ## 关键决策
 
@@ -57,6 +58,7 @@
 - 2026-12-23T19:42:00+08:00 `python scripts/benchmark.py --check && python scripts/check_clean.py --strict` → benchmark gate ok（claude 0.295s <= 3.600s，codex 0.254s <= 4.502s）；check_clean clean
 - 2026-12-23T20:25:00+08:00 `gh run view 51324328744 (batch 1 commit 32d22cf)` → GitHub Actions ci success：lint + test + build (ubuntu)、lint + test (windows) 均通过
 - 2026-12-23T20:50:00+08:00 `gh run view 51325989384 (REF-1 commit c53792a)` → GitHub Actions ci success：ubuntu + windows 均通过
+- 2026-12-23T21:10:00+08:00 `gh run view 51328529907 (REF-3 commit a1fc4fe)` → GitHub Actions ci success：ubuntu + windows 均通过
 
 ## Checkpoint 历史
 
@@ -139,3 +141,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：策略仍适用：逐项拆分 DEFER-1，每项推送后以 GitHub Actions 结果为准再更新台账与 checkpoint；REF-1 已由 CI 51325989384 验证通过，REF-3 本地定向测试通过待下一轮 CI 验证。
+
+### CP-016 · 2026-12-23T20:16:56+08:00 · REF-3 parser helper 去重（GHA 通过）并推进 REF-4 materialize 清理
+
+- 阶段：`T5-refactor`
+- 上下文策略回顾：策略仍适用：REF-3 已由 CI 51328529907 验证通过；REF-4 已移除 materialize 门面的私有再导出与 _hook 动态查找，测试改为直连子模块并本地通过 109 项，待下一轮 GitHub Actions 验证。

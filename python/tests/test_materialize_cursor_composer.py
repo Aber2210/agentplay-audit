@@ -13,11 +13,12 @@ from pathlib import Path
 import pytest
 
 from agentplay import materialize
+from agentplay.materialize import _common, _cursor_composer
 
 
 @pytest.fixture(autouse=True)
 def _fresh_warnings(monkeypatch):
-    monkeypatch.setattr(materialize, "_warned", set())
+    monkeypatch.setattr(_common, "_warned", set())
 
 
 # ------------------------------------------------------------------ helpers
@@ -261,13 +262,13 @@ def test_composer_unchanged_cache_is_not_rewritten(tmp_path, monkeypatch):
     db = _composer_db(tmp_path, rows)
     cache = tmp_path / "c"
     writes: list[Path] = []
-    real_write = materialize._write_bytes_private
+    real_write = _cursor_composer._write_bytes_private
 
     def counting(path, data):
         writes.append(path)
         real_write(path, data)
 
-    monkeypatch.setattr(materialize, "_write_bytes_private", counting)
+    monkeypatch.setattr(_cursor_composer, "_write_bytes_private", counting)
 
     first = list(materialize.find_cursor_composer_candidates(state_db=db, cache_root=cache))
     assert len(first) == 1
@@ -300,7 +301,7 @@ def test_composer_unchanged_cache_is_not_rewritten(tmp_path, monkeypatch):
 
 def test_missing_empty_and_tableless_databases_yield_nothing(tmp_path, caplog):
     caplog.set_level(logging.DEBUG, logger="agentplay.materialize")
-    assert materialize._cursor_read_composers(tmp_path / "missing.vscdb") == []
+    assert _cursor_composer._cursor_read_composers(tmp_path / "missing.vscdb") == []
     assert list(
         materialize.find_cursor_composer_candidates(
             state_db=tmp_path / "missing.vscdb", cache_root=tmp_path / "c"
@@ -345,7 +346,7 @@ def test_unreadable_composer_database_warns_once(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(sqlite3, "connect", always_fail)
     for _ in range(2):
-        assert materialize._cursor_read_composers(db) == []
+        assert _cursor_composer._cursor_read_composers(db) == []
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1
@@ -485,10 +486,10 @@ def test_last_activity_ms_prefers_newest_bubble_then_record_fields():
         {"createdAt": ""},
         {},
     ]
-    assert materialize._cursor_composer_last_activity_ms({}, bubbles) == 1_700_000_100_000
+    assert _cursor_composer._cursor_composer_last_activity_ms({}, bubbles) == 1_700_000_100_000
 
     assert (
-        materialize._cursor_composer_last_activity_ms(
+        _cursor_composer._cursor_composer_last_activity_ms(
             {
                 "lastUpdatedAt": 111,
                 "conversationCheckpointLastUpdatedAt": 222,
@@ -499,22 +500,22 @@ def test_last_activity_ms_prefers_newest_bubble_then_record_fields():
         == 111
     )
     assert (
-        materialize._cursor_composer_last_activity_ms(
+        _cursor_composer._cursor_composer_last_activity_ms(
             {"conversationCheckpointLastUpdatedAt": 222, "createdAt": 333}, []
         )
         == 222
     )
-    assert materialize._cursor_composer_last_activity_ms({"createdAt": 333}, []) == 333
+    assert _cursor_composer._cursor_composer_last_activity_ms({"createdAt": 333}, []) == 333
     assert (
-        materialize._cursor_composer_last_activity_ms(
+        _cursor_composer._cursor_composer_last_activity_ms(
             {"lastUpdatedAt": 0, "conversationCheckpointLastUpdatedAt": -5, "createdAt": "333"}, []
         )
         is None
     )
-    assert materialize._cursor_composer_last_activity_ms({}, []) is None
+    assert _cursor_composer._cursor_composer_last_activity_ms({}, []) is None
     # A genuine epoch-zero bubble wins over any record timestamp.
     assert (
-        materialize._cursor_composer_last_activity_ms(
+        _cursor_composer._cursor_composer_last_activity_ms(
             {"createdAt": 123}, [{"createdAt": "1970-01-01T00:00:00Z"}]
         )
         == 0
@@ -522,10 +523,10 @@ def test_last_activity_ms_prefers_newest_bubble_then_record_fields():
 
 
 def test_bubble_to_messages_user_variants():
-    assert materialize._cursor_bubble_to_messages({"type": 1, "text": "hi"}) == [
+    assert _cursor_composer._cursor_bubble_to_messages({"type": 1, "text": "hi"}) == [
         {"role": "user", "content": "hi"}
     ]
-    assert materialize._cursor_bubble_to_messages(
+    assert _cursor_composer._cursor_bubble_to_messages(
         {
             "type": 1,
             "text": "hi",
@@ -542,18 +543,18 @@ def test_bubble_to_messages_user_variants():
             "providerOptions": {"cursor": {"modelName": "m"}},
         }
     ]
-    assert materialize._cursor_bubble_to_messages({"type": 1, "text": 123}) == [
+    assert _cursor_composer._cursor_bubble_to_messages({"type": 1, "text": 123}) == [
         {"role": "user", "content": ""}
     ]
     # Unknown type with no text/tool has no signal.
-    assert materialize._cursor_bubble_to_messages({"type": 9}) == []
+    assert _cursor_composer._cursor_bubble_to_messages({"type": 9}) == []
 
 
 def test_bubble_to_messages_assistant_text_and_tool_variants():
-    assert materialize._cursor_bubble_to_messages({"type": 2, "text": "answer"}) == [
+    assert _cursor_composer._cursor_bubble_to_messages({"type": 2, "text": "answer"}) == [
         {"role": "assistant", "content": [{"type": "text", "text": "answer"}]}
     ]
-    with_tool = materialize._cursor_bubble_to_messages(
+    with_tool = _cursor_composer._cursor_bubble_to_messages(
         {
             "type": 2,
             "bubbleId": "b2",
@@ -588,7 +589,7 @@ def test_bubble_to_messages_assistant_text_and_tool_variants():
     ]
 
     # toolName fallback, generated call id, rawArgs JSON string + dict result + FAILED status.
-    failed = materialize._cursor_bubble_to_messages(
+    failed = _cursor_composer._cursor_bubble_to_messages(
         {
             "type": 2,
             "bubbleId": "b3",
@@ -610,7 +611,7 @@ def test_bubble_to_messages_assistant_text_and_tool_variants():
     }
 
     # Invalid JSON rawArgs -> {"raw": ...}; JSON array -> {"raw": ...}; no result -> no tool msg.
-    raw = materialize._cursor_bubble_to_messages(
+    raw = _cursor_composer._cursor_bubble_to_messages(
         {
             "type": 2,
             "bubbleId": "b4",
@@ -626,7 +627,7 @@ def test_bubble_to_messages_assistant_text_and_tool_variants():
     assert len(raw) == 1
     assert raw[0]["content"][0] == {"type": "text", "text": "partial"}
     assert raw[0]["content"][1]["args"] == {"raw": "not json"}
-    listed = materialize._cursor_bubble_to_messages(
+    listed = _cursor_composer._cursor_bubble_to_messages(
         {
             "type": 2,
             "toolFormerData": {
@@ -645,14 +646,14 @@ def test_bubble_to_messages_assistant_text_and_tool_variants():
         "args": {"raw": "[1, 2]"},
     }
     # Non-dict toolFormerData is ignored; name-less tfd contributes no call.
-    assert materialize._cursor_bubble_to_messages(
+    assert _cursor_composer._cursor_bubble_to_messages(
         {"type": 2, "text": "only text", "toolFormerData": "nope"}
     ) == [{"role": "assistant", "content": [{"type": "text", "text": "only text"}]}]
-    assert materialize._cursor_bubble_to_messages(
+    assert _cursor_composer._cursor_bubble_to_messages(
         {"type": 2, "toolFormerData": {"params": {"a": 1}}}
     ) == []
     # tfd with error flag but no name is still ignored as a tool call.
-    assert materialize._cursor_bubble_to_messages(
+    assert _cursor_composer._cursor_bubble_to_messages(
         {"type": 2, "bubbleId": "b5", "toolFormerData": {"name": "", "error": True}}
     ) == []
 
@@ -677,7 +678,7 @@ def test_composer_context_paths_shapes_and_cap():
         "originalFileStates": {"file:///w/edited.py": {}, "": {}},
         "workspaceIdentifier": {"uri": {"fsPath": "/w/repo"}},
     }
-    assert materialize._cursor_composer_context_paths(composer) == [
+    assert _cursor_composer._cursor_composer_context_paths(composer) == [
         "/w/repo",
         "/w/wt",
         "/w/main",
@@ -698,17 +699,17 @@ def test_composer_context_paths_shapes_and_cap():
         "originalFileStates": ["not", "dict"],
         "workspaceIdentifier": {"uri": 42},
     }
-    assert materialize._cursor_composer_context_paths(malformed) == []
+    assert _cursor_composer._cursor_composer_context_paths(malformed) == []
 
-    cap = materialize._CURSOR_CONTEXT_PATH_CAP
+    cap = _cursor_composer._CURSOR_CONTEXT_PATH_CAP
     many = {"newlyCreatedFiles": [{"uri": f"file:///w/f{i}.py"} for i in range(cap + 10)]}
-    paths = materialize._cursor_composer_context_paths(many)
+    paths = _cursor_composer._cursor_composer_context_paths(many)
     assert len(paths) == cap
     assert paths[0] == "/w/f0.py" and paths[-1] == f"/w/f{cap - 1}.py"
 
 
 def test_composer_cwd_variants():
-    f = materialize._cursor_composer_cwd
+    f = _cursor_composer._cursor_composer_cwd
     assert f({}) is None
     assert f({"workspaceIdentifier": "bad"}) is None
     assert f({"workspaceIdentifier": {"uri": {"fsPath": "/w/a"}}}) == "/w/a"
@@ -721,7 +722,7 @@ def test_composer_cwd_variants():
 
 
 def test_default_state_db_path_per_platform(tmp_path, monkeypatch):
-    f = materialize._default_state_db_path
+    f = materialize.default_state_db_path
     tail = ("Cursor", "User", "globalStorage", "state.vscdb")
 
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -743,7 +744,7 @@ def test_default_state_db_path_per_platform(tmp_path, monkeypatch):
     assert f().parts[-len(tail) :] == tail
     assert ".config" in f().parts
 
-    assert materialize._default_cursor_state_db() == f()
+    assert _cursor_composer._default_cursor_state_db() == f()
 
 
 def test_composer_cache_file_permissions_and_home_label(tmp_path):

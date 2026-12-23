@@ -12,28 +12,15 @@ import hashlib
 import json
 import logging
 import os
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
 
 from .. import store
 
 logger = logging.getLogger("agentplay.materialize")
-
-
-def _hook(name: str) -> Any:
-    """Resolve a hook that tests override on the public ``agentplay.materialize`` facade.
-
-    Tests monkeypatch names such as ``_write_bytes_private``, ``_trae_read_blob`` or
-    ``_warned`` on the package itself. Callers here look those names up on the
-    facade at call time instead of binding the originals at import, so an override
-    is honoured after the implementation moved into submodules.
-    """
-    return getattr(sys.modules[__package__], name)
 
 
 _warned: set[str] = set()
@@ -45,9 +32,8 @@ def _warn_once(key: str, message: str, *args: object) -> None:
     A transcript source that cannot be read hides every session in it, so the user
     should hear about it once, not once per session or per rescan.
     """
-    warned: set[str] = _hook("_warned")
-    if key not in warned:
-        warned.add(key)
+    if key not in _warned:
+        _warned.add(key)
         logger.warning(message, *args)
 
 
@@ -165,7 +151,7 @@ def _write_private(path: Path, data: bytes) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + ".tmp")
     try:
-        _hook("_write_bytes_private")(tmp_path, data)
+        _write_bytes_private(tmp_path, data)
         os.replace(tmp_path, path)
     except OSError as exc:
         logger.debug("materialize write failed %s: %s", path, exc)
@@ -202,14 +188,14 @@ def _write_stamp(path: Path, db_stamp: str, files: list[str]) -> None:
     payload = json.dumps({"db": db_stamp, "files": sorted(files)}, separators=(",", ":"))
     with contextlib.suppress(OSError):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _hook("_write_bytes_private")(path, payload.encode("utf-8"))
+        _write_bytes_private(path, payload.encode("utf-8"))
 
 
 def _write_digest(path: Path, text: str) -> None:
     """Best-effort atomic write of a cached transcript's verification sidecar."""
     tmp_path = path.with_name(path.name + ".tmp")
     try:
-        _hook("_write_bytes_private")(tmp_path, (text + "\n").encode("ascii"))
+        _write_bytes_private(tmp_path, (text + "\n").encode("ascii"))
         os.replace(tmp_path, path)
     except OSError:
         with contextlib.suppress(OSError):
