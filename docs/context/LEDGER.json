@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-23T22:29:00+08:00",
+  "updated_at": "2026-12-23T22:45:53+08:00",
   "stage": "T5-refactor",
   "strategy": "docs/context/STRATEGY.md",
   "context_strategy": {
-    "reviewed_at": "2026-12-23T22:29:00+08:00",
+    "reviewed_at": "2026-12-23T22:45:53+08:00",
     "notes": "初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。",
     "compaction_rule": "预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。"
   },
   "gate": {
-    "last_checkpoint": "CP-020"
+    "last_checkpoint": "CP-021"
   },
   "tasks": [
     {
@@ -427,6 +427,24 @@
         "local: builder/output/robustness/reachability tests -> 206 passed, 1 skipped; node --check viewer/e2e/smoke.mjs -> exit 0; ruff -> All checks passed"
       ],
       "notes": "按变化原因把输出意图/确认/结果分类从 _builder_rules 拆到 _builder_outputs；同时在 E2E smoke 增加 ?server= 跨源场景，验证 OPTIONS 预检与 ACAO 响应，关闭 R-003。"
+    },
+    {
+      "id": "REF-7",
+      "title": "按职责边界从 _local_support 拆出 per-agent head 扫描模块",
+      "priority": "P3",
+      "status": "done",
+      "evidence": [
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_head_scan.py (697 lines: per-agent head detection/cwd/branch/session-id/count)",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_local_support.py (1380 -> 698 lines: index/manifest/slug/subagent bookkeeping)",
+        "python/src/agentplay/_core/ingestion/coding_agent/_sources/local/source.py",
+        "python/tests/core/test_head_scan_robustness.py",
+        "docs/layout.md"
+      ],
+      "verification": [
+        "GitHub Actions ci run 51359137997 -> success (ubuntu + windows)",
+        "local: head_scan/local_source/parser_robustness/local_tool/reachability tests -> 204 passed; ruff -> All checks passed"
+      ],
+      "notes": "按变化原因（各 agent 头部格式 vs 索引/manifest 簿记）拆分；source.py 拆成两个显式 import 来源，测试直接引用 _head_scan；head 模块不反向依赖 _local_support。"
     }
   ],
   "decisions": [
@@ -494,8 +512,8 @@
     },
     {
       "id": "R-005",
-      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；_local_support.py 混合 manifest/slug/head 扫描/子代理等关注点；MapBuilder.finish 混合派生统计、任务分配与文档组装。（_builder_rules 输出域已拆出 _builder_outputs.py）",
-      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/REF-6 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs。",
+      "risk": "结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；MapBuilder.finish 混合派生统计、任务分配与文档组装。（_builder_rules 输出域、_local_support head 扫描已分别拆出 _builder_outputs.py / _head_scan.py）",
+      "mitigation": "500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/6/7 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs/_head_scan。",
       "status": "open"
     }
   ],
@@ -559,6 +577,11 @@
       "at": "2026-12-23T22:50:00+08:00",
       "command": "gh run view 51355376788 (REF-6 commit 4d7ef23)",
       "result": "GitHub Actions ci success：ubuntu（含真实 Chromium 跨源 CORS E2E）+ windows 均通过"
+    },
+    {
+      "at": "2026-12-23T23:15:00+08:00",
+      "command": "gh run view 51359137997 (REF-7 commit e06af76)",
+      "result": "GitHub Actions ci success：ubuntu + windows 均通过"
     }
   ],
   "checkpoints": [
@@ -708,6 +731,13 @@
       "stage": "T5-refactor",
       "title": "REF-6 输出域拆分 + 跨源 CORS 真实浏览器 E2E 通过 GHA，关闭 R-003",
       "strategy_review": "策略仍适用：R-005 已按结构职责重写并推进 _builder_rules 输出域拆分（REF-6）；R-003 通过真实 Chromium 跨源 E2E 验证并由 CI 51355376788 关闭。剩余 open 为 R-001/R-002 流程监控项与 R-005 结构候选（LocalSource/_local_support/MapBuilder.finish）。"
+    },
+    {
+      "id": "CP-021",
+      "at": "2026-12-23T22:45:53+08:00",
+      "stage": "T5-refactor",
+      "title": "REF-7 拆出 _head_scan 通过 GHA；R-005 仅余 LocalSource 与 MapBuilder.finish",
+      "strategy_review": "验收回顾：先评估剩余台账——任务 22/22 done、R-001/R-002 为流程监控项、R-003 已由真实跨源 E2E 关闭；本轮推进 R-005 结构候选中边界最清晰的 head 扫描拆分（REF-7），由 CI 51359137997 验证 ubuntu/windows 通过。剩余 R-005 候选（LocalSource per-agent 索引/解析分发、MapBuilder.finish 编排）风险更高，保持触发式治理。"
     }
   ]
 }
