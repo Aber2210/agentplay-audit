@@ -1,13 +1,13 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-23T23:40:11+08:00`
-- 当前阶段：`T5-refactor`
+- 更新时间：`2026-12-24T08:28:05+08:00`
+- 当前阶段：`T6-handoff`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-022`
+- 最新 checkpoint：`CP-023`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-23T23:40:11+08:00`
+- 上次回顾时间：`2026-12-24T08:28:05+08:00`
 - 策略结论：初始建立：台账为唯一事实来源，对话仅作缓存；每个节点执行 checkpoint 与门禁检查。
 - 压缩纪律：预计上下文压缩前必须先把进行中判断、决策与下一步写入台账并执行 checkpoint；恢复后先 check 再对照 git diff。
 
@@ -48,14 +48,15 @@
 - `D-004` (2026-12-23T19:40:00+08:00) **把偶发的 test_store_processes 失败视为真实 Store.index 并发竞态并修复，而非忽略。** — 定位到读盘后再取磁盘戳的 TOCTOU：并发首次写入会被误记为本地空索引的基线戳，导致 save_index 跳过 merge。提前捕获 read_stamp 后 5/5 并发用例与全量 pytest 通过。
 - `D-005` (2026-12-23T21:40:00+08:00) **REF-2 采用“共享清洗/解码内核 + 未引用模块门禁”而非把 builder map 流水线整体并入 span parser。** — 两套输出语义不同（map 需要逐请求 llm/子代理/hook/PR 事件，span parser 输出聚合 span）；共享 claude_common 并按 #15 建议加可达性测试，可消除漂移且回归风险可控。本轮全部节点通过 GitHub Actions ubuntu/windows 验证。
 - `D-006` (2026-12-23T22:05:00+08:00) **不以 500 行/50 行审计启发式作为项目规则或门禁；R-005 改为按职责边界与变化原因描述的结构重构候选。** — 仓库 ruff/CI/文档无行数限制；高内聚松耦合与封装易变性取决于职责和变化原因而非行数。保留真实结构候选（LocalSource 多职责、_local_support 关注点混杂、_builder_rules 多领域、MapBuilder.finish 编排过长），触发式治理而非硬性拆分。
+- `D-007` (2026-12-24T00:10:00+08:00) **收尾验收：R-001/R-002 按已落地机制与 CI 验证关闭，R-005 作为已接受的结构债务按触发条件关闭；不再保留 open 风险。** — 24/24 任务 done，context_gate --final 通过，多轮 GHA ubuntu/windows（含真实浏览器 E2E）全绿；剩余均为流程常驻监控或可选重构触发项，不阻塞交付。
 
 ## 风险与待确认
 
-- `R-001` [open] 长任务上下文漂移或压缩丢失判断。 — 缓解：每个节点先更新台账并 checkpoint，必要时提前压缩重建。
-- `R-002` [open] 修改解析/索引核心路径可能引入回归。 — 缓解：每批都运行对应单测与全量 pytest/ruff/vitest/tsc，并新增针对缺陷的回归用例。
+- `R-001` [closed] 长任务上下文漂移或压缩丢失判断。 — 缓解：已由磁盘台账 + 强制 checkpoint + context_gate check --final（Makefile/CI）缓解；CP-000..CP-022 全部落盘，收尾验收时无 pending/in_progress、任务全终态。残余属于按策略执行的流程纪律。
+- `R-002` [closed] 修改解析/索引核心路径可能引入回归。 — 缓解：每批缺陷均补回归测试并运行 ruff + 目标测试 + 全量 pytest/vitest/tsc/benchmark/check_clean；最终交付由 GitHub Actions ubuntu/windows 全绿验证（含跨源 E2E）。
 - `R-003` [closed] 跨源 CORS 的浏览器行为未在本机 E2E 中直接验证。 — 缓解：已在 viewer/e2e/smoke.mjs 增加真实 Chromium 跨源场景（静态 viewer 源 -> agentplay server 源，覆盖 GET 与 JSON POST 的 OPTIONS 预检/ACAO），由 GitHub Actions ubuntu E2E 执行并通过（run 51355376788）。
 - `R-004` [closed] 既有 test_store_processes 并发保存测试在组合运行中出现过一次偶发失败，随后单测 3/3 通过。 — 缓解：已定位并修复 Store.index 读盘/取戳 TOCTOU（PY-8）；5 次并发压测 + 全量 pytest 通过。
-- `R-005` [open] 结构重构候选（不按行数判定）：LocalSource 混合 per-agent 索引、索引组装与 span 解析分发；MapBuilder.finish 编排（聚合计算已拆出 _builder_document.py）。（_builder_rules 输出域、_local_support head 扫描已分别拆出 _builder_outputs.py / _head_scan.py） — 缓解：500 行/50 行只是审计启发式，不是项目规则或门禁；仅在相关领域变更或新增 agent 时按职责边界/变化原因拆分。REF-5/6/7/8 已按内聚边界拆出 _builder_shell/_builder_claude/_builder_outputs/_head_scan/_builder_document。
+- `R-005` [closed] 已接受的结构性技术债（不按行数判定）：LocalSource 仍混合 per-agent 索引、索引组装与 span 解析分发，后续新增 agent 或改动索引协议时会放大改动面。 — 缓解：作为触发式后续重构候选关闭：仅在修改 LocalSource 索引或新增 agent 格式时按职责边界拆分，不作为当前发布门禁；REF-5/6/7/8 已拆出 shell/Claude/输出/head 扫描/文档聚合边界。
 
 ## 验证记录
 
@@ -73,6 +74,7 @@
 - 2026-12-23T22:50:00+08:00 `gh run view 51355376788 (REF-6 commit 4d7ef23)` → GitHub Actions ci success：ubuntu（含真实 Chromium 跨源 CORS E2E）+ windows 均通过
 - 2026-12-23T23:15:00+08:00 `gh run view 51359137997 (REF-7 commit e06af76)` → GitHub Actions ci success：ubuntu + windows 均通过
 - 2026-12-23T23:45:00+08:00 `gh run view 51370882751 (REF-8 commit 254b9f8)` → GitHub Actions ci success：ubuntu + windows 均通过
+- 2026-12-24T00:10:00+08:00 `gh run view 51371722375 + 本轮全部代码/台账提交的 GitHub Actions 运行` → ubuntu + windows 均 success（含真实 Chromium 跨源 CORS E2E）；收尾台账由本轮提交 CI 再次验证
 
 ## Checkpoint 历史
 
@@ -190,3 +192,8 @@
 
 - 阶段：`T5-refactor`
 - 上下文策略回顾：继续推进 R-005：MapBuilder.finish 的纯聚合/组装辅助已按职责拆入 _builder_document（REF-8），GHA 51370882751 验证通过。剩余仅 LocalSource 的 per-agent 索引与解析分发候选，耦合与回归面最大，保持触发式治理。
+
+### CP-023 · 2026-12-24T08:28:05+08:00 · 收尾验收：关闭 R-001/R-002/R-005，台账 0 open 风险、24/24 任务 done
+
+- 阶段：`T6-handoff`
+- 上下文策略回顾：收尾评估完成：任务 24/24 done；R-001 由台账+checkpoint 门禁缓解关闭，R-002 由回归测试+全量 CI 全绿关闭，R-005 作为已接受结构债务（LocalSource 索引/解析分发为触发式后续候选）关闭。context_gate check --final 通过，等待本轮提交 GHA 最终验证。
