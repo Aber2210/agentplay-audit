@@ -15,3 +15,6 @@ htmlcov/
 python/src/agentplay/viewer/
 # Local agent workspace notes (per-machine, not part of the project).
 .workbuddy/
+# Local review artifacts (not part of the project).
+.audit/
+_tpir/
