@@ -250,12 +250,24 @@ def find_trae_candidates(home: HomeSpec, *, cache_root: Path | None = None) -> I
             db_stat = db_path.stat()
         except OSError:
             continue
-        db_mtime = db_stat.st_mtime
+        # Live Trae state.vscdb appends to `-wal` without changing the main db
+        # file's mtime or size until a checkpoint runs; a stamp from main db alone
+        # (and `int(mtime)` second-truncation on top of it) serves stale sessions.
+        wal_path = db_path.with_name(db_path.name + "-wal")
+        try:
+            wal_stat = wal_path.stat() if wal_path.is_file() else None
+        except OSError:
+            wal_stat = None
+        db_mtime = max(db_stat.st_mtime, wal_stat.st_mtime if wal_stat is not None else 0.0)
         workspace_path = _trae_workspace_path(ws_dir)
         ws_label = _safe_component(ws_dir.name, "workspace")
         out_dir = root / home.label / ws_label
         stamp_path = out_dir / ".stamp"
-        db_stamp = f"{int(db_mtime)}:{db_stat.st_size}"
+        db_stamp = (
+            f"{db_stat.st_mtime_ns}:{db_stat.st_size}:"
+            f"{wal_stat.st_mtime_ns if wal_stat is not None else 0}:"
+            f"{wal_stat.st_size if wal_stat is not None else 0}"
+        )
 
         # Warm cache: the stamp records which db version the cached NDJSON came
         # from AND which files it produced, so an unchanged db is never decoded

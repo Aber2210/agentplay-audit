@@ -6,7 +6,9 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,9 +17,9 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
+    _new_tmp_file,
     _pin_cache_mtime,
     _safe_component,
-    _sqlite_ro_uri,
     _warn_unreadable_db,
     _write_bytes_private,
     _write_digest,
@@ -106,127 +108,145 @@ def find_opencode_candidates(
         logger.debug("Skipping %s (no opencode db)", home.path)
         return
     root = (cache_root or opencode_cache_root()) / home.label
-    try:
-        con = sqlite3.connect(_sqlite_ro_uri(db), uri=True)
-    except sqlite3.Error as exc:
-        _warn_unreadable_db("opencode", db, exc)
-        return
-    try:
-        con.row_factory = sqlite3.Row
+    # Copy db(+wal+shm) to a private temp dir first. Opening the live db with
+    # `immutable=1` ignores its `-wal` file entirely (hiding every message still
+    # in the WAL), while a direct live open can contend with the running agent.
+    # `mode=ro` WITHOUT `immutable=1` on the copy reads the copied WAL cleanly.
+    with tempfile.TemporaryDirectory(prefix="agentplay-opencode-") as tmp:
+        tmp_dir = Path(tmp)
+        copy = tmp_dir / "opencode.db"
         try:
-            rows = con.execute(
-                "SELECT id, project_id, directory, time_updated FROM session"
-            ).fetchall()
+            shutil.copyfile(db, copy)
+            for suffix in ("-wal", "-shm"):
+                side = db.with_name(db.name + suffix)
+                if side.is_file():
+                    shutil.copyfile(side, tmp_dir / ("opencode.db" + suffix))
+        except OSError as exc:
+            _warn_unreadable_db("opencode", db, exc)
+            return
+        try:
+            con = sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)
         except sqlite3.Error as exc:
             _warn_unreadable_db("opencode", db, exc)
             return
-        for s in rows:
-            # A schema mismatch (missing message/part table) raises sqlite3.Error mid-generator;
-            # contain it per-session so one bad db doesn't abort the whole run.
+        try:
+            con.row_factory = sqlite3.Row
             try:
-                data = _opencode_synthesize(con, s["id"])
+                rows = con.execute(
+                    "SELECT id, project_id, directory, time_updated FROM session"
+                ).fetchall()
             except sqlite3.Error as exc:
-                logger.debug("opencode synthesize failed for session %s: %s", s["id"], exc)
-                continue
-            if not data:
-                continue
-            # Sanitize both components: an absolute or ``..``-laden project_id/session id would
-            # otherwise let ``root / rel`` write outside the cache (Path drops the left side on an
-            # absolute right side).
-            rel = Path(_safe_component(s["project_id"], "unknown")) / (
-                f"{_safe_component(s['id'], 'session')}.jsonl"
-            )
-            abs_path = root / rel
-            # Same contract as the Cursor composer cache: other readers use
-            # these files' mtimes as the session's timestamp, so a file is only
-            # rewritten when its bytes change. An unconditional rewrite would
-            # stamp every OpenCode session "now" and re-qualify all of them for
-            # the look-back window on every run.
-            updated_ms = s["time_updated"] or 0
-            # Same contract as the composer materializer: an undatable session
-            # must keep the timestamp it already had rather than gaining the
-            # write time, which would re-qualify it for the look-back window.
-            try:
-                prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
-            except OSError:
-                prior_mtime = None
-            # A sidecar record (content digest + cache stat) lets an unchanged
-            # cache file be verified without reading the whole transcript back
-            # into memory on every scan, while a replaced/rewritten cache file
-            # (different mtime or size) still falls back to the byte compare.
-            # Caches written before the sidecar existed fall back to the byte
-            # compare once and then gain the sidecar.
-            digest = hashlib.blake2b(data, digest_size=16).hexdigest()
-            digest_path = abs_path.with_name(abs_path.name + ".digest")
-            try:
-                st = abs_path.stat()
-            except OSError:
-                st = None
-            unchanged = False
-            verified = False
-            if st is not None and st.st_size == len(data):
+                _warn_unreadable_db("opencode", db, exc)
+                return
+            for s in rows:
+                # A schema mismatch (missing message/part table) raises sqlite3.Error mid-generator;
+                # contain it per-session so one bad db doesn't abort the whole run.
                 try:
-                    record = digest_path.read_text(encoding="ascii").split()
-                except (OSError, UnicodeDecodeError):
-                    record = []
-                if len(record) == 3 and record[0] == digest:
-                    verified = record[1] == str(st.st_mtime_ns) and record[2] == str(st.st_size)
-                unchanged = verified
-                if not unchanged:
+                    data = _opencode_synthesize(con, s["id"])
+                except sqlite3.Error as exc:
+                    logger.debug("opencode synthesize failed for session %s: %s", s["id"], exc)
+                    continue
+                if not data:
+                    continue
+                # Sanitize both components: an absolute or ``..``-laden project_id/session id would
+                # otherwise let ``root / rel`` write outside the cache (Path drops the left side on an
+                # absolute right side).
+                rel = Path(_safe_component(s["project_id"], "unknown")) / (
+                    f"{_safe_component(s['id'], 'session')}.jsonl"
+                )
+                abs_path = root / rel
+                # Same contract as the Cursor composer cache: other readers use
+                # these files' mtimes as the session's timestamp, so a file is only
+                # rewritten when its bytes change. An unconditional rewrite would
+                # stamp every OpenCode session "now" and re-qualify all of them for
+                # the look-back window on every run.
+                updated_ms = s["time_updated"] or 0
+                # Same contract as the composer materializer: an undatable session
+                # must keep the timestamp it already had rather than gaining the
+                # write time, which would re-qualify it for the look-back window.
+                try:
+                    prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
+                except OSError:
+                    prior_mtime = None
+                # A sidecar record (content digest + cache stat) lets an unchanged
+                # cache file be verified without reading the whole transcript back
+                # into memory on every scan, while a replaced/rewritten cache file
+                # (different mtime or size) still falls back to the byte compare.
+                # Caches written before the sidecar existed fall back to the byte
+                # compare once and then gain the sidecar.
+                digest = hashlib.blake2b(data, digest_size=16).hexdigest()
+                digest_path = abs_path.with_name(abs_path.name + ".digest")
+                try:
+                    st = abs_path.stat()
+                except OSError:
+                    st = None
+                unchanged = False
+                verified = False
+                if st is not None and st.st_size == len(data):
                     try:
-                        unchanged = abs_path.read_bytes() == data
-                    except OSError:
-                        unchanged = False
-            try:
-                if not unchanged:
-                    abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    tmp_path = abs_path.with_name(abs_path.name + ".tmp")
-                    _write_bytes_private(tmp_path, data)
-                    os.replace(tmp_path, abs_path)
-            except OSError as exc:
-                logger.debug("opencode materialize failed %s: %s", abs_path, exc)
-                with contextlib.suppress(OSError, UnboundLocalError):
-                    tmp_path.unlink()
-                continue
-            if not updated_ms:
-                if prior_mtime is not None and not _pin_cache_mtime(abs_path, prior_mtime * 1000):
+                        record = digest_path.read_text(encoding="ascii").split()
+                    except (OSError, UnicodeDecodeError):
+                        record = []
+                    if len(record) == 3 and record[0] == digest:
+                        verified = record[1] == str(st.st_mtime_ns) and record[2] == str(st.st_size)
+                    unchanged = verified
+                    if not unchanged:
+                        try:
+                            unchanged = abs_path.read_bytes() == data
+                        except OSError:
+                            unchanged = False
+                tmp_path: Path | None = None
+                try:
+                    if not unchanged:
+                        abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        tmp_path = _new_tmp_file(abs_path)
+                        _write_bytes_private(tmp_path, data)
+                        os.replace(tmp_path, abs_path)
+                except OSError as exc:
+                    logger.debug("opencode materialize failed %s: %s", abs_path, exc)
+                    if tmp_path is not None:
+                        with contextlib.suppress(OSError):
+                            tmp_path.unlink()
+                    continue
+                if not updated_ms:
+                    if prior_mtime is not None and not _pin_cache_mtime(abs_path, prior_mtime * 1000):
+                        logger.debug(
+                            "opencode: could not restore the previous cache mtime "
+                            "for %s; this undated session will be re-read on the "
+                            "next run until it can",
+                            abs_path,
+                        )
+                elif not _pin_cache_mtime(abs_path, updated_ms):
                     logger.debug(
-                        "opencode: could not restore the previous cache mtime "
-                        "for %s; this undated session will be re-read on the "
-                        "next run until it can",
+                        "opencode: could not pin cache mtime for %s; this session "
+                        "will be re-read on the next run until it can",
                         abs_path,
                     )
-            elif not _pin_cache_mtime(abs_path, updated_ms):
-                logger.debug(
-                    "opencode: could not pin cache mtime for %s; this session "
-                    "will be re-read on the next run until it can",
-                    abs_path,
+                if not verified:
+                    try:
+                        fresh = abs_path.stat()
+                    except OSError:
+                        fresh = None
+                    if fresh is not None:
+                        _write_digest(digest_path, f"{digest} {fresh.st_mtime_ns} {fresh.st_size}")
+                directory = s["directory"]
+                try:
+                    mtime = datetime.fromtimestamp(updated_ms / 1000, tz=UTC)
+                except (OverflowError, OSError, TypeError, ValueError):
+                    # A corrupt time_updated skips the timestamp, not the session or the run.
+                    try:
+                        mtime = datetime.fromtimestamp(abs_path.stat().st_mtime, tz=UTC)
+                    except OSError:
+                        continue
+                yield Session(
+                    agent=AgentKind.OPENCODE,
+                    home_label=home.label,
+                    abs_path=abs_path,
+                    rel_path=rel,
+                    size_bytes=len(data),
+                    mtime=mtime,
+                    cwd=Path(directory) if directory else None,
+                    secret_findings=[],
                 )
-            if not verified:
-                try:
-                    fresh = abs_path.stat()
-                except OSError:
-                    fresh = None
-                if fresh is not None:
-                    _write_digest(digest_path, f"{digest} {fresh.st_mtime_ns} {fresh.st_size}")
-            directory = s["directory"]
-            try:
-                mtime = datetime.fromtimestamp(updated_ms / 1000, tz=UTC)
-            except (OverflowError, OSError, TypeError, ValueError):
-                # A corrupt time_updated skips the timestamp, not the session or the run.
-                try:
-                    mtime = datetime.fromtimestamp(abs_path.stat().st_mtime, tz=UTC)
-                except OSError:
-                    continue
-            yield Session(
-                agent=AgentKind.OPENCODE,
-                home_label=home.label,
-                abs_path=abs_path,
-                rel_path=rel,
-                size_bytes=len(data),
-                mtime=mtime,
-                cwd=Path(directory) if directory else None,
-                secret_findings=[],
-            )
-    finally:
-        con.close()
+        finally:
+            con.close()

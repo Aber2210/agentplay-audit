@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ from pathlib import Path
 from ._common import (
     AgentKind,
     Session,
+    _new_tmp_file,
     _pin_cache_mtime,
     _safe_component,
     _warn_unreadable_db,
@@ -171,7 +173,7 @@ def _cursor_composer_context_paths(composer: dict) -> list[str]:
     return out[:_CURSOR_CONTEXT_PATH_CAP]
 
 
-def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
+def _cursor_bubble_to_messages(bubble: dict, key_tail: str | None = None) -> list[dict]:
     """One IDE bubble → zero-or-more NDJSON messages the store parser understands.
 
     The bubble's ``createdAt`` (an ISO-8601 UTC string in real state.vscdb data,
@@ -181,7 +183,8 @@ def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
     """
     btype = bubble.get("type")
     text = bubble.get("text") if isinstance(bubble.get("text"), str) else ""
-    bubble_id = bubble.get("bubbleId")
+    raw_bid = bubble.get("bubbleId")
+    bubble_id = raw_bid if isinstance(raw_bid, str) and raw_bid else None
     created_at = bubble.get("createdAt") if isinstance(bubble.get("createdAt"), str) else None
     model = None
     mi = bubble.get("modelInfo")
@@ -215,7 +218,20 @@ def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
         name = tfd.get("name") or tfd.get("toolName")
         if isinstance(name, str) and name:
             tool_name = name
-            tool_call_id = tfd.get("toolCallId") or f"call-{bubble_id or 'x'}"
+            raw_tc_id = tfd.get("toolCallId")
+            if isinstance(raw_tc_id, str) and raw_tc_id:
+                tool_call_id = raw_tc_id
+            else:
+                # Never fall back to a constant `call-x`: id-less tool bubbles in
+                # the same session would collide and merge results across calls.
+                # Prefer bubbleId, then the SQL key's tail segment, then a digest.
+                seed = bubble_id or key_tail
+                if not seed:
+                    blob = json.dumps(
+                        {"t": text, "tfd": tfd}, sort_keys=True, default=str, separators=(",", ":")
+                    )
+                    seed = hashlib.blake2s(blob.encode("utf-8"), digest_size=8).hexdigest()
+                tool_call_id = f"call-{seed}"
             raw_args = tfd.get("params") if tfd.get("params") is not None else tfd.get("rawArgs")
             if isinstance(raw_args, dict):
                 tool_args = raw_args
@@ -277,25 +293,117 @@ def _cursor_bubble_to_messages(bubble: dict) -> list[dict]:
     return out
 
 
+def _composer_item(
+    con: sqlite3.Connection, key: object, value: object
+) -> tuple[dict, list[dict]] | None:
+    """Decode one ``composerData:`` row and its bubbles into ``(header, messages)``."""
+    if not isinstance(key, str) or not key.startswith("composerData:"):
+        return None
+    composer_id = key.split(":", 1)[1]
+    if not composer_id or composer_id == "empty-state-draft":
+        return None
+    try:
+        raw = value.decode() if isinstance(value, bytes) else value
+        composer = json.loads(raw)
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(composer, dict):
+        return None
+    try:
+        # Range, not LIKE (`ESCAPE` / case-insensitive collation disable the index).
+        prefix = f"bubbleId:{composer_id}:"
+        bcur = con.execute(
+            "SELECT key, value FROM cursorDiskKV WHERE key >= ? AND key < ?",
+            (prefix, prefix[:-1] + ";"),
+        )
+    except sqlite3.Error:
+        return None
+    # Sort by (bubble timestamp key, original row index): index tiebreak preserves
+    # exact stable-sort order without comparing bubble dicts or key tails.
+    scored: list[tuple[tuple[int, float], int, str, dict]] = []
+    try:
+        for idx, (bkey, bval) in enumerate(bcur):
+            try:
+                braw = bval.decode() if isinstance(bval, bytes) else bval
+                bubble = json.loads(braw)
+            except (TypeError, ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(bubble, dict):
+                tail = bkey.rsplit(":", 1)[-1] if isinstance(bkey, str) else ""
+                scored.append((_bubble_sort_key(bubble), idx, tail, bubble))
+    except sqlite3.Error:
+        return None
+    finally:
+        bcur.close()
+    if not scored:
+        return None
+    scored.sort(key=lambda item: (item[0], item[1]))
+
+    bubbles = [item[3] for item in scored]
+    model = None
+    mc = composer.get("modelConfig")
+    if isinstance(mc, dict) and isinstance(mc.get("modelName"), str):
+        model = mc["modelName"]
+    created = composer.get("createdAt")
+    updated = _cursor_composer_last_activity_ms(composer, bubbles)
+    header: dict = {
+        "agentId": composer_id,
+        "name": composer.get("name") if isinstance(composer.get("name"), str) else None,
+        "createdAt": created if isinstance(created, int) else None,
+        "updatedAt": updated if isinstance(updated, int) else None,
+        "surface": "ide",
+        "timezone": None,
+        "cwd": _cursor_composer_cwd(composer),
+        **(
+            {"contextFiles": _ctx_paths}
+            if (_ctx_paths := _cursor_composer_context_paths(composer))
+            else {}
+        ),
+        "contextUsed": composer.get("contextTokensUsed")
+        if isinstance(composer.get("contextTokensUsed"), int)
+        else None,
+        "contextWindow": composer.get("contextTokenLimit")
+        if isinstance(composer.get("contextTokenLimit"), int)
+        else None,
+    }
+    if model:
+        header["model"] = model
+
+    messages: list[dict] = []
+    for item in scored:
+        messages.extend(_cursor_bubble_to_messages(item[3], key_tail=item[2]))
+    if not messages:
+        return None
+    return header, messages
+
+
 def _cursor_read_composers(
     db_path: Path,
-) -> list[tuple[dict, list[dict]]]:
-    """Read every composer with ≥1 bubble from ``state.vscdb``. Never raises."""
+) -> Iterator[tuple[dict, list[dict]]]:
+    """Stream ``(header, messages)`` per composer with ≥1 bubble from ``state.vscdb``.
+
+    Uses bounded ``fetchmany`` batches and per-composer bubble queries rather than
+    buffering every row of ``cursorDiskKV`` in memory. Closes every cursor and the
+    connection (via ``ExitStack`` LIFO, after temp-dir registration) before any
+    copied snapshot directory is removed. Never raises; decode/query errors on a
+    recognised store are skipped quietly, connect/copy errors warn once.
+    """
     if not db_path.is_file():
-        return []
+        return
     try:
         with contextlib.ExitStack() as stack:
-            # Read the LIVE store, read-only, rather than copying it: the file
-            # can be gigabytes, and copying the db and its WAL seconds apart can
-            # produce a torn pair on a busy Cursor. A deferred read transaction
-            # on WAL is a genuine snapshot and never blocks Cursor's own writers.
+            con: sqlite3.Connection | None = None
             try:
+                # Read the LIVE store, read-only: a deferred read transaction on WAL
+                # is a genuine snapshot and never blocks Cursor's own writers.
                 con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
                 con.execute("BEGIN DEFERRED")
             except sqlite3.Error:
-                # Some filesystems and older SQLite builds refuse a read-only
-                # URI open of a WAL database. Snapshot it the old way rather
-                # than losing the whole Cursor surface.
+                # Close any partially opened handle before rebinding `con` so a
+                # failed `BEGIN DEFERRED` never leaks the first connection.
+                if con is not None:
+                    con.close()
+                    con = None
                 tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="cursor_composer_"))
                 copy = Path(tmp) / "state.vscdb"
                 shutil.copy2(db_path, copy)
@@ -304,100 +412,28 @@ def _cursor_read_composers(
                     if side.is_file():
                         shutil.copy2(side, Path(str(copy) + suffix))
                 con = sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)
+            # Registered AFTER TemporaryDirectory: LIFO runs con.close() first.
+            stack.callback(con.close)
             try:
-                try:
-                    rows = con.execute(
-                        "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'"
-                    ).fetchall()
-                except sqlite3.Error:
-                    return []
-                results: list[tuple[dict, list[dict]]] = []
-                for key, value in rows:
-                    if not isinstance(key, str) or not key.startswith("composerData:"):
-                        continue
-                    composer_id = key.split(":", 1)[1]
-                    if not composer_id or composer_id == "empty-state-draft":
-                        continue
-                    try:
-                        raw = value.decode() if isinstance(value, bytes) else value
-                        composer = json.loads(raw)
-                    except (TypeError, ValueError, UnicodeDecodeError):
-                        continue
-                    if not isinstance(composer, dict):
-                        continue
-                    try:
-                        # Range, not LIKE. `ESCAPE` disables SQLite's LIKE
-                        # optimisation outright, and the default
-                        # case_sensitive_like=off disqualifies the BINARY
-                        # autoindex anyway — so every one of these planned as a
-                        # full table SCAN, 239 of them, ~9.9s per run. The
-                        # prefix ends in ':' (0x3A), so ';' (0x3B) is exactly
-                        # the next possible key: identical rows, via SEARCH.
-                        prefix = f"bubbleId:{composer_id}:"
-                        bubble_rows = con.execute(
-                            "SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ?",
-                            (prefix, prefix[:-1] + ";"),
-                        ).fetchall()
-                    except sqlite3.Error:
-                        continue
-                    bubbles: list[dict] = []
-                    for (bval,) in bubble_rows:
-                        try:
-                            braw = bval.decode() if isinstance(bval, bytes) else bval
-                            bubble = json.loads(braw)
-                        except (TypeError, ValueError, UnicodeDecodeError):
-                            continue
-                        if isinstance(bubble, dict):
-                            bubbles.append(bubble)
-                    if not bubbles:
-                        continue
-                    bubbles.sort(key=_bubble_sort_key)
-
-                    model = None
-                    mc = composer.get("modelConfig")
-                    if isinstance(mc, dict) and isinstance(mc.get("modelName"), str):
-                        model = mc["modelName"]
-                    created = composer.get("createdAt")
-                    updated = _cursor_composer_last_activity_ms(composer, bubbles)
-                    header: dict = {
-                        "agentId": composer_id,
-                        "name": composer.get("name")
-                        if isinstance(composer.get("name"), str)
-                        else None,
-                        "createdAt": created if isinstance(created, int) else None,
-                        "updatedAt": updated if isinstance(updated, int) else None,
-                        "surface": "ide",
-                        "timezone": None,
-                        "cwd": _cursor_composer_cwd(composer),
-                        # Absent (not empty) when this composer referenced no
-                        # files, so a reader can tell "no paths" from "old CLI".
-                        **(
-                            {"contextFiles": _ctx_paths}
-                            if (_ctx_paths := _cursor_composer_context_paths(composer))
-                            else {}
-                        ),
-                        "contextUsed": composer.get("contextTokensUsed")
-                        if isinstance(composer.get("contextTokensUsed"), int)
-                        else None,
-                        "contextWindow": composer.get("contextTokenLimit")
-                        if isinstance(composer.get("contextTokenLimit"), int)
-                        else None,
-                    }
-                    if model:
-                        header["model"] = model
-
-                    messages: list[dict] = []
-                    for bubble in bubbles:
-                        messages.extend(_cursor_bubble_to_messages(bubble))
-                    if not messages:
-                        continue
-                    results.append((header, messages))
-                return results
+                ccur = con.execute(
+                    "SELECT key, value FROM cursorDiskKV WHERE key >= ? AND key < ?",
+                    ("composerData:", "composerData;"),
+                )
+            except sqlite3.Error:
+                return
+            try:
+                while True:
+                    batch = ccur.fetchmany(64)
+                    if not batch:
+                        break
+                    for key, value in batch:
+                        item = _composer_item(con, key, value)
+                        if item is not None:
+                            yield item
             finally:
-                con.close()
+                ccur.close()
     except (OSError, sqlite3.Error) as exc:
         _warn_unreadable_db("cursor_composer", db_path, exc)
-        return []
 
 
 def _bubble_sort_key(bubble: dict) -> tuple[int, float]:
@@ -478,12 +514,8 @@ def find_cursor_composer_candidates(
     :func:`find_cursor_store_candidates`.
     """
     db_path = state_db or _default_cursor_state_db()
-    composers = _cursor_read_composers(db_path)
-    if not composers:
-        return
-
     root = (cache_root or cursor_composer_cache_root()) / _CURSOR_COMPOSER_HOME_LABEL
-    for header, messages in composers:
+    for header, messages in _cursor_read_composers(db_path):
         session_id = header.get("agentId") or "session"
         if not header.get("model"):
             msg_model = _cursor_last_message_model(messages)
@@ -532,17 +564,20 @@ def find_cursor_composer_candidates(
         except OSError:
             unchanged = False
         if not unchanged:
+            tmp_path: Path | None = None
             try:
                 abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 # Atomic: unchanged files are never rewritten, so a .jsonl
                 # truncated by a crash mid-write would otherwise be permanent.
-                tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                # Unique temp names prevent cross-process temp clobbering.
+                tmp_path = _new_tmp_file(abs_path)
                 _write_bytes_private(tmp_path, data)
                 os.replace(tmp_path, abs_path)
             except OSError as exc:
                 logger.debug("cursor_composer materialize failed %s: %s", abs_path, exc)
-                with contextlib.suppress(OSError):
-                    tmp_path.unlink()
+                if tmp_path is not None:
+                    with contextlib.suppress(OSError):
+                        tmp_path.unlink()
                 continue
         if mtime_ms is None:
             # Undatable. Restore the timestamp the file already carried rather

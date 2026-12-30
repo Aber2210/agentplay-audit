@@ -12,6 +12,8 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,15 +26,23 @@ logger = logging.getLogger("agentplay.materialize")
 
 
 _warned: set[str] = set()
+_WARNED_CAP = 4096
+_warn_lock = threading.Lock()
 
 
 def _warn_once(key: str, message: str, *args: object) -> None:
-    """Log ``message`` at WARNING the first time ``key`` is seen in this process.
+    """Log ``message`` at WARNING once per ``key``, bounded and thread-safe.
 
     A transcript source that cannot be read hides every session in it, so the user
-    should hear about it once, not once per session or per rescan.
+    should hear about it once, not once per session or per rescan. The de-duplication
+    set is capped so a long-lived viewer process scanning many broken/churning paths
+    cannot grow it without bound.
     """
-    if key not in _warned:
+    with _warn_lock:
+        if key in _warned:
+            return
+        if len(_warned) >= _WARNED_CAP:
+            _warned.clear()
         _warned.add(key)
         logger.warning(message, *args)
 
@@ -110,14 +120,6 @@ class Session:
     secret_findings: list = field(default_factory=list)
 
 
-def _sqlite_ro_uri(db: Path) -> str:
-    """Read-only, immutable SQLite URI. Percent-encode the path so a home dir containing
-    ``?`` or ``#`` (URI delimiters) doesn't make SQLite open the wrong file."""
-    from urllib.parse import quote
-
-    return f"file:{quote(str(db))}?mode=ro&immutable=1"
-
-
 def _safe_component(value: object, fallback: str) -> str:
     """A single, filesystem-safe path component: no separators or ``.``/``..`` traversal, so an
     absolute or dotted opencode id can't escape the cache root when joined with ``/``."""
@@ -125,6 +127,22 @@ def _safe_component(value: object, fallback: str) -> str:
     for sep in ("/", "\\", "\x00"):
         text = text.replace(sep, "_")
     return text.strip(". ") or fallback
+
+
+def _new_tmp_file(path: Path) -> Path:
+    """Create a unique private temp file beside ``path`` for an atomic ``os.replace``.
+
+    A fixed ``<name>.tmp`` collides when two processes materialize the same session
+    concurrently: one replaces or deletes the other's half-written temp file.
+    ``tempfile.mkstemp`` creates an unpredictable, owner-only file in the same
+    directory, so each writer replaces ``path`` only with its own complete bytes.
+    """
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    return Path(name)
 
 
 def _write_bytes_private(path: Path, data: bytes) -> None:
@@ -149,14 +167,16 @@ def _write_private(path: Path, data: bytes) -> None:
     it.
     """
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp_path = path.with_name(path.name + ".tmp")
+    tmp_path: Path | None = None
     try:
+        tmp_path = _new_tmp_file(path)
         _write_bytes_private(tmp_path, data)
         os.replace(tmp_path, path)
     except OSError as exc:
         logger.debug("materialize write failed %s: %s", path, exc)
-        with contextlib.suppress(OSError):
-            tmp_path.unlink()
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
 
 
 def _read_stamp(path: Path, db_stamp: str) -> set[str] | None:
@@ -185,21 +205,32 @@ def _read_stamp(path: Path, db_stamp: str) -> set[str] | None:
 
 
 def _write_stamp(path: Path, db_stamp: str, files: list[str]) -> None:
+    """Atomically write a cache stamp; a torn stamp would never parse anyway, but a
+    half-written one racing another reader/writer must not be observed."""
     payload = json.dumps({"db": db_stamp, "files": sorted(files)}, separators=(",", ":"))
-    with contextlib.suppress(OSError):
+    tmp_path: Path | None = None
+    try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _write_bytes_private(path, payload.encode("utf-8"))
+        tmp_path = _new_tmp_file(path)
+        _write_bytes_private(tmp_path, payload.encode("utf-8"))
+        os.replace(tmp_path, path)
+    except OSError:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
 
 
 def _write_digest(path: Path, text: str) -> None:
     """Best-effort atomic write of a cached transcript's verification sidecar."""
-    tmp_path = path.with_name(path.name + ".tmp")
+    tmp_path: Path | None = None
     try:
+        tmp_path = _new_tmp_file(path)
         _write_bytes_private(tmp_path, (text + "\n").encode("ascii"))
         os.replace(tmp_path, path)
     except OSError:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink()
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
 
 
 def _pin_cache_mtime(path: Path, epoch_ms: float) -> bool:

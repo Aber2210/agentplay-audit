@@ -16,6 +16,7 @@ from ._common import (
     AgentKind,
     HomeSpec,
     Session,
+    _new_tmp_file,
     _pin_cache_mtime,
     _safe_component,
     _warn_unreadable_db,
@@ -332,6 +333,7 @@ def find_cursor_store_candidates(
         lines = [json.dumps(record, separators=(",", ":"))]
         lines.extend(json.dumps(m, separators=(",", ":")) for m in messages)
         data = ("\n".join(lines) + "\n").encode()
+        tmp_path: Path | None = None
         try:
             abs_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Only write when the bytes actually differ. Other readers use
@@ -347,8 +349,8 @@ def find_cursor_store_candidates(
             if not (abs_path.is_file() and abs_path.read_bytes() == data):
                 # Atomic, like its siblings: with the unchanged-content skip
                 # above, a .jsonl truncated by a crash mid-write would never be
-                # rewritten.
-                tmp_path = abs_path.with_name(abs_path.name + ".tmp")
+                # rewritten. Unique temp names keep concurrent writers apart.
+                tmp_path = _new_tmp_file(abs_path)
                 _write_bytes_private(tmp_path, data)
                 os.replace(tmp_path, abs_path)
             # Stamp with the STORE's own activity time, not "now" — and do it
@@ -390,6 +392,9 @@ def find_cursor_store_candidates(
                 )
         except OSError as exc:
             logger.debug("cursor_store materialize failed %s: %s", abs_path, exc)
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink()
             continue
         try:
             st = abs_path.stat()

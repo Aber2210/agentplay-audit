@@ -1,14 +1,14 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-30T23:44:05+08:00`
-- 当前阶段：`T05-materialize-wal-atomic`
+- 更新时间：`2026-12-30T23:53:21+08:00`
+- 当前阶段：`T06-parser-guards-determinism`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-006`
-- 全局下一步：`实施 T05：读取 materialize 各子模块并修复 OpenCode WAL 读取、Trae stamp、mkstemp 原子写、composer toolCallId 唯一与流式写、_warned 治理，跑测试后 checkpoint + commit`
+- 最新 checkpoint：`CP-007`
+- 全局下一步：`实施 T06：读取各解析器数值转换、_sanitize_line、_head_scan、trae session_end、无时间戳 fallback、copilot_vscode span_id、zcode 模型、antigravity 锚点代码并修复`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-30T23:44:05+08:00`
+- 上次回顾时间：`2026-12-30T23:53:21+08:00`
 - 策略结论：策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。
 - 压缩纪律：每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。
 
@@ -20,8 +20,8 @@
 | T02 | P0 | done | 脱敏红线收口：trigger/srcUuid/stop、default_model、vcs.action 与统一出口标识护栏 | - python/src/agentplay/_builder_claude.py：compaction.trigger 白名单（auto/manual）、attachment srcUuid 必须 UUID 格式、stop_reason 走封闭枚举<br>- python/src/agentplay/_builder_rules.py：新增 clean_compaction_trigger/clean_stop_reason/clean_uuid_label/clean_vcs_action 与 GH_VALUE_OPTS/GIT_VALUE_OPTS；vcs_action 跳带值选项且 action 严格小写形态；_parse_ts naive 按 UTC 兜底（顺带完成 T1-A4 与 _builder_rules docstring 修正）<br>- python/src/agentplay/_builder_outputs.py：output_intents 共用 cli_positional_args 跳过 -R/--repo 值，修复 gh -R pr merge 漏识别<br>- python/src/agentplay/_util.py：新增 cli_positional_args 纯函数<br>- python/src/agentplay/builder.py：MapBuilder.add 统一调用 _clean_event_for_map 兜底清洗 model/stop/trigger/srcUuid/vcs.action，default_model 经 _safe_label<br>- python/tests/test_remediation_redaction.py：投毒 canary、双 schema/zod 兼容、default_model 与 gh -R 参数测试 | - ruff check 相关 5 个源文件与新测试 -> All checks passed!<br>- pytest test_remediation_redaction.py + test_builder*.py + test_local_tool.py + test_import_validation.py -> 257 passed<br>- python scripts/benchmark.py --check -> claude 0.173s<=3.6s, codex 0.131s<=4.5s ok<br>- python scripts/check_clean.py --strict -> clean |
 | T03 | P1 | done | Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛） | - python/src/agentplay/store.py：引入 _base_snapshot 与 _scan_only，save_index(merge=True) 在跨进程锁内做字段级三方合并（显式写入覆盖/删除本地变更字段，扫描行壳仅补缺绝不覆盖他人提交）<br>- store.py 新增 _read_text（Windows CreateFileW 带 FILE_SHARE_DELETE 共享句柄读取 + _retry_on_permission 退避）用于 index/map/scan 读；_exclusive_index_lock 的 open 移入重试；_atomic_write 的 os.replace 加重试<br>- index 首次加载对 FileNotFoundError 在跨进程写锁内复查（消除 Windows os.replace 瞬态空窗误重建）；真 ValueError 才走损坏备份重建，瞬时 PermissionError 不再误改名 .corrupt<br>- _reconcile_orphans 的 stale/known 按 index 字典键 sid 校验修复错位行返回他人 map（R1-A-03），且不在锁外刷新 _index_stamp/写盘<br>- store.reindex 直接 save_index(merge=False) 失败抛 OSError 不再假成功；pipeline.build_all 捕获 save_index OSError 记入 report.failed/errors 并 warning<br>- python/tests/test_remediation_store_concurrency.py 8 个并发/屏障/故障注入/自然多进程测试 | - 20 轮 16 进程×10 写无注入自然并发压测（共 3200 次写入）全部 pass=True：每轮 index_rows=160/160、corrupt_aside=0、worker_errors=[]、fields_ok=True<br>- 全量 pytest 跑至 1155 passed（仅 1 例因字段级 pop 合并暴露后已修），修复后相关 4 文件套件 164 passed（1 既有 Windows symlink 权限 skip）<br>- ruff check store.py/pipeline.py/新测试 -> All checks passed!；check_clean.py --strict -> clean |
 | T04 | P1 | done | CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1） | - 修改 python/src/agentplay/{cli,server,account,prompt_images}.py；新增 python/tests/test_remediation_cli_server.py（23 个测试，含最小 totals map schema 校验、截断 gzip 后前序成功项落索引、lone surrogate 无孤儿、EADDRINUSE/EACCES 分支、account 慢滴流总超时、map-doc 缓存只读盘一次、uuid 改写拒绝 404）。 | - python/.venv 内 ruff check src tests 全过；scripts/check_clean.py --strict 输出 clean；全量 pytest 1179 passed, 1 skipped（123.39s）。 |
-| T05 | P1 | in_progress | materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理） | 开始 T05：materialize WAL 读取与并发原子写簇（T2A-01、T2A-02、T2A-18、T2A-20、T2A-23、L1:3ce1d8:97c749、L1:1cfa52:c51990）。 | 下一步：读取 materialize/_common.py、_opencode.py、_trae.py、_cursor_composer.py、_cursor_store.py、_kiro.py 与 test_materialize_* 契约，写测试并实施修复；说明：开始 T05：materialize WAL 读取与并发原子写簇（T2A-01、T2A-02、T2A-18、T2A-20、T2A-23、L1:3ce1d8:97c749、L1:1cfa52:c51990）。 |
-| T06 | P1 | pending | 解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC） | 对应 T1-A5、T2A-10、T2A-08、code-audit agentId、T2A-09、T2A-07、T2A-14、T2A-12、T2A-13、T2A-15、T1-A4 | 下一步：T05 完成后在 _jsonl_utils 加共享 finite_int/UTC helper 并替换各 parser 私有拷贝，补畸形类型参数化测试；说明：对应 T1-A5、T2A-10、T2A-08、code-audit agentId、T2A-09、T2A-07、T2A-14、T2A-12、T2A-13、T2A-15、T1-A4 |
+| T05 | P1 | done | materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理） | - 修改 python/src/agentplay/materialize/{__init__,_common,_opencode,_trae,_kiro,_cursor_store,_cursor_composer}.py<br>- 新增 python/tests/test_remediation_materialize.py（8 项测试：OpenCode 纯 WAL 未 checkpoint 行写入连接未关即可见、Trae 主库 stat 不变仅 WAL 更新触发重解码且后续命中 warm stamp、撕裂写保留旧目标与旧 stamp 且无 .tmp 残留、24 线程并发写同一目标无撕裂无残留、无 id 气泡 SQL key 尾段 toolCallId 唯一为 call-tail-A/B、流式部分消费 close 与 BEGIN 失败回退均连接 open=0、_warned 有界 32 上限与 16 线程并发只告警一次）<br>- 更新 test_materialize_cursor_composer.py 两处内部函数迭代器断言及 call-x 旧碰撞期望 | - cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1186 passed, 1 skipped in 107.49s<br>- cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean |
+| T06 | P1 | in_progress | 解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC） | 开始 T06：解析器数值/字段类型护栏与确定性簇（T1-A5、T2A-07、T2A-08、T2A-09、T2A-10、T2A-12、T2A-13、T2A-14、T2A-15、L1:022aa6:e515a7、L1:022aa6:87b9ec、L1:603786:487c19）。 | 下一步：读取解析器目录结构、_parse_ts/_head_scan/copilot/zcode/workbuddy/trae/copilot_vscode/antigravity/_sanitize_line 相关代码与测试契约，写测试并实施护栏；说明：开始 T06：解析器数值/字段类型护栏与确定性簇（T1-A5、T2A-07、T2A-08、T2A-09、T2A-10、T2A-12、T2A-13、T2A-14、T2A-15、L1:022aa6:e515a7、L1:022aa6:87b9ec、L1:603786:487c19）。 |
 | T07 | P1 | pending | 解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释） | 对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释 | 下一步：T06 完成后处理 codex.py、source.py、builder 文件映射与 qoder/zed 重复骨架，补测试；说明：对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释 |
 | T08 | P1 | pending | Builder 结果与截断性能一致性（classify_outcome 两类错误求和与 incomplete 尾部判断、contentHash 文档公式对齐、_tool_result_ids 线性化、_index_* 公共 sniff 骨架） | 对应 R1-C-01、R1-C-02、R1-B-03/T2A-16、L1:79824f:903b4f、format.md:198/223 同步 | 下一步：T07 完成后修改 _builder_outputs.py、_builder_claude.py 与 format.md/schema 注释一致性并跑 builder 测试；说明：对应 R1-C-01、R1-C-02、R1-B-03/T2A-16、L1:79824f:903b4f、format.md:198/223 同步 |
 | T09 | P1 | pending | Viewer 契约与模型层（zod null 归一与过宽收紧、tasks 整体回退、lens outcome、recomputeTotals、seq 映射、verification err、深路径栈、MCP id 撞、categories/feed、skippedLines/truncated 展示、core 纯层边界） | 对应 T2C-01、11、02、03、04、05、07、08、09、10、12、14、24 与 T2C-26/27 死导出/常量收敛、R1-C-04/T2C-30 ?server 文档与反馈 | 下一步：T08 完成后修改 viewer/src/core/schema.ts、sessionScope.ts、sessionMapModel.ts、相关 URL 参数与测试；说明：对应 T2C-01、11、02、03、04、05、07、08、09、10、12、14、24 与 T2C-26/27 死导出/常量收敛、R1-C-04/T2C-30 ?server 文档与反馈 |
@@ -64,6 +64,8 @@
 - 2026-12-30T23:44:04+08:00 `cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q` → 1179 passed, 1 skipped in 123.39s
 - 2026-12-30T23:44:04+08:00 `cd python && ./.venv/Scripts/python.exe -m ruff check src tests` → All checks passed!
 - 2026-12-30T23:44:04+08:00 `python scripts/check_clean.py --strict` → clean
+- 2026-12-30T23:53:21+08:00 `cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q` → 1186 passed, 1 skipped in 107.49s
+- 2026-12-30T23:53:21+08:00 `cd python && ./.venv/Scripts/python.exe -m ruff check src tests` → All checks passed!
 
 ## Checkpoint 历史
 
@@ -101,3 +103,8 @@
 
 - 阶段：`T05-materialize-wal-atomic` · git `5ae5f400a7ca`
 - 上下文策略回顾：上下文策略有效：每批次独立提交锚点 + checkpoint 落盘，单批改动集中在同一子系统便于测试隔离。T04 全量 1179 passed 无回归。后续 T05-T08 继续保持单簇修复-定向测试-全量或相关套件验证-checkpoint-commit 节奏；遇到 Windows 文件锁/套接字平台差异优先用确定性 fake 注入验证分支逻辑，不依赖偶发 OS 行为。
+
+### CP-007 · 2026-12-30T23:53:21+08:00 · T05 materialize WAL 与原子写簇完成（1186 passed），进入 T06 解析器护栏与确定性
+
+- 阶段：`T06-parser-guards-determinism` · git `31491b587d58`
+- 上下文策略回顾：T05 通过先 grep 测试 monkeypatch 挂钩点（如各模块 _write_bytes_private、shutil.copy2、_trae_read_blob）再动手重构，避免了重构破坏测试 seam，全量 1186 passed 一次通过。该策略固化为后续 T06-T11 标准前置步骤：改函数签名/内部结构前必先查测试直接调用与 monkeypatch 位置；钉住已确认缺陷的旧断言（如 call-x）明确记录并在测试中改为新契约。

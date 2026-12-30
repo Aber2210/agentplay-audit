@@ -301,7 +301,7 @@ def test_composer_unchanged_cache_is_not_rewritten(tmp_path, monkeypatch):
 
 def test_missing_empty_and_tableless_databases_yield_nothing(tmp_path, caplog):
     caplog.set_level(logging.DEBUG, logger="agentplay.materialize")
-    assert _cursor_composer._cursor_read_composers(tmp_path / "missing.vscdb") == []
+    assert list(_cursor_composer._cursor_read_composers(tmp_path / "missing.vscdb")) == []
     assert list(
         materialize.find_cursor_composer_candidates(
             state_db=tmp_path / "missing.vscdb", cache_root=tmp_path / "c"
@@ -346,7 +346,7 @@ def test_unreadable_composer_database_warns_once(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(sqlite3, "connect", always_fail)
     for _ in range(2):
-        assert _cursor_composer._cursor_read_composers(db) == []
+        assert list(_cursor_composer._cursor_read_composers(db)) == []
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1
@@ -639,12 +639,11 @@ def test_bubble_to_messages_assistant_text_and_tool_variants():
             },
         }
     )
-    assert listed[0]["content"][0] == {
-        "type": "tool-call",
-        "toolCallId": "call-x",
-        "toolName": "run",
-        "args": {"raw": "[1, 2]"},
-    }
+    listed_call = listed[0]["content"][0]
+    assert listed_call["type"] == "tool-call" and listed_call["toolName"] == "run"
+    assert listed_call["args"] == {"raw": "[1, 2]"}
+    # Never the old constant `call-x` (which collided across id-less bubbles).
+    assert listed_call["toolCallId"].startswith("call-") and listed_call["toolCallId"] != "call-x"
     # Non-dict toolFormerData is ignored; name-less tfd contributes no call.
     assert _cursor_composer._cursor_bubble_to_messages(
         {"type": 2, "text": "only text", "toolFormerData": "nope"}

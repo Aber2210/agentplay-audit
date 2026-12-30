@@ -9,7 +9,7 @@ into a local cache under ``~/.agentplay/cache/<agent>/``, which the parsers in
 performs the writes.
 
 Everything here is read-only against the agent's own files: SQLite stores are
-opened ``mode=ro&immutable=1`` or copied to a temp dir first. Nothing here makes a
+copied (with WAL sidecars) to a private temp dir first, or opened ``mode=ro``. Nothing here makes a
 network call.
 
 The implementation is split per agent (``_opencode``, ``_cursor_store``,
