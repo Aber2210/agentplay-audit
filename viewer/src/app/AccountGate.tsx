@@ -15,6 +15,7 @@ import {
 } from '@/data/account';
 import { useSessionExplorerStatus } from '@/data/hooks';
 import { researchUrl } from '@/core/entelligence';
+import { dirRelativeUrl } from '@/data/demoSource';
 
 const key = (base: string) => ['account', base] as const;
 
@@ -63,7 +64,7 @@ export function WelcomeGate({ base, state }: { base: string; state: AccountState
         aria-labelledby="welcome-title"
         className="w-full max-w-md rounded-xl border border-ds-border-subtlest bg-ds-surface-white p-6 shadow-lg"
       >
-        <img src="entelligence-logo.svg" alt="" className="mb-4 size-9" />
+        <img src={dirRelativeUrl('entelligence-logo.svg', document.baseURI)} alt="" className="mb-4 size-9" />
         <h1 id="welcome-title" className="ds-text-title-md-semibold text-ds-text-darker">
           {count > 0 ? `Your ${count} ${count === 1 ? 'session is' : 'sessions are'} ready` : 'Welcome to agentplay'}
         </h1>

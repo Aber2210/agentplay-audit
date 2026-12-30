@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import {
   ArrowSquareOut,
   CaretDown,
@@ -43,7 +43,7 @@ interface Props {
  * that cost the map its vertical space, so this header carries only what
  * isn't shown anywhere else.
  */
-export function SessionHeader(props: Props) {
+function SessionHeaderImpl(props: Props) {
   const { map, row, lensLabel } = props;
   const s = map.session;
   const title =
@@ -186,3 +186,5 @@ function PrMenu({ prs }: { prs: SessionMap['prs'] }) {
     </Popover>
   );
 }
+
+export const SessionHeader = memo(SessionHeaderImpl);

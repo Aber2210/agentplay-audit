@@ -55,7 +55,10 @@ vi.mock('@/data/httpSource', () => ({
   probeServer: h.probeServer,
   httpSource: (base: string) => ({ ...h.server, id: `http:${base}` }),
 }));
-vi.mock('@/data/demoSource', () => ({ demoSource: () => h.demo }));
+vi.mock('@/data/demoSource', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  demoSource: () => h.demo,
+}));
 vi.mock('@/data/fileSource', () => ({ fileSource: () => filesSource }));
 
 vi.mock('@/app/AccountGate', () => ({
@@ -250,7 +253,7 @@ describe('App', () => {
     expect(view.text()).toContain('Demo sessions · 2 maps');
     expect(view.q('[data-testid="account-chip"]')).toBeNull();
     expect(view.q('[data-testid="welcome-gate"]')).toBeNull();
-    expect(h.probeServer).toHaveBeenCalledWith('');
+    expect(h.probeServer).toHaveBeenCalledWith('', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(h.useAccount).toHaveBeenLastCalledWith('', false);
   });
 
@@ -262,7 +265,7 @@ describe('App', () => {
     }));
     const view = renderApp();
     await waitFor(() => Boolean(view.explorer()), 'explorer');
-    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:8765');
+    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:8765', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(h.useAccount).toHaveBeenLastCalledWith('http://127.0.0.1:8765', true);
     expect(view.explorer()!.getAttribute('data-source')).toBe(
       'http:http://127.0.0.1:8765'
@@ -279,7 +282,7 @@ describe('App', () => {
     window.history.replaceState(null, '', '/?server=https://evil.example');
     const view = renderApp();
     await waitFor(() => Boolean(view.explorer()), 'explorer');
-    expect(h.probeServer).toHaveBeenCalledWith('');
+    expect(h.probeServer).toHaveBeenCalledWith('', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(h.useAccount).toHaveBeenLastCalledWith('', false);
     expect(view.explorer()!.getAttribute('data-source')).toBe('demo');
   });
@@ -289,7 +292,7 @@ describe('App', () => {
     const view = renderApp();
     await waitFor(() => Boolean(view.q('[aria-label="Server parameter warning"]')), 'server warning');
     expect(view.text()).toContain('Ignored non-local');
-    expect(h.probeServer).toHaveBeenCalledWith('');
+    expect(h.probeServer).toHaveBeenCalledWith('', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     view.click(view.q('[aria-label="Dismiss server parameter warning"]')!);
     await waitFor(
       () => !view.q('[aria-label="Server parameter warning"]'),
@@ -305,7 +308,7 @@ describe('App', () => {
       () => view.explorer()?.getAttribute('data-source') === 'http:http://127.0.0.1:8765',
       'initial server base'
     );
-    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:8765');
+    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:8765', expect.objectContaining({ signal: expect.any(AbortSignal) }));
 
     await act(async () => {
       window.history.pushState(null, '', '/?server=http://127.0.0.1:9999');
@@ -315,7 +318,7 @@ describe('App', () => {
       () => view.explorer()?.getAttribute('data-source') === 'http:http://127.0.0.1:9999',
       'updated server base after URL change'
     );
-    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:9999');
+    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:9999', expect.objectContaining({ signal: expect.any(AbortSignal) }));
 
     await act(async () => {
       window.history.pushState(null, '', '/?server=https://evil.example');

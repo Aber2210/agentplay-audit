@@ -428,16 +428,52 @@ export const isScoped = (s: Scope): boolean =>
  * keeps its `task` and gets its resolved `model`, so the task lane and model
  * branch still read correctly inside a scope.
  */
-export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
+/** Shared scope membership predicate (`user` prompts are exempt from model filter). */
+export function matchesScopeAt(
+  e: SessionMapEvent,
+  i: number,
+  scope: Scope,
+  taskOf: readonly number[],
+  models: readonly string[]
+): boolean {
+  if (scope.task != null && taskOf[i] !== scope.task) return false;
+  if (scope.model != null && e.kind !== 'user' && models[i] !== scope.model)
+    return false;
+  return true;
+}
+
+/**
+ * Whether `agentId` has at least one event inside `scope` — short-circuit
+ * predicate used by `setScope` to decide whether to close a lens, never
+ * materializing a whole derived `SessionMap` for one boolean check.
+ */
+export function scopeHasAgentEvent(
+  map: SessionMap,
+  scope: Scope,
+  agentId: string
+): boolean {
+  const taskOf = scope.task != null ? sessionTasks(map).taskOf : [];
+  const models = scope.model != null ? eventModels(map) : [];
+  for (let i = 0; i < map.events.length; i++) {
+    const e = map.events[i];
+    if (e.agent === agentId && matchesScopeAt(e, i, scope, taskOf, models)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function deriveScopeDoc(
+  map: SessionMap,
+  scope: Scope,
+  pre?: { taskOf?: readonly number[]; models?: readonly string[] }
+): SessionMap {
   if (!isScoped(scope) || !map.events.length) return map;
-  const { taskOf } = sessionTasks(map);
-  const models = eventModels(map);
+  const taskOf = pre?.taskOf ?? sessionTasks(map).taskOf;
+  const models = pre?.models ?? eventModels(map);
   const keep: number[] = [];
   map.events.forEach((e, i) => {
-    if (scope.task != null && taskOf[i] !== scope.task) return;
-    if (scope.model != null && e.kind !== 'user' && models[i] !== scope.model)
-      return;
-    keep.push(i);
+    if (matchesScopeAt(e, i, scope, taskOf, models)) keep.push(i);
   });
   if (!keep.length)
     // Nothing matches: zero totals and duration, never the full session's.
@@ -473,23 +509,47 @@ export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
   });
   const durationMs = events[events.length - 1].t;
 
-  const agents: SessionMapAgent[] = map.agents
-    .map((a): SessionMapAgent | null => {
-      const own = events.filter((e) => e.agent === a.id);
-      if (!own.length) return null;
-      const llm = own.filter((e) => e.kind === 'llm');
-      return {
-        ...a,
-        start: own[0].t,
-        end: own[own.length - 1].t,
-        calls: own.filter((e) => !NON_CALL.has(e.kind)).length,
-        requests: llm.length,
-        tokens: llm.reduce((s, e) => s + ctxOf(e) + (e.out ?? 0), 0),
-        cost: llm.reduce((s, e) => s + (e.cost ?? 0), 0),
-        outcome: classifyOutcomeEvents(own),
-      };
-    })
-    .filter((a): a is SessionMapAgent => a != null);
+  // Single-pass accumulation by agent id (no per-agent O(E) filter or O(own) re-scans).
+  interface AgentAcc {
+    start: number;
+    end: number;
+    calls: number;
+    requests: number;
+    tokens: number;
+    cost: number;
+    own: SessionMapEvent[];
+  }
+  const accById = new Map<string, AgentAcc>();
+  for (const e of events) {
+    let acc = accById.get(e.agent);
+    if (!acc) {
+      acc = { start: e.t, end: e.t, calls: 0, requests: 0, tokens: 0, cost: 0, own: [] };
+      accById.set(e.agent, acc);
+    }
+    acc.end = e.t;
+    acc.own.push(e);
+    if (!NON_CALL.has(e.kind)) acc.calls += 1;
+    if (e.kind === 'llm') {
+      acc.requests += 1;
+      acc.tokens += ctxOf(e) + (e.out ?? 0);
+      acc.cost += e.cost ?? 0;
+    }
+  }
+  const agents: SessionMapAgent[] = [];
+  for (const a of map.agents) {
+    const acc = accById.get(a.id);
+    if (!acc) continue;
+    agents.push({
+      ...a,
+      start: acc.start,
+      end: acc.end,
+      calls: acc.calls,
+      requests: acc.requests,
+      tokens: acc.tokens,
+      cost: acc.cost,
+      outcome: classifyOutcomeEvents(acc.own),
+    });
+  }
 
   const totals = recomputeTotals(events);
   return {

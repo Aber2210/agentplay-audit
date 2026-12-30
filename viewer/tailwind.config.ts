@@ -84,7 +84,8 @@ const ds = {
   surface: {
     // Neutral nested-card surface, picked per mode. See src/styles/index.css.
     raised: 'var(--ds-surface-raised)',
-    white: 'var(--primitive-white-solid)',
+    white:
+      'color-mix(in srgb, var(--primitive-white-solid) calc(<alpha-value> * 100%), transparent)',
     'off-white': 'var(--primitive-white-off-white)',
     // Fixed dark surface (does NOT auto-flip). For toggled-mode surfaces, pair
     // bg-ds-surface-white with dark:bg-ds-surface-dark.
@@ -391,6 +392,9 @@ const config: Config = {
       },
       transitionTimingFunction: {
         'motion-out': 'var(--motion-ease-out)',
+      },
+      opacity: {
+        92: '0.92',
       },
       colors: {
         background: 'hsl(var(--background))',

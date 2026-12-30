@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { sessionExplorerSessionSchema } from '@/core/schema';
 import { SessionExplorerError } from './errors';
 import { listRows } from './memoryListing';
-import { parseMapBytes } from './parse';
+import { MAX_IMPORT_FILE_BYTES, parseMapBytes, readResponseBytes } from './parse';
 import type { SessionMapSource } from './source';
 
 const demoRowSchema = sessionExplorerSessionSchema.extend({
@@ -13,11 +13,25 @@ type DemoRow = z.infer<typeof demoRowSchema>;
 /**
  * The bundled synthetic sessions: `demo/index.json` (`{sessions: [row +
  * file]}`) and one `demo/<file>` map document per row, as static files next
- * to the page. `root` is resolved against the page, so the build works from
- * any path.
+ * to the page. `root` is resolved against a trailing-slash directory base URL
+ * of the page.
  */
+/** Resolve `root` against a document URL normalized to end in `/` so both
+ * `http://x/sub` and `http://x/sub/` resolve inside `sub/` (never parent root). */
+export function demoBaseUrl(root: string, baseUri: string): URL {
+  return new URL(dirRelativeUrl(root, baseUri));
+}
+
+/** Directory-relative URL on a document URL normalized to a trailing `/`
+ * directory (`http://x/sub` and `http://x/sub/` both resolve inside `sub/`). */
+export function dirRelativeUrl(rel: string, baseUri: string): string {
+  const dir = new URL(baseUri);
+  if (!dir.pathname.endsWith('/')) dir.pathname += '/';
+  return new URL(rel, dir).href;
+}
+
 export function demoSource(root = 'demo/'): SessionMapSource {
-  const base = new URL(root, document.baseURI);
+  const base = demoBaseUrl(root, document.baseURI);
   let index: Promise<DemoRow[]> | null = null;
   const load = () =>
     (index ??= fetch(new URL('index.json', base))
@@ -56,10 +70,12 @@ export function demoSource(root = 'demo/'): SessionMapSource {
         }),
       };
     },
-    async fetchMap(meta) {
-      const r = await fetch(meta.url);
+    async fetchMap(meta, options) {
+      options?.signal?.throwIfAborted();
+      const signal = options?.signal;
+      const r = await fetch(meta.url, signal ? { signal } : undefined);
       if (!r.ok) throw new SessionExplorerError(`demo map ${r.status}`, 'not_found');
-      return parseMapBytes(new Uint8Array(await r.arrayBuffer()));
+      return parseMapBytes(await readResponseBytes(r, MAX_IMPORT_FILE_BYTES));
     },
   };
 }

@@ -27,7 +27,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 90));
   });
   act(() => root?.unmount());
   host?.remove();
@@ -56,7 +56,7 @@ async function mount(node: ReactNode) {
     click: async (el: Element) => {
       await act(async () => {
         el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 30));
+        await new Promise((r) => setTimeout(r, 90));
       });
     },
     text: () => target.textContent ?? '',

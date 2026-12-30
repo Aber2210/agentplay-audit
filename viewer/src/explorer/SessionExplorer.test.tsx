@@ -482,3 +482,33 @@ describe('SessionExplorer', () => {
     empty.unmount();
   });
 });
+
+
+describe('main session list consistency (T2C-13)', () => {
+  it('filters subagent/helper rows at the shared sessions source so selectedId, listIds and header agree', async () => {
+    const subRow = { ...row1, sessionId: 'local:claude-code:sub-x', role: 'subagent', calls: 5 };
+    const helpRow = { ...row1, sessionId: 'local:claude-code:help-x', role: 'helper', calls: 4 };
+    const rootRow = { ...row2, sessionId: 'local:claude-code:root-y', role: 'root', calls: 3 };
+    listReturn = listState({
+      data: { pages: [{ sessions: [subRow, helpRow, rootRow], hasMore: false, nextCursor: null }] },
+    });
+    const view = await mountExplorer();
+    const mockedMap = vi.mocked(useSessionExplorerMap);
+    await waitFor(
+      () => mockedMap.mock.lastCall?.[0] === 'local:claude-code:root-y',
+      'selectedId falls back to main session'
+    );
+    const lastArgs = mockedMap.mock.lastCall!;
+    expect(lastArgs[1]).toEqual(['local:claude-code:root-y']);
+    view.unmount();
+
+    window.history.replaceState(null, '', '/?session=local:claude-code:sub-x');
+    const view2 = await mountExplorer();
+    await waitFor(
+      () => vi.mocked(useSessionExplorerMap).mock.lastCall?.[0] === 'local:claude-code:root-y',
+      'URL session pointing at subagent also falls back to visible main session'
+    );
+    expect(vi.mocked(useSessionExplorerMap).mock.lastCall?.[1]).toEqual(['local:claude-code:root-y']);
+    view2.unmount();
+  });
+});

@@ -12,7 +12,7 @@ import { SessionExplorer } from '@/explorer/SessionExplorer';
 import { SessionExplorerSkeleton } from '@/explorer/SessionExplorerStates';
 import type { WindowKey } from '@/core/windowOptions';
 import { SessionMapSourceProvider } from '@/data/SourceContext';
-import { demoSource } from '@/data/demoSource';
+import { demoSource, dirRelativeUrl } from '@/data/demoSource';
 import { fileSource, type OpenResult } from '@/data/fileSource';
 import { httpSource, probeServer } from '@/data/httpSource';
 import type { SessionMapSource } from '@/data/source';
@@ -57,11 +57,13 @@ function useProbedMode(base: string): Mode {
   const [mode, setMode] = useState<Mode>('probing');
   useEffect(() => {
     let live = true;
-    void probeServer(base).then((ok) => {
+    const ac = new AbortController();
+    void probeServer(base, { signal: ac.signal }).then((ok) => {
       if (live) setMode(ok ? 'server' : 'demo');
     });
     return () => {
       live = false;
+      ac.abort();
     };
   }, [base]);
   return mode;
@@ -250,7 +252,7 @@ function AppBar({
   return (
     <header className="flex shrink-0 items-center gap-3">
       <div className="flex items-center gap-2">
-        <img src="entelligence-logo.svg" alt="" className="size-7" />
+        <img src={dirRelativeUrl("entelligence-logo.svg", document.baseURI)} alt="" className="size-7" />
         <span className="ds-text-body-sm-semibold text-ds-text-darker">agentplay</span>
       </div>
       {mode !== 'probing' ? (

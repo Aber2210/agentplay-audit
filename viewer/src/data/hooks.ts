@@ -23,7 +23,7 @@ export function useSessionExplorerStatus() {
   const source = useSessionMapSource();
   return useQuery({
     queryKey: sessionExplorerStatusKey(source.id),
-    queryFn: () => source.status(),
+    queryFn: ({ signal }) => source.status({ signal }),
     staleTime: 3 * 60 * 1000,
     retry: false,
   });
@@ -45,14 +45,27 @@ export function useSessionExplorerSessions(
       range.from ?? null,
       range.to ?? null,
     ],
-    queryFn: ({ pageParam }) =>
-      source.sessions({
-        search: search || undefined,
-        from: range.from,
-        to: range.to,
-        pageSize: SESSION_EXPLORER_PAGE_SIZE,
-        cursor: pageParam,
-      }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await source.sessions(
+        {
+          search: search || undefined,
+          from: range.from,
+          to: range.to,
+          pageSize: SESSION_EXPLORER_PAGE_SIZE,
+          cursor: pageParam,
+        },
+        { signal }
+      );
+      // Protocol guard in queryFn (never throw inside getNextPageParam, which
+      // TanStack calls synchronously while building render results).
+      if (page.hasMore && !page.nextCursor) {
+        throw new SessionExplorerError(
+          'sessions response declared hasMore without a nextCursor',
+          'internal_error'
+        );
+      }
+      return page;
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.hasMore ? last.nextCursor : null),
     enabled,
@@ -66,12 +79,13 @@ export function useSessionExplorerSessions(
 export const sessionExplorerMapBatchKey = (
   sourceId: string,
   ids: readonly string[]
-) => ['sessionExplorerMapBatch', sourceId, ids.join(',')] as const;
+) => ['sessionExplorerMapBatch', sourceId, [...ids]] as const;
 
 export const sessionExplorerMapDocKey = (
   sourceId: string,
+  sessionId: string | null,
   contentHash: string | null
-) => ['sessionExplorerMap', sourceId, contentHash] as const;
+) => ['sessionExplorerMap', sourceId, sessionId, contentHash] as const;
 
 /** Map URLs come from the data source (relative server URLs, or demo/file
  * sources). Some sources may issue URLs that expire, so re-resolve often. */
@@ -79,8 +93,8 @@ const MAP_URL_STALE_MS = 60 * 1000;
 
 /**
  * Batch-resolve the selected session plus the next two in the list, load the
- * selected map now and prefetch the other two into the contentHash-keyed
- * cache (documents are immutable per hash, so they never go stale). A map
+ * selected map now and prefetch the other two into the sessionId+contentHash-keyed
+ * cache (documents are immutable per session+hash, so they never go stale). A map
  * whose URL expired or whose download failed on the network is re-resolved
  * once before the caller shows its inline error.
  */
@@ -101,7 +115,7 @@ export function useSessionExplorerMap(
   const batchKey = sessionExplorerMapBatchKey(source.id, ids);
   const batch = useQuery({
     queryKey: batchKey,
-    queryFn: () => source.maps(ids),
+    queryFn: ({ signal }) => source.maps(ids, { signal }),
     enabled: ids.length > 0,
     staleTime: MAP_URL_STALE_MS,
     retry: 1,
@@ -116,25 +130,39 @@ export function useSessionExplorerMap(
   const found = selected && isMapFound(selected) ? selected : null;
 
   const loadDoc = useCallback(
-    (item: SessionExplorerMapMeta) =>
+    (item: SessionExplorerMapMeta, signal?: AbortSignal) =>
       fetchMapWithRetry(
         item.url,
         async () => {
-          const fresh = await source.maps([item.sessionId]);
+          const fresh = await source.maps([item.sessionId], signal ? { signal } : undefined);
           const m = fresh.maps.find((x) => x.sessionId === item.sessionId);
           if (!m || !isMapFound(m)) {
             throw new SessionExplorerError('Session map not found', 'not_found');
           }
           return m.url;
         },
-        (url) => source.fetchMap({ ...item, url })
+        (url) => source.fetchMap({ ...item, url }, signal ? { signal } : undefined)
       ),
     [source]
   );
 
   const doc = useQuery({
-    queryKey: sessionExplorerMapDocKey(source.id, found?.contentHash ?? null),
-    queryFn: () => loadDoc(found as SessionExplorerMapMeta),
+    queryKey: sessionExplorerMapDocKey(
+      source.id,
+      found?.sessionId ?? null,
+      found?.contentHash ?? null
+    ),
+    queryFn: ({ signal, queryKey }) => {
+      const [, , sid, hash] = queryKey;
+      const meta = (batch.data?.maps ?? []).find(
+        (m): m is SessionExplorerMapMeta =>
+          m.sessionId === sid && isMapFound(m) && m.contentHash === hash
+      );
+      if (!meta) {
+        throw new SessionExplorerError('Session map not found', 'not_found');
+      }
+      return loadDoc(meta, signal);
+    },
     enabled: !!found,
     staleTime: Infinity,
     gcTime: 10 * 60 * 1000,
@@ -146,25 +174,38 @@ export function useSessionExplorerMap(
     for (const m of batch.data?.maps ?? []) {
       if (m.sessionId === sessionId || !isMapFound(m)) continue;
       void queryClient.prefetchQuery({
-        queryKey: sessionExplorerMapDocKey(source.id, m.contentHash),
-        queryFn: () => loadDoc(m),
+        queryKey: sessionExplorerMapDocKey(source.id, m.sessionId, m.contentHash),
+        queryFn: ({ signal }) => loadDoc(m, signal),
         staleTime: Infinity,
         gcTime: 10 * 60 * 1000,
       });
     }
   }, [batch.data, sessionId, queryClient, loadDoc, source.id]);
 
-  const notFound = !!selected && !found;
+  // Third response shape beyond explicit `not_found` and valid meta: batch succeeded
+  // (not a placeholder from another session) but omitted `sessionId` entirely. Without
+  // treating this as an error, `data` is null and `isError` false -> permanent skeleton.
+  // Do NOT add to `unavailable` here: that would change `ids`/`batchKey` mid-render.
+  const missingFromBatch =
+    batch.isSuccess && !batch.isPlaceholderData && sessionId != null && !selected;
+  const notFound = (!!selected && !found) || missingFromBatch;
   const retry = async () => {
     await queryClient.invalidateQueries({ queryKey: batchKey });
     if (found) await doc.refetch();
   };
   return {
     data: doc.data ?? null,
-    isLoading: batch.isLoading || (!!found && doc.isLoading),
+    isLoading: notFound
+      ? false
+      : batch.isLoading ||
+        (batch.isFetching && (!batch.data || batch.isPlaceholderData)) ||
+        (!!found && doc.isLoading),
     isError: batch.isError || doc.isError || notFound,
     error: notFound
-      ? new SessionExplorerError('sessionMap not found', 'not_found')
+      ? new SessionExplorerError(
+          missingFromBatch ? 'sessionMap missing from batch response' : 'sessionMap not found',
+          'not_found'
+        )
       : (batch.error ?? doc.error ?? null),
     unavailable: unavailable as ReadonlySet<string>,
     retry,
@@ -188,7 +229,7 @@ export function usePromptImages(sessionId: string, throughTurn: number, enabled:
   const promptImages = source.promptImages?.bind(source);
   return useQuery({
     queryKey: promptImagesKey(source.id, sessionId, throughTurn),
-    queryFn: () => promptImages!(sessionId),
+    queryFn: ({ signal }) => promptImages!(sessionId, { signal }),
     enabled: enabled && !!promptImages,
     retry: false,
     staleTime: Infinity,
@@ -208,7 +249,7 @@ export function useHookDetail(sessionId: string, uuid: string | undefined) {
   const hookDetail = source.hookDetail?.bind(source);
   return useQuery({
     queryKey: hookDetailKey(source.id, sessionId, uuid ?? ''),
-    queryFn: () => hookDetail!(sessionId, uuid!),
+    queryFn: ({ signal }) => hookDetail!(sessionId, uuid!, { signal }),
     enabled: !!uuid && !!hookDetail,
     retry: false,
     staleTime: Infinity,

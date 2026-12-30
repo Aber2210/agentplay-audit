@@ -1,10 +1,12 @@
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs';
 import type { SessionMap, SessionMapEvent } from '@/core/schema';
 import { X } from '@phosphor-icons/react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { DetailRows, Rows, SideCard, toneClass } from '@/components/SidePrimitives';
+export { DetailRows } from '@/components/SidePrimitives';
 import {
   ERROR_SOURCES,
   ERROR_SOURCE_LABEL,
@@ -156,7 +158,7 @@ const NO_PICKS: readonly Category[] = [];
  * produced), Event (the event at the playhead) and Activity (recent events).
  * The Signals cards live in the sidebar's Insights tab (`InsightsPanel`).
  */
-export function SidePanels({
+function SidePanelsImpl({
   map,
   p,
   ordinals,
@@ -270,7 +272,7 @@ export function SidePanels({
  * The sidebar's Insights tab: counters at the playhead, signals, tool
  * categories, agents, models and review (the old Signals tab, moved).
  */
-export function InsightsPanel({
+function InsightsPanelImpl({
   map,
   p,
   ordinals,
@@ -304,60 +306,6 @@ export function InsightsPanel({
       <ModelsCard models={models} model={model} onSelect={onSelectModel} />
       <ReviewCard review={review} signals={signals} inScope={inScope} />
     </div>
-  );
-}
-
-function SideCard({
-  title,
-  aside,
-  children,
-  collapsible = false,
-  defaultOpen = true,
-  className,
-}: {
-  title: string;
-  aside?: ReactNode;
-  children: ReactNode;
-  /** render as a <details> section that can be folded away */
-  collapsible?: boolean;
-  defaultOpen?: boolean;
-  className?: string;
-}) {
-  if (collapsible) {
-    return (
-      <details
-        open={defaultOpen}
-        className="group rounded-xl border border-ds-border-subtlest bg-ds-surface-white p-3"
-      >
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 ds-text-body-xs-semibold text-ds-text-subtle group-open:mb-2 [&::-webkit-details-marker]:hidden">
-          <span>
-            <span
-              aria-hidden
-              className="mr-1 inline-block group-open:rotate-90"
-            >
-              ▸
-            </span>
-            {title}
-          </span>
-          {aside}
-        </summary>
-        {children}
-      </details>
-    );
-  }
-  return (
-    <section
-      className={cn(
-        'rounded-xl border border-ds-border-subtlest bg-ds-surface-white p-3',
-        className
-      )}
-    >
-      <div className="mb-2 flex shrink-0 items-center justify-between gap-2 ds-text-body-xs-semibold text-ds-text-subtle">
-        <span>{title}</span>
-        {aside}
-      </div>
-      {children}
-    </section>
   );
 }
 
@@ -423,7 +371,6 @@ function TaskCard({
       <SessionSummary
         map={map}
         summary={summary}
-        sessionStart={sessionStart}
         taskCount={tasks.length}
         noun={noun}
       />
@@ -597,19 +544,6 @@ function OutcomeLine({ map }: { map: SessionMap }) {
   );
 }
 
-export function DetailRows({ rows }: { rows: [string, string][] }) {
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 ds-text-body-xs-medium">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-ds-text-subtle">{k}</dt>
-          <dd className="text-right font-mono text-ds-text-darker">{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 /** The selected task: its name, span and what it cost. */
 function TaskDetail({
   task,
@@ -666,13 +600,11 @@ function TaskDetail({
 function SessionSummary({
   map,
   summary,
-  sessionStart,
   taskCount,
   noun,
 }: {
   map: SessionMap;
   summary: TaskSummary;
-  sessionStart: string;
   taskCount: number;
   noun: { one: string; many: string };
 }) {
@@ -684,7 +616,7 @@ function SessionSummary({
         rows={[
           [
             'Span',
-            `${clockAt(sessionStart, 0).slice(0, 5)}–${clockAt(sessionStart, map.session.durationMs).slice(0, 5)} · ${fmtDur(map.session.durationMs)}`,
+            `${clockAt(map.session.startedAt, 0).slice(0, 5)}–${clockAt(map.session.startedAt, map.session.durationMs).slice(0, 5)} · ${fmtDur(map.session.durationMs)}`,
           ],
           [noun.many, String(taskCount)],
           ['Requests', String(summary.requests)],
@@ -845,14 +777,6 @@ function ModelsCard({
     </SideCard>
   );
 }
-
-const toneClass = (tone?: 'bad' | 'warn') =>
-  tone === 'bad'
-    ? 'text-ds-danger-default'
-    : tone === 'warn'
-      ? 'text-ds-warning-default'
-      : 'text-ds-text-darker';
-
 function CountersCard({
   map,
   p,
@@ -1007,39 +931,6 @@ function SignalsCard({
         />
       </div>
     </SideCard>
-  );
-}
-
-function Rows({
-  rows,
-  onSeek,
-}: {
-  rows: DetailRow[];
-  onSeek?: (index: number) => void;
-}) {
-  return (
-    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 ds-text-body-xs-medium">
-      {rows.map((r) => (
-        <div key={r.k} className="contents">
-          <dt className="text-ds-text-subtle">{r.k}</dt>
-          <dd
-            className={cn('truncate text-right font-mono', toneClass(r.tone))}
-          >
-            {r.seek != null && onSeek ? (
-              <button
-                type="button"
-                onClick={() => onSeek(r.seek!)}
-                className="max-w-full cursor-pointer truncate rounded text-right underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ds-border-focus"
-              >
-                {r.v}
-              </button>
-            ) : (
-              r.v
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -1437,3 +1328,6 @@ function ReviewCard({
     </SideCard>
   );
 }
+
+export const SidePanels = memo(SidePanelsImpl);
+export const InsightsPanel = memo(InsightsPanelImpl);

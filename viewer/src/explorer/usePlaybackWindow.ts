@@ -3,10 +3,17 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   type KeyboardEvent,
 } from 'react';
 import type { SessionMap, SessionMapEvent } from '@/core/schema';
-import { initialPlayback, playbackReducer, replayKeyAction } from '@/core/playback';
+import {
+  MS_PER_EVENT,
+  SPEEDS,
+  initialPlayback,
+  playbackReducer,
+  replayKeyAction,
+} from '@/core/playback';
 import { MAP_RADIUS } from '@/core/mapGeometry';
 import {
   buildTree,
@@ -65,20 +72,32 @@ export function usePlaybackWindow(map: SessionMap) {
     dispatch({ type: 'sync', n: map.events.length });
   }, [map.events.length]);
 
-  // rAF loop while playing; the reducer turns elapsed ms into events.
+  // rAF loop while playing: accumulate fractional events in a ref (NOT in React
+  // state) and dispatch `advance` ONLY when >= 1 whole event has accrued, so
+  // 60/120Hz frames that do not move `p` never re-render the React tree.
+  const carryEventsRef = useRef(0);
   useEffect(() => {
     if (!pb.playing) return;
+    carryEventsRef.current = 0;
     let raf = 0;
-    let last = 0;
+    let last: number | null = null;
     const frame = (t: number) => {
-      const dt = last ? t - last : 0;
+      const dt = last === null ? 0 : Math.max(0, t - last);
       last = t;
-      if (dt) dispatch({ type: 'tick', dtMs: dt });
+      if (dt > 0) {
+        const speed = SPEEDS[pb.speedIdx] ?? 1;
+        carryEventsRef.current += (dt * speed) / MS_PER_EVENT;
+        const steps = Math.floor(carryEventsRef.current);
+        if (steps >= 1) {
+          carryEventsRef.current -= steps;
+          dispatch({ type: 'advance', steps });
+        }
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [pb.playing]);
+  }, [pb.playing, pb.speedIdx]);
 
   const seek = useCallback(
     (index: number) => dispatch({ type: 'seek', index }),

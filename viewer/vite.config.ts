@@ -2,8 +2,9 @@ import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
-// `base: './'` keeps every asset URL relative, so the built `dist/` can be
-// served from any path (the Python CLI mounts it wherever it likes).
+// `base: './'` keeps asset URLs relative to the served directory root.
+// Serve `dist/` from a directory URL ending in `/` (runtime `demo/` and logo URLs
+// normalize `document.baseURI` to a trailing-slash directory).
 // `AGENTPLAY_SERVER` proxies `/api` to a running `agentplay` server in dev.
 const server = process.env.AGENTPLAY_SERVER;
 

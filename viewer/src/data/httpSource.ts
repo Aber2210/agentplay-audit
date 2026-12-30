@@ -7,7 +7,7 @@ import {
   type SessionMap,
 } from '@/core/schema';
 import { SessionExplorerError } from './errors';
-import { parseMapBytes } from './parse';
+import { MAX_IMPORT_FILE_BYTES, parseMapBytes, readResponseBytes } from './parse';
 import { SESSION_MAP_BATCH_MAX, type SessionMapSource } from './source';
 
 async function failure(r: Response, what: string): Promise<SessionExplorerError> {
@@ -46,42 +46,47 @@ async function json(r: Response, what: string): Promise<unknown> {
  */
 export function httpSource(baseUrl: string): SessionMapSource {
   const base = baseUrl.replace(/\/+$/, '');
-  const get = (path: string) =>
-    fetch(`${base}${path}`, { headers: { Accept: 'application/json' } });
+  const get = (path: string, signal?: AbortSignal) =>
+    fetch(`${base}${path}`, {
+      headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    });
   return {
     id: `http:${base}`,
     label: 'Local sessions',
-    async status() {
-      const r = await get('/api/status');
+    async status(options) {
+      const r = await get('/api/status', options?.signal);
       if (!r.ok) throw await failure(r, 'status');
       return sessionExplorerStatusSchema.parse(await json(r, 'status'));
     },
-    async sessions(params) {
+    async sessions(params, options) {
       const qs = new URLSearchParams();
       if (params.from) qs.set('from', params.from);
       if (params.to) qs.set('to', params.to);
       if (params.search) qs.set('search', params.search);
       if (params.pageSize) qs.set('pageSize', String(params.pageSize));
       if (params.cursor) qs.set('cursor', params.cursor);
-      const r = await get(`/api/sessions?${qs.toString()}`);
+      const r = await get(`/api/sessions?${qs.toString()}`, options?.signal);
       if (!r.ok) throw await failure(r, 'sessions');
       return sessionExplorerSessionsSchema.parse(await json(r, 'sessions'));
     },
-    async maps(ids) {
+    async maps(ids, options) {
       const qs = new URLSearchParams();
       for (const id of ids.slice(0, SESSION_MAP_BATCH_MAX)) {
         qs.append('session_id', id);
       }
-      const r = await get(`/api/map?${qs.toString()}`);
+      const r = await get(`/api/map?${qs.toString()}`, options?.signal);
       if (!r.ok) throw await failure(r, 'map');
       return sessionExplorerMapBatchSchema.parse(await json(r, 'map'));
     },
-    async fetchMap(meta): Promise<SessionMap> {
+    async fetchMap(meta, options): Promise<SessionMap> {
       // A relative url is the server's own map-doc route; an absolute one
       // is supplied by the source (not this server), so it must not carry credentials.
       const absolute = /^[a-z]+:\/\//i.test(meta.url);
+      const signal = options?.signal;
       const r = await fetch(absolute ? meta.url : `${base}${meta.url}`, {
         credentials: absolute ? 'omit' : 'same-origin',
+        ...(signal ? { signal } : {}),
       });
       if (!r.ok) {
         throw new SessionExplorerError(
@@ -89,17 +94,17 @@ export function httpSource(baseUrl: string): SessionMapSource {
           r.status === 403 ? 'expired' : r.status === 404 ? 'not_found' : 'internal_error'
         );
       }
-      return parseMapBytes(new Uint8Array(await r.arrayBuffer()));
+      return parseMapBytes(await readResponseBytes(r, MAX_IMPORT_FILE_BYTES));
     },
-    async promptImages(sessionId) {
+    async promptImages(sessionId, options) {
       const qs = new URLSearchParams({ id: sessionId });
-      const r = await get(`/api/prompt-images?${qs.toString()}`);
+      const r = await get(`/api/prompt-images?${qs.toString()}`, options?.signal);
       if (!r.ok) throw await failure(r, 'promptImages');
       return promptImagesResponseSchema.parse(await json(r, 'promptImages'));
     },
-    async hookDetail(sessionId, uuid) {
+    async hookDetail(sessionId, uuid, options) {
       const qs = new URLSearchParams({ id: sessionId, uuid });
-      const r = await get(`/api/hook-detail?${qs.toString()}`);
+      const r = await get(`/api/hook-detail?${qs.toString()}`, options?.signal);
       if (!r.ok) throw await failure(r, 'hookDetail');
       return hookDetailResponseSchema.parse(await json(r, 'hookDetail'));
     },
@@ -115,10 +120,15 @@ export function httpSource(baseUrl: string): SessionMapSource {
 }
 
 /** True when `{base}/api/status` answers like an agentplay server. */
-export async function probeServer(baseUrl: string): Promise<boolean> {
+export async function probeServer(
+  baseUrl: string,
+  options?: { signal?: AbortSignal }
+): Promise<boolean> {
   try {
+    const signal = options?.signal;
     const r = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/status`, {
       headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
     });
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) {
       return false;

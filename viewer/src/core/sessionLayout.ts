@@ -611,6 +611,7 @@ export function agentOptionsInScope(
   scoped: SessionMap
 ): AgentOption[] {
   const active = new Set(scoped.events.map((e) => e.agent));
+  const byId = new Map(scoped.agents.map((a) => [a.id, a]));
   return options.map((o) => {
     if (o.id === 'main')
       return {
@@ -619,7 +620,7 @@ export function agentOptionsInScope(
         cost: scoped.totals.costUsd,
         empty: !hasReplayEvents(scoped),
       };
-    const a = scoped.agents.find((x) => x.id === o.id);
+    const a = byId.get(o.id);
     return {
       ...o,
       calls: a?.calls ?? 0,

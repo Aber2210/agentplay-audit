@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { CaretDown, Check } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import {
@@ -47,7 +47,7 @@ interface Props {
  * popover; the URL params and what each choice does are unchanged. What the
  * timeline, map and Activity highlight is the dock's category chips.
  */
-export function ExplorerToolbar(props: Props) {
+function ExplorerToolbarImpl(props: Props) {
   return (
     <div
       role="group"
@@ -287,3 +287,5 @@ function ModelPicker({ models, model, onModel }: Props) {
     </Picker>
   );
 }
+
+export const ExplorerToolbar = memo(ExplorerToolbarImpl);

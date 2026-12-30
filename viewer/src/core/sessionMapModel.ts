@@ -447,7 +447,7 @@ export function buildTree(map: SessionMap): SessionTree {
   const group = (id: string, name: string) => add(root, id, name, 'group');
   for (const e of map.events) {
     for (const t of e.targets ?? []) {
-      if (t.scope && t.label) {
+      if (t.scope === 'outside' && t.label) {
         add(
           group('g:outside', 'outside repos'),
           `place:${t.label}`,
@@ -1022,7 +1022,7 @@ export function buildCountersIndex(events: SessionMapEvent[]): CountersIndex {
       if (e.kind === 'skill') skills++;
       if (e.kind === 'subagent') subagents++;
       for (const t of e.targets ?? []) {
-        if (t.scope || t.file == null) continue;
+        if (t.scope === 'outside' || t.file == null) continue;
         if (t.touch === 'edit') edits.add(t.file);
         else if (t.touch === 'read') reads.add(t.file);
       }
@@ -1190,16 +1190,36 @@ export function fileCoverage(map: SessionMap): FileCoverage {
   return { edited, read, seen: touch.size - edited - read };
 }
 
+const touchesIndexCache = new WeakMap<
+  SessionMap,
+  {
+    events: SessionMap['events'];
+    byFile: Map<number, { read: number; edit: number; hit: number }>;
+  }
+>();
+
+/** Per-file touch counts computed once per `map.events` array and cached in O(1) lookup. */
 export function touchesOfFile(
   map: SessionMap,
   fileId: number
 ): { read: number; edit: number; hit: number } {
-  const c = { read: 0, edit: 0, hit: 0 };
-  for (const e of map.events) {
-    for (const t of e.targets ?? [])
-      if (t.scope !== 'outside' && t.file === fileId) c[t.touch]++;
+  let entry = touchesIndexCache.get(map);
+  if (!entry || entry.events !== map.events) {
+    const byFile = new Map<number, { read: number; edit: number; hit: number }>();
+    for (const e of map.events) {
+      for (const t of e.targets ?? []) {
+        if (t.scope === 'outside' || t.file == null) continue;
+        const c = byFile.get(t.file) ?? { read: 0, edit: 0, hit: 0 };
+        c[t.touch]++;
+        byFile.set(t.file, c);
+      }
+    }
+    entry = { events: map.events, byFile };
+    touchesIndexCache.set(map, entry);
   }
-  return c;
+  const c = entry.byFile.get(fileId);
+  // Return a fresh object each call so callers cannot mutate the cached counts.
+  return c ? { ...c } : { read: 0, edit: 0, hit: 0 };
 }
 
 // --- derived documents ------------------------------------------------------
@@ -1762,17 +1782,39 @@ export interface EventDescription {
   detail: string;
 }
 
+const describeIndexCache = new WeakMap<
+  SessionMap,
+  {
+    filesRef: SessionMap['files'];
+    reposRef: SessionMap['repos'];
+    fileById: Map<number, SessionMap['files'][number]>;
+    repoNameById: Map<string, string>;
+  }
+>();
+
+/** Memoized `file.id`/`repo.id` index per map arrays so `describeEvent` is O(1) per lookup. */
+function describeLookup(map: SessionMap) {
+  const hit = describeIndexCache.get(map);
+  if (hit && hit.filesRef === map.files && hit.reposRef === map.repos) return hit;
+  const fileById = new Map<number, SessionMap['files'][number]>();
+  for (const f of map.files) if (!fileById.has(f.id)) fileById.set(f.id, f);
+  const repoNameById = new Map<string, string>();
+  for (const r of map.repos) if (!repoNameById.has(r.id)) repoNameById.set(r.id, r.name);
+  const idx = { filesRef: map.files, reposRef: map.repos, fileById, repoNameById };
+  describeIndexCache.set(map, idx);
+  return idx;
+}
+
 export function describeEvent(
   map: SessionMap,
   e: SessionMapEvent,
   ordinals?: Map<string, number>
 ): EventDescription {
-  const f = e.targets?.find((t) => !t.scope && t.file != null);
-  const fo = f ? map.files.find((x) => x.id === f.file) : undefined;
-  const repo = fo
-    ? (map.repos.find((r) => r.id === fo.repo)?.name ?? fo.repo)
-    : '';
-  const place = e.targets?.find((t) => t.scope);
+  const { fileById, repoNameById } = describeLookup(map);
+  const f = e.targets?.find((t) => t.scope !== 'outside' && t.file != null);
+  const fo = f && f.file != null ? fileById.get(f.file) : undefined;
+  const repo = fo ? (repoNameById.get(fo.repo) ?? fo.repo) : '';
+  const place = e.targets?.find((t) => t.scope === 'outside');
   switch (e.kind) {
     case 'llm':
       return {

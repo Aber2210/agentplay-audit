@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { SessionMap } from '@/core/schema';
 import {
   OP_GLYPH,
@@ -110,11 +110,6 @@ interface Props {
   selected?: ReadonlySet<Category>;
 }
 
-interface Tip {
-  id: string;
-  x: number;
-  y: number;
-}
 
 function edgePath(n: TreeNode, root: TreeNode): string {
   const p = n.parent;
@@ -203,8 +198,16 @@ export function SessionMapSvg({
   // default.
   selected = ALL_CATEGORIES,
 }: Props) {
-  const [tip, setTip] = useState<Tip | null>(null);
-  const hover = tip?.id ?? null;
+  const [hoverId, setHoverIdState] = useState<string | null>(null);
+  const hoverIdRef = useRef<string | null>(null);
+  const hover = hoverId;
+  const setHoverId = (id: string | null) => {
+    if (hoverIdRef.current === id) return;
+    hoverIdRef.current = id;
+    setHoverIdState(id);
+  };
+  const tipPosRef = useRef({ x: 0, y: 0 });
+  const tipBoxRef = useRef<HTMLDivElement | null>(null);
   // Local, map-only "pinned leaf": clicking a visible leaf's label
   // toggles it. Does not touch ExplorerScope/URL/timeline/event chips.
   const [pinned, setPinned] = useState<string | null>(null);
@@ -314,11 +317,20 @@ export function SessionMapSvg({
   const onMove = (ev: MouseEvent<SVGSVGElement>) => {
     const id = (ev.target as Element).getAttribute?.('data-id');
     if (!id) {
-      if (tip) setTip(null);
+      setHoverId(null);
       return;
     }
     const box = ev.currentTarget.getBoundingClientRect();
-    setTip({ id, x: ev.clientX - box.left, y: ev.clientY - box.top });
+    const x = ev.clientX - box.left;
+    const y = ev.clientY - box.top;
+    tipPosRef.current = { x, y };
+    // Position updates go straight to the tooltip DOM node: staying on the same
+    // node does not re-render SessionMapSvg or its SVG layers on every mousemove.
+    if (tipBoxRef.current) {
+      tipBoxRef.current.style.left = `${Math.max(8, x + 12)}px`;
+      tipBoxRef.current.style.top = `${y + 12}px`;
+    }
+    setHoverId(id);
   };
 
   const onClick = (ev: MouseEvent<SVGSVGElement>) => {
@@ -369,7 +381,7 @@ export function SessionMapSvg({
         role="img"
         aria-label="Session map: repositories, files, MCP tools, skills, subagents and errors touched in this session"
         onMouseMove={onMove}
-        onMouseLeave={() => setTip(null)}
+        onMouseLeave={() => setHoverId(null)}
         onClick={onClick}
       >
         <g>
@@ -592,13 +604,14 @@ export function SessionMapSvg({
           })}
         </g>
       </svg>
-      {tip && tipNode ? (
+      {hover && tipNode ? (
         <MapTooltip
+          boxRef={tipBoxRef}
           map={map}
           node={tipNode}
           state={st.get(tipNode.id)}
-          x={tip.x}
-          y={tip.y}
+          x={tipPosRef.current.x}
+          y={tipPosRef.current.y}
         />
       ) : null}
     </div>
@@ -606,12 +619,14 @@ export function SessionMapSvg({
 }
 
 function MapTooltip({
+  boxRef,
   map,
   node,
   state,
   x,
   y,
 }: {
+  boxRef: { current: HTMLDivElement | null };
   map: SessionMap;
   node: TreeNode;
   state: NodeState | undefined;
@@ -633,6 +648,7 @@ function MapTooltip({
   const touches = fileId != null ? touchesOfFile(map, fileId) : null;
   return (
     <div
+      ref={boxRef}
       className="pointer-events-none absolute z-20 w-max max-w-[320px] rounded-lg border border-ds-border-subtlest bg-ds-surface-white p-2.5 shadow-md"
       style={{ left: Math.max(8, x + 12), top: y + 12 }}
       role="tooltip"

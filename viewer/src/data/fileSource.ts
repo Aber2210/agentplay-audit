@@ -6,9 +6,9 @@ import { SessionExplorerError } from './errors';
 import { listRows } from './memoryListing';
 import {
   MAX_IMPORT_FILE_BYTES,
-  fnv1a,
   parseMapBytes,
   rowFromMap,
+  sha256Hex,
 } from './parse';
 import type { SessionMapSource } from './source';
 
@@ -56,7 +56,7 @@ export function fileSource(): FileSource {
           const bytes = new Uint8Array(await f.arrayBuffer());
           const map = await parseMapBytes(bytes);
           const row = rowFromMap(map, {
-            contentHash: fnv1a(bytes),
+            contentHash: await sha256Hex(bytes),
             bytesGz: f.name.endsWith('.gz') ? bytes.length : null,
           });
           docs.set(row.sessionId, { map, row });
@@ -89,7 +89,8 @@ export function fileSource(): FileSource {
         }),
       };
     },
-    async fetchMap(meta) {
+    async fetchMap(meta, options) {
+      options?.signal?.throwIfAborted();
       const d = docs.get(meta.sessionId);
       if (!d) throw new SessionExplorerError('map not open', 'not_found');
       return d.map;

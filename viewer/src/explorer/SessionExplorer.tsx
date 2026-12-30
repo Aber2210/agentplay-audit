@@ -41,7 +41,7 @@ import { WINDOW_OPTIONS, type WindowKey } from '@/core/windowOptions';
 import { ExplorerToolbar } from './ExplorerToolbar';
 import { ExplorerSidebar, MapPane, type SidebarCtl } from './MapPlayerParts';
 import { SessionHeader } from './SessionHeader';
-import { SessionList } from './SessionList';
+import { SessionList, isMainSession } from './SessionList';
 import {
   InlineError,
   MapSkeleton,
@@ -141,7 +141,7 @@ function useExplorerSessions(windowKey: WindowKey) {
   const sessions = useMemo<SessionExplorerSession[]>(
     () =>
       dedupeSessions(list.data?.pages.flatMap((pg) => pg.sessions) ?? []).filter(
-        (s) => s.calls > 0
+        (s) => s.calls > 0 && isMainSession(s)
       ),
     [list.data]
   );
@@ -499,7 +499,7 @@ function MapPlayer({
   const x = useExplorerScope(sessionId, map);
   return (
     <MapPlayerBody
-      key={`${x.key}|${row?.contentHash ?? ''}|${map.events.length}`}
+      key={`${map.session.id}|${x.key}|${row?.contentHash ?? ''}|${map.events.length}`}
       x={x}
       row={row}
       sidebar={sidebar}
@@ -622,6 +622,49 @@ function MapPlayerBody({
   );
   const subInfo = sub ? (x.subs.find((s) => s.id === sub) ?? null) : null;
   const hasEvents = hasReplayEvents(map);
+  const { setScope, setLens, clearAll } = x;
+  const onExitLens = useCallback(() => setLens('main'), [setLens]);
+  const onTaskFilter = useCallback(
+    (task: number | null) => setScope((s0) => ({ ...s0, task })),
+    [setScope]
+  );
+  const onModelFilter = useCallback(
+    (m: string | null) => setScope((s0) => ({ ...s0, model: m })),
+    [setScope]
+  );
+  const filtered = hasScopeFilter(scope, sub);
+  const toolbar = useMemo(
+    () => (
+      <ExplorerToolbar
+        tasks={x.tasks}
+        task={scope.task}
+        onTask={onTaskFilter}
+        agents={agents}
+        lens={x.lens}
+        lensLabel={x.lensLabel}
+        onLens={setLens}
+        models={pickerModels}
+        model={scope.model}
+        onModel={onModelFilter}
+        filtered={filtered}
+        onClear={clearAll}
+      />
+    ),
+    [
+      x.tasks,
+      scope.task,
+      onTaskFilter,
+      agents,
+      x.lens,
+      x.lensLabel,
+      setLens,
+      pickerModels,
+      scope.model,
+      onModelFilter,
+      filtered,
+      clearAll,
+    ]
+  );
   // The review comment whose causal path the map is lighting, as the event
   // `seq`s on that path. Owned here because the comment is clicked in the
   // right-hand column and drawn on the map beside it.
@@ -695,23 +738,8 @@ function MapPlayerBody({
           map={map}
           row={row}
           lensLabel={x.lensLabel}
-          onExitLens={() => x.setLens('main')}
-          filters={
-            <ExplorerToolbar
-              tasks={x.tasks}
-              task={scope.task}
-              onTask={(task) => x.setScope((s0) => ({ ...s0, task }))}
-              agents={agents}
-              lens={x.lens}
-              lensLabel={x.lensLabel}
-              onLens={x.setLens}
-              models={pickerModels}
-              model={scope.model}
-              onModel={(m) => x.setScope((s0) => ({ ...s0, model: m }))}
-              filtered={hasScopeFilter(scope, sub)}
-              onClear={x.clearAll}
-            />
-          }
+          onExitLens={onExitLens}
+          filters={toolbar}
         />
         {/* The middle row takes whatever height the docked timeline
             leaves; the map scales into it and the details column scrolls
@@ -723,7 +751,7 @@ function MapPlayerBody({
             p={pb.p}
             onSeek={playback.seek}
             onNodeAction={onNodeAction}
-            filtered={hasScopeFilter(scope, sub)}
+            filtered={filtered}
             filteredCopy={emptyScopeDescription(scope, sub, taskNoun(x.tasks))}
             playing={pb.playing}
             selected={cats.selected}

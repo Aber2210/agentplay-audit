@@ -23,7 +23,83 @@ const isGzip = (b: Uint8Array) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b
 /** Caps mirroring the CLI's import limits (`cli.py`), so a dropped file or a
  * gzip bomb cannot exhaust the tab's memory. */
 export const MAX_IMPORT_FILE_BYTES = 64 * 1024 * 1024;
-export const MAX_IMPORT_DOC_BYTES = 256 * 1024 * 1024;
+/** Decompressed budget sized for a browser tab (UTF-16 decode + parsed object graph
+ * multiply peak heap well beyond raw bytes): 96 MB, not the CLI's 256 MB. */
+export const MAX_IMPORT_DOC_BYTES = 96 * 1024 * 1024;
+
+/**
+ * Stream a `fetch` response body with a hard byte cap enforced DURING download
+ * (never `arrayBuffer()` an unbounded body before checking size). Checks
+ * `Content-Length` first (cancels body immediately when declared size exceeds the
+ * cap, even if it later lies or drips more), then accumulates stream chunks and
+ * cancels the reader as soon as the running total exceeds `maxBytes`. Falls back
+ * to `arrayBuffer` only for mock/plain objects without a `ReadableStream` body.
+ */
+export async function readResponseBytes(
+  r: Response,
+  maxBytes: number = MAX_IMPORT_FILE_BYTES
+): Promise<Uint8Array> {
+  const headers = r.headers as Headers | undefined;
+  const clRaw = headers && typeof headers.get === "function" ? headers.get("content-length") : null;
+  if (clRaw) {
+    const declared = Number(clRaw);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      if (r.body) await r.body.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+  }
+  const body = r.body as ReadableStream<Uint8Array> | null | undefined;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw tooLarge();
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
+  }
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > maxBytes) throw tooLarge();
+  return new Uint8Array(buf);
+}
+
+/** SHA-256 hex for content identity (`fileSource` hashes) — never 32-bit FNV-1a. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const digest = await subtle.digest("SHA-256", bytes as unknown as BufferSource);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Non-WebCrypto fallback: 128-bit FNV-style multi-seed hex (never a lone 32-bit value).
+  const parts: string[] = [];
+  for (const seed of [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35]) {
+    let h = seed >>> 0;
+    for (let i = 0; i < bytes.length; i++) {
+      h ^= bytes[i];
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    parts.push(h.toString(16).padStart(8, "0"));
+  }
+  return parts.join("");
+}
 
 const tooLarge = () =>
   new SessionExplorerError('map is too large to open', 'too_large');

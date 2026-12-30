@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import type {
   SessionExplorerSession,
   SessionMap,
@@ -187,7 +187,7 @@ function SubagentPane({
 }
 
 /** The radial map, filling the middle row. */
-export function MapPane({
+function MapPaneComponent({
   map,
   model,
   p,
@@ -366,3 +366,5 @@ function TaskStrip({
     />
   );
 }
+
+export const MapPane = memo(MapPaneComponent);

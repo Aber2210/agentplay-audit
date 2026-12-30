@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { CaretLeft, CaretRight, X } from '@phosphor-icons/react';
 import type { SessionMap, SessionMapEvent } from '@/core/schema';
 import { Button } from '@/components/ui/button';
@@ -248,13 +248,69 @@ const markColor = (e: SessionMapEvent, c: Category) =>
     ? kindMeta(e.vcs?.action === 'pr_create' ? 'pr_create' : e.kind).color
     : CATEGORY_COLOR[c];
 
+const EVENT_ROW_H = 25;
+const EVENT_OVERSCAN = 12;
+
+interface EventRowProps {
+  i: number;
+  timeText: string;
+  color: string;
+  rotateSwatch: boolean;
+  label: string;
+  taskText: string;
+  agentText: string;
+  selected: boolean;
+  onPin: (i: number) => void;
+  onHover: (i: number) => void;
+}
+
+/** Single fixed-height row, memoized so hover/pin updates only re-render changed rows. */
+const EventRow = memo(function EventRow({
+  i,
+  timeText,
+  color,
+  rotateSwatch,
+  label,
+  taskText,
+  agentText,
+  selected,
+  onPin,
+  onHover,
+}: EventRowProps) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      style={{ height: EVENT_ROW_H }}
+      onClick={() => onPin(i)}
+      onMouseEnter={() => onHover(i)}
+      onFocus={() => onHover(i)}
+      className={cn(
+        'grid w-full grid-cols-[44px_10px_minmax(0,1fr)_40px_64px] items-center gap-2 border-b border-ds-border-subtlest px-3 py-1 text-left text-xs hover:bg-ds-gray-subtlest',
+        selected && 'bg-ds-brand-lightest'
+      )}
+    >
+      <span className="font-mono text-[11px] text-ds-text-subtle">{timeText}</span>
+      <span
+        aria-hidden
+        className={cn('size-2 rounded-sm', rotateSwatch && 'rotate-45 scale-90')}
+        style={{ background: color }}
+      />
+      <span className="truncate text-ds-text-default">{label}</span>
+      <span className="truncate text-[11px] text-ds-text-subtle">{taskText}</span>
+      <span className="truncate text-[11px] text-ds-text-subtle">{agentText}</span>
+    </button>
+  );
+});
+
 /**
  * The events list, opened from the dock's "List" button: every event in the
- * selected categories, in time order. It floats above the dock (over the map)
- * rather than pushing the layout; Escape or × closes it. Clicking a row pins
- * the event; hovering one highlights its mark on the timeline.
+ * selected categories, windowed to the visible slice (+ overscan) at fixed row
+ * height so a 20,000-event list never inserts 20,000 DOM buttons. Escape or ×
+ * closes it; clicking pins an event, hovering highlights its timeline mark.
  */
-export function EventsPanel({
+export const EventsPanel = memo(function EventsPanel({
   map,
   rows,
   selected,
@@ -275,6 +331,8 @@ export function EventsPanel({
   onClose: () => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewH, setViewH] = useState(300);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') onClose();
@@ -282,18 +340,39 @@ export function EventsPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  // Bring the pinned row into view when the list opens or the pin moves.
+  useEffect(() => {
+    const h = boxRef.current?.clientHeight || 300;
+    setViewH((prev) => (prev === h ? prev : h));
+  }, []);
+
+  // Scroll to pinned row by index*ROW_H so it works even when outside current slice;
+  // only re-run when the pinned target position changes (never on hover re-renders).
+  const pinnedIdx = pinned == null ? -1 : rows.indexOf(pinned);
   useEffect(() => {
     const box = boxRef.current;
-    const row = box?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (box && row) box.scrollTop = Math.max(0, row.offsetTop - 60);
-  }, [pinned]);
+    if (!box || pinnedIdx < 0) return;
+    const target = Math.max(0, pinnedIdx * EVENT_ROW_H - 60);
+    box.scrollTop = target;
+    setScrollTop((prev) => (prev === target ? prev : target));
+  }, [pinnedIdx]);
+
+  const handlePin = useCallback((i: number) => onPin(i), [onPin]);
+  const handleHover = useCallback((i: number) => onHover(i), [onHover]);
+
+  const total = rows.length;
+  const start = total ? Math.max(0, Math.floor(scrollTop / EVENT_ROW_H) - EVENT_OVERSCAN) : 0;
+  const end = total
+    ? Math.min(total, Math.ceil((scrollTop + viewH) / EVENT_ROW_H) + EVENT_OVERSCAN)
+    : 0;
+  const topPad = start * EVENT_ROW_H;
+  const bottomPad = Math.max(0, (total - end) * EVENT_ROW_H);
   const startedAt = map.session.startedAt;
+
   return (
     <div className="absolute bottom-full right-3 z-30 mb-1.5 flex max-h-[340px] w-[min(560px,90%)] flex-col rounded-lg border border-ds-border-default bg-ds-surface-white shadow-lg">
       <div className="flex items-center gap-2 border-b border-ds-border-subtlest px-3 py-2">
         <span className="ds-text-body-xs-semibold text-ds-text-darker">
-          {rows.length.toLocaleString()} events
+          {total.toLocaleString()} events
         </span>
         <span className="ds-text-body-xs-medium text-ds-text-subtle">
           categories follow the chips · click to pin on the timeline
@@ -313,52 +392,37 @@ export function EventsPanel({
         role="listbox"
         aria-label="Session events"
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        onScroll={(ev) => setScrollTop(ev.currentTarget.scrollTop)}
         onMouseLeave={() => onHover(null)}
       >
-        {rows.length ? (
-          rows.map((i) => {
-            const e = map.events[i];
-            const c = displayCategory(e, selected);
-            const sel = pinned === i;
-            return (
-              <button
-                key={i}
-                type="button"
-                role="option"
-                aria-selected={sel}
-                onClick={() => onPin(i)}
-                onMouseEnter={() => onHover(i)}
-                onFocus={() => onHover(i)}
-                className={cn(
-                  'grid w-full grid-cols-[44px_10px_minmax(0,1fr)_40px_64px] items-center gap-2 border-b border-ds-border-subtlest px-3 py-1 text-left text-xs hover:bg-ds-gray-subtlest',
-                  sel && 'bg-ds-brand-lightest'
-                )}
-              >
-                <span className="font-mono text-[11px] text-ds-text-subtle">
-                  {clockAt(startedAt, e.t).slice(0, 5)}
-                </span>
-                <span
-                  aria-hidden
-                  className={cn(
-                    'size-2 rounded-sm',
-                    c === 'out' && 'rotate-45 scale-90'
-                  )}
-                  style={{ background: markColor(e, c) }}
+        {total ? (
+          <>
+            {topPad > 0 ? <div aria-hidden="true" style={{ height: topPad }} /> : null}
+            {rows.slice(start, end).map((i) => {
+              const e = map.events[i];
+              const c = displayCategory(e, selected);
+              return (
+                <EventRow
+                  key={i}
+                  i={i}
+                  timeText={clockAt(startedAt, e.t).slice(0, 5)}
+                  color={markColor(e, c)}
+                  rotateSwatch={c === 'out'}
+                  label={eventRowLabel(map, e, ordinals)}
+                  taskText={typeof e.task === 'number' ? `T${e.task}` : ''}
+                  agentText={
+                    e.agent === 'main'
+                      ? 'main'
+                      : `Sub ${ordinals.get(e.agent ?? '') ?? ''}`
+                  }
+                  selected={pinned === i}
+                  onPin={handlePin}
+                  onHover={handleHover}
                 />
-                <span className="truncate text-ds-text-default">
-                  {eventRowLabel(map, e, ordinals)}
-                </span>
-                <span className="truncate text-[11px] text-ds-text-subtle">
-                  {typeof e.task === 'number' ? `T${e.task}` : ''}
-                </span>
-                <span className="truncate text-[11px] text-ds-text-subtle">
-                  {e.agent === 'main'
-                    ? 'main'
-                    : `Sub ${ordinals.get(e.agent ?? '') ?? ''}`}
-                </span>
-              </button>
-            );
-          })
+              );
+            })}
+            {bottomPad > 0 ? <div aria-hidden="true" style={{ height: bottomPad }} /> : null}
+          </>
         ) : (
           <p className="px-3 py-4 ds-text-body-xs-medium text-ds-text-subtle">
             No events in the selected categories in this scope. Switch a chip
@@ -368,4 +432,4 @@ export function EventsPanel({
       </div>
     </div>
   );
-}
+});

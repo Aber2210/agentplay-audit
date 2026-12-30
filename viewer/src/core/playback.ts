@@ -1,6 +1,7 @@
 /**
  * Playback state machine for the Session Explorer. Pure: the rAF loop in
- * SessionExplorer feeds `tick` with elapsed milliseconds, everything else is a
+ * hook in `usePlaybackWindow` advances whole integer events (`advance`); `tick`
+ * remains available for millisecond drivers. Everything else is a
  * user action. Unit-tested in `playback.test.ts`.
  */
 
@@ -28,7 +29,8 @@ export type PlaybackAction =
   | { type: 'pause' }
   | { type: 'toggle' }
   | { type: 'cycleSpeed' }
-  | { type: 'tick'; dtMs: number };
+  | { type: 'tick'; dtMs: number }
+  | { type: 'advance'; steps: number };
 
 export const initialPlayback: PlaybackState = {
   p: 0,
@@ -88,6 +90,12 @@ export function playbackReducer(
       if (s.p >= s.n - 1) return { ...s, playing: false, acc: 0 };
       const p = clamp(s.p + adv, s.n);
       return { ...s, p, acc: acc - adv, playing: p < s.n - 1 };
+    }
+    case 'advance': {
+      if (!s.playing || a.steps < 1) return s;
+      if (s.p >= s.n - 1) return { ...s, playing: false, acc: 0 };
+      const p = clamp(s.p + Math.floor(a.steps), s.n);
+      return { ...s, p, acc: 0, playing: p < s.n - 1 };
     }
     default:
       return s;

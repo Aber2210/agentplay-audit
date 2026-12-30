@@ -204,16 +204,18 @@ describe('query key helpers', () => {
     expect(sessionExplorerMapBatchKey('src', ['a', 'b'])).toEqual([
       'sessionExplorerMapBatch',
       'src',
-      'a,b',
+      ['a', 'b'],
     ]);
-    expect(sessionExplorerMapDocKey('src', 'hash')).toEqual([
+    expect(sessionExplorerMapDocKey('src', 's1', 'hash')).toEqual([
       'sessionExplorerMap',
       'src',
+      's1',
       'hash',
     ]);
-    expect(sessionExplorerMapDocKey('src', null)).toEqual([
+    expect(sessionExplorerMapDocKey('src', null, null)).toEqual([
       'sessionExplorerMap',
       'src',
+      null,
       null,
     ]);
     expect(promptImagesKey('src', 's1', 2)).toEqual(['promptImages', 'src', 's1', 2]);
@@ -297,7 +299,7 @@ describe('useSessionExplorerSessions', () => {
       to: '2026-09-30',
       pageSize: 50,
       cursor: null,
-    });
+    }, expect.objectContaining({ signal: expect.anything() }));
 
     view.click('s-next');
     await waitFor(() => view.text('s-ids') === 'a,b', 'second page');
@@ -308,7 +310,7 @@ describe('useSessionExplorerSessions', () => {
       to: '2026-09-30',
       pageSize: 50,
       cursor: 'c1',
-    });
+    }, expect.objectContaining({ signal: expect.anything() }));
   });
 
   it('sends undefined for blank search and an empty range', async () => {
@@ -322,7 +324,7 @@ describe('useSessionExplorerSessions', () => {
       to: undefined,
       pageSize: 50,
       cursor: null,
-    });
+    }, expect.objectContaining({ signal: expect.anything() }));
   });
 
   it('stays idle when disabled', async () => {
@@ -382,17 +384,17 @@ describe('useSessionExplorerMap', () => {
     await waitFor(() => view.text('m-data') === 's1', 'selected map');
     expect(view.text('m-state')).toBe('idle');
     expect(view.text('m-unavailable')).toBe('');
-    expect(m.maps).toHaveBeenCalledWith(['s1', 's2', 's3']);
-    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }));
+    expect(m.maps).toHaveBeenCalledWith(['s1', 's2', 's3'], expect.objectContaining({ signal: expect.anything() }));
+    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }), expect.objectContaining({ signal: expect.anything() }));
 
     await waitFor(
       () =>
-        Boolean(client.getQueryData(sessionExplorerMapDocKey('test-source', 'h-s2'))) &&
-        Boolean(client.getQueryData(sessionExplorerMapDocKey('test-source', 'h-s3'))),
+        Boolean(client.getQueryData(sessionExplorerMapDocKey('test-source', 's2', 'h-s2'))) &&
+        Boolean(client.getQueryData(sessionExplorerMapDocKey('test-source', 's3', 'h-s3'))),
       'neighbour prefetch'
     );
-    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's2' }));
-    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's3' }));
+    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's2' }), expect.objectContaining({ signal: expect.anything() }));
+    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's3' }), expect.objectContaining({ signal: expect.anything() }));
     expect(m.fetchMap).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's4' }));
   });
 
@@ -417,17 +419,16 @@ describe('useSessionExplorerMap', () => {
     expect(m.fetchMap).not.toHaveBeenCalled();
   });
 
-  it('treats a batch without the selected id as no map and no error', async () => {
+  it('treats a batch without the selected id as a retryable error, never an endless skeleton', async () => {
     const m = makeSource();
-    m.maps.mockResolvedValue(batch([]));
+    m.maps.mockResolvedValueOnce(batch([])).mockResolvedValue(batch([found('s1', 'h-1')]));
     const view = mount(m.source, <MapProbe sessionId="s1" listIds={['s1']} />);
-    await waitFor(() => m.maps.mock.calls.length === 1, 'batch call');
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    expect(view.text('m-state')).toBe('idle');
+    await waitFor(() => view.text('m-state') === 'err:not_found', 'missing from batch is an error');
     expect(view.text('m-data')).toBe('');
     expect(m.fetchMap).not.toHaveBeenCalled();
+
+    view.click('m-retry');
+    await waitFor(() => view.text('m-data') === 's1', 'retry after missing batch recovers');
   });
 
   it('retries a failed batch once automatically and again on demand', async () => {
@@ -441,7 +442,7 @@ describe('useSessionExplorerMap', () => {
     view.click('m-retry');
     await waitFor(() => view.text('m-data') === 's1', 'retry success');
     expect(m.maps).toHaveBeenCalledTimes(3);
-    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }));
+    expect(m.fetchMap).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }), expect.objectContaining({ signal: expect.anything() }));
   });
 
   it('re-resolves an expired map URL once before loading the document', async () => {
@@ -457,7 +458,7 @@ describe('useSessionExplorerMap', () => {
     expect(m.fetchMap).toHaveBeenCalledTimes(2);
     expect(m.fetchMap.mock.calls[0][0]).toMatchObject({ url: '/api/map/s1?old' });
     expect(m.fetchMap.mock.calls[1][0]).toMatchObject({ url: '/api/map/s1?fresh' });
-    expect(m.maps).toHaveBeenCalledWith(['s1']);
+    expect(m.maps).toHaveBeenCalledWith(['s1'], expect.objectContaining({ signal: expect.anything() }));
     expect(m.maps).toHaveBeenCalledTimes(2);
   });
 
@@ -533,7 +534,7 @@ describe('usePromptImages', () => {
     const m = makeSource({ withPromptImages: true });
     const view = mount(m.source, <PromptImagesProbe throughTurn={1} />);
     await waitFor(() => view.text('pi') === 'ok:1', 'prompt images');
-    expect(m.promptImages).toHaveBeenCalledWith('s1');
+    expect(m.promptImages).toHaveBeenCalledWith('s1', expect.objectContaining({ signal: expect.anything() }));
     expect(client.getQueryData(promptImagesKey('test-source', 's1', 1))).toMatchObject({
       turns: [{ turn: 1 }],
     });
@@ -586,7 +587,7 @@ describe('useHookDetail', () => {
     const m = makeSource({ withHookDetail: true });
     const view = mount(m.source, <HookDetailProbe uuid="u1" />);
     await waitFor(() => view.text('hd') === 'ok:blocked command', 'hook detail');
-    expect(m.hookDetail).toHaveBeenCalledWith('s1', 'u1');
+    expect(m.hookDetail).toHaveBeenCalledWith('s1', 'u1', expect.objectContaining({ signal: expect.anything() }));
     expect(client.getQueryData(hookDetailKey('test-source', 's1', 'u1'))).toMatchObject({
       message: 'blocked command',
       command: 'rm -rf build',

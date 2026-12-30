@@ -355,7 +355,14 @@ export function SessionTimeline({
           />
           {taskWindows.length > 1 ? (
             <ul className="sr-only" aria-label={`${noun.many} on the timeline`}>
-              {taskWindows.map((w) => (
+              {(taskWindows.length <= 200
+                ? taskWindows
+                : (() => {
+                    const activeW = taskWindows.find((w) => w.start <= p && p <= w.end) ?? taskWindows[0];
+                    const center = Math.max(0, taskWindows.indexOf(activeW) - 50);
+                    return taskWindows.slice(center, center + 100);
+                  })()
+              ).map((w) => (
                 <li key={w.n}>
                   {noun.one} {w.n}: {w.name}
                 </li>

@@ -50,7 +50,7 @@ export function EmptyState({
     >
       <div
         className={cn(
-          'flex shrink-0 items-center justify-center rounded-lg border border-ds-brand-subtlest bg-ds-brand-lightest/20',
+          'flex shrink-0 items-center justify-center rounded-lg border border-ds-brand-subtlest bg-ds-brand-lightest',
           sm ? 'size-8' : 'size-10'
         )}
         aria-hidden

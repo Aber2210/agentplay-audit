@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryStates } from 'nuqs';
 import type { SessionMap } from '@/core/schema';
 import { agentLabel, deriveLensDoc, subagentOrdinal } from '@/core/sessionMapModel';
+import { sessionTasks as sessionTasksFn } from '@/core/sessionScope';
 import { orderedSubagents, taskSummaries } from '@/core/sessionLayout';
 import { CLEAR_SCOPE_PARAMS, SCOPE_PARAMS } from './urlParams';
 import {
   deriveScopeDoc,
+  eventModels,
   modelUsage,
+  scopeHasAgentEvent,
   normalizeScope,
   scopeForSession,
   sessionTasks,
@@ -54,7 +57,9 @@ export function useExplorerScope(sessionId: string, rawMap: SessionMap) {
     unowned,
   } = useMemo(() => scopeForSession(params, sessionId), [params, sessionId]);
   const ordinals = useMemo(() => subagentOrdinal(fullMap), [fullMap]);
-  const tasks = useMemo(() => sessionTasks(fullMap).tasks, [fullMap]);
+  const taskWindows = useMemo(() => sessionTasks(fullMap), [fullMap]);
+  const tasks = taskWindows.tasks;
+  const fullEventModels = useMemo(() => eventModels(fullMap), [fullMap]);
   const models = useMemo(() => modelUsage(fullMap), [fullMap]);
   // A task or model this session does not have reads as unset (like `?sub=`).
   const scope = useMemo(
@@ -76,37 +81,86 @@ export function useExplorerScope(sessionId: string, rawMap: SessionMap) {
       });
   }, [stale, unowned, scope, urlScope, sub, sessionId, setParams]);
 
+  // nuqs evaluates a functional updater against `stateRef.current`, which React
+  // only mutates inside the deferred state updater (after batching). Two
+  // synchronous `setScope` calls in one act would therefore read the same stale
+  // snapshot. Keep a local pending merge queue keyed by the queued params and
+  // clear it once committed `params` arrive, while nuqs still merges plain keys.
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  type QueuedScopeParams = {
+    task: number | null;
+    model: string | null;
+    sub: string | null;
+    ss: string | null;
+  };
+  const pendingParamsRef = useRef<QueuedScopeParams | null>(null);
+  const flushScheduledRef = useRef(false);
+  useEffect(() => {
+    pendingParamsRef.current = null;
+  }, [params]);
+  // Coalesce all setScope/setLens calls within the same tick into ONE setParams
+  // call so nuqs performs a single URL write carrying every merged key.
+  const scheduleScopeFlush = useCallback(() => {
+    if (flushScheduledRef.current) return;
+    flushScheduledRef.current = true;
+    queueMicrotask(() => {
+      flushScheduledRef.current = false;
+      const merged = pendingParamsRef.current;
+      if (merged) void setParams(merged);
+    });
+  }, [setParams]);
+
   const setScope = useCallback<SetScope>(
     (next, opts) => {
-      const s1 = typeof next === 'function' ? next(scope) : next;
-      // An agent with nothing in the new scope would land on an empty replay:
-      // close its lens (the filter that was just changed wins).
+      const base: QueuedScopeParams = pendingParamsRef.current ?? paramsRef.current;
+      const prevScope = normalizeScope(
+        scopeForSession(base, sessionId).scope,
+        tasks,
+        models
+      );
+      const s1 = typeof next === 'function' ? next(prevScope) : next;
+      const prevLens = resolveLens(fullMap, base.sub);
+      const activeLens = prevLens === 'main' ? null : prevLens;
+      // Close the lens only via a short-circuit predicate (never materialize a map).
       const dropLens =
-        sub != null &&
-        (opts?.clearLens ||
-          !deriveScopeDoc(fullMap, s1).events.some((e) => e.agent === sub));
-      void setParams({
+        activeLens != null &&
+        (opts?.clearLens || !scopeHasAgentEvent(fullMap, s1, activeLens));
+      const effectiveSub = dropLens ? null : activeLens;
+      const nextParams: QueuedScopeParams = {
         task: s1.task,
         model: s1.model,
-        ...(dropLens ? { sub: null } : {}),
-        ss: isEmptyScope(s1, dropLens ? null : sub) ? null : sessionId,
-      });
+        sub: effectiveSub,
+        ss: isEmptyScope(s1, effectiveSub) ? null : sessionId,
+      };
+      pendingParamsRef.current = nextParams;
+      scheduleScopeFlush();
     },
-    [scope, setParams, sessionId, sub, fullMap]
+    [scheduleScopeFlush, sessionId, tasks, models, fullMap]
   );
+
   const setLens = useCallback(
     (id: string) => {
       const nextSub = id === 'main' ? null : id;
-      void setParams({
+      const base = pendingParamsRef.current ?? paramsRef.current;
+      const prevScope = scopeForSession(base, sessionId).scope;
+      const nextParams: QueuedScopeParams = {
+        task: base.task,
+        model: base.model,
         sub: nextSub,
-        ss: isEmptyScope(scope, nextSub) ? null : sessionId,
-      });
+        ss: isEmptyScope(prevScope, nextSub) ? null : sessionId,
+      };
+      pendingParamsRef.current = nextParams;
+      scheduleScopeFlush();
     },
-    [scope, setParams, sessionId]
+    [scheduleScopeFlush, sessionId]
   );
 
   const clearAll = useCallback(
-    () => void setParams(CLEAR_SCOPE_PARAMS),
+    () => {
+      pendingParamsRef.current = null;
+      void setParams(CLEAR_SCOPE_PARAMS);
+    },
     [setParams]
   );
 
@@ -116,8 +170,12 @@ export function useExplorerScope(sessionId: string, rawMap: SessionMap) {
   );
   const taskSums = useMemo(() => taskSummaries(fullMap), [fullMap]);
   const scoped = useMemo(
-    () => deriveScopeDoc(fullMap, scope),
-    [fullMap, scope]
+    () =>
+      deriveScopeDoc(fullMap, scope, {
+        taskOf: taskWindows.taskOf,
+        models: fullEventModels,
+      }),
+    [fullMap, scope, taskWindows, fullEventModels]
   );
   const map = useMemo(() => {
     // A lens on an agent with nothing in this scope shows an empty replay,
