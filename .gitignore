@@ -18,3 +18,5 @@ python/src/agentplay/viewer/
 # Local review artifacts (not part of the project).
 .audit/
 _tpir/
+# Local remediation scratch (repro scripts, stress logs; per-machine).
+.remediation-work/

@@ -8,7 +8,7 @@ PY ?= python3
 VPY := $(VENV)/bin/python
 endif
 
-.PHONY: setup test test-python test-viewer check lint viewer run clean
+.PHONY: setup test test-python test-viewer check lint context-check viewer run clean
 
 setup:
 	$(PY) -m venv $(VENV)
@@ -30,6 +30,10 @@ lint:
 
 check: lint test
 	$(PY) scripts/check_clean.py --strict
+	$(PY) scripts/context_gate.py check --repo . --final
+
+context-check:
+	$(PY) scripts/context_gate.py check --repo .
 
 # Build the web viewer (this also writes dist/THIRD_PARTY_LICENSES.txt) and copy it into the Python package
 # so `agentplay view` serves it.

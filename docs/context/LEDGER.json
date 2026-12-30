@@ -1,0 +1,260 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-30T19:22:43+08:00",
+  "stage": "T02-redaction",
+  "strategy": "docs/context/STRATEGY.md",
+  "next_action": "开始 T02：收口 trigger/srcUuid/stop/default_model/vcs.action 脱敏护栏并补测试",
+  "context_strategy": {
+    "reviewed_at": "2026-12-30T19:22:43+08:00",
+    "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
+    "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
+  },
+  "gate": {
+    "last_checkpoint": "CP-002"
+  },
+  "tasks": [
+    {
+      "id": "T01",
+      "priority": "P0",
+      "status": "done",
+      "title": "确认上轮完全核查 + 建立并优化无限上下文强制门禁 + Python 3.11 CI 下限 job",
+      "evidence": [
+        "scripts/context_gate.py（新增 init、in_progress/deferred 强制 next_action、checkpoint 记录 git_head、JSON 与 LEDGER.md 渲染同步检查）",
+        "AGENTS.md、docs/context/STRATEGY.md 优化重写并落盘强制节点/压缩前 checkpoint 规则",
+        "Makefile check 接入 context_gate --final 并恢复 context-check，.github/workflows/ci.yml 双平台接入门禁并新增 python-3-11-floor job，docs/layout.md 同步，.gitignore 忽略 .remediation-work/",
+        "python/tests/test_context_gate.py 4 个契约测试"
+      ],
+      "verification": [
+        "pytest tests/test_context_gate.py -> 4 passed (exit 0)",
+        "ruff check --config python/pyproject.toml scripts/context_gate.py tests/test_context_gate.py -> All checks passed!",
+        "python scripts/check_clean.py --strict -> clean (exit 0)",
+        "覆盖核对脚本：70/70 python/src 与 70/70 viewer 非测试 TS/TSX 全部落入审查域；补做 37 个 .tsx 严格未用扫描（非测试 0 违规）与危险模式扫描（0 命中），确认无遗漏代码盲区"
+      ],
+      "notes": "code-audit v2.8.0 CODE_EXT 不含 .tsx 导致 37 个组件未进静态 L0，已由 T2C 域、TPIR scope_in 与本次补扫覆盖。"
+    },
+    {
+      "id": "T02",
+      "priority": "P0",
+      "status": "pending",
+      "title": "脱敏红线收口：trigger/srcUuid/stop、default_model、vcs.action 与统一出口标识护栏",
+      "notes": "对应 R1-A-01(P0)、T2A-06、T2A-03 的脱敏面；同步修 gh -R/--repo 参数跳过解析",
+      "next_action": "在 _builder_claude.py、builder.py、_builder_rules.py、_builder_outputs.py 实现白名单/枚举/_safe_label 护栏并新增 test_remediation_redaction.py"
+    },
+    {
+      "id": "T03",
+      "priority": "P1",
+      "status": "pending",
+      "title": "Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛）",
+      "notes": "对应 R1-A-02、T2B-01、T2B-02、T2B-03、store.py 内 R1-A-03 错位行 key 校验、store.reindex 假成功根因与 pipeline save_index OSError 处理；reindex CLI 退出码在 T04 落",
+      "next_action": "读 store.py 全文与 pipeline.py 保存尾部，实现锁内读-合并-写与 Windows 瞬态 PermissionError 退避重试，补并发屏障与故障注入测试"
+    },
+    {
+      "id": "T04",
+      "priority": "P1",
+      "status": "pending",
+      "title": "CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1）",
+      "notes": "对应 R1-B-01、R1-B-02、R1-C-03、T2B-04、T2B-05 CLI 侧、T2B-06、T2B-07、T2B-08、T2B-09、T2B-10、T2B-11、T2B-12、T2B-14",
+      "next_action": "T03 完成后修改 cli.py、server.py、account.py、prompt_images.py 并补边界与异常注入测试"
+    },
+    {
+      "id": "T05",
+      "priority": "P1",
+      "status": "pending",
+      "title": "materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理）",
+      "notes": "对应 T2A-01、T2A-02、T2A-20 + code-audit L1:3ce1d8:97c749、L1:1cfa52:c51990、T2A-18、T2A-23",
+      "next_action": "T04 完成后修改 materialize/_common.py 与各 DB materializer，跑 test_materialize_* 与并发写测试"
+    },
+    {
+      "id": "T06",
+      "priority": "P1",
+      "status": "pending",
+      "title": "解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC）",
+      "notes": "对应 T1-A5、T2A-10、T2A-08、code-audit agentId、T2A-09、T2A-07、T2A-14、T2A-12、T2A-13、T2A-15、T1-A4",
+      "next_action": "T05 完成后在 _jsonl_utils 加共享 finite_int/UTC helper 并替换各 parser 私有拷贝，补畸形类型参数化测试"
+    },
+    {
+      "id": "T07",
+      "priority": "P1",
+      "status": "pending",
+      "title": "解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释）",
+      "notes": "对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释",
+      "next_action": "T06 完成后处理 codex.py、source.py、builder 文件映射与 qoder/zed 重复骨架，补测试"
+    },
+    {
+      "id": "T08",
+      "priority": "P1",
+      "status": "pending",
+      "title": "Builder 结果与截断性能一致性（classify_outcome 两类错误求和与 incomplete 尾部判断、contentHash 文档公式对齐、_tool_result_ids 线性化、_index_* 公共 sniff 骨架）",
+      "notes": "对应 R1-C-01、R1-C-02、R1-B-03/T2A-16、L1:79824f:903b4f、format.md:198/223 同步",
+      "next_action": "T07 完成后修改 _builder_outputs.py、_builder_claude.py 与 format.md/schema 注释一致性并跑 builder 测试"
+    },
+    {
+      "id": "T09",
+      "priority": "P1",
+      "status": "pending",
+      "title": "Viewer 契约与模型层（zod null 归一与过宽收紧、tasks 整体回退、lens outcome、recomputeTotals、seq 映射、verification err、深路径栈、MCP id 撞、categories/feed、skippedLines/truncated 展示、core 纯层边界）",
+      "notes": "对应 T2C-01、11、02、03、04、05、07、08、09、10、12、14、24 与 T2C-26/27 死导出/常量收敛、R1-C-04/T2C-30 ?server 文档与反馈",
+      "next_action": "T08 完成后修改 viewer/src/core/schema.ts、sessionScope.ts、sessionMapModel.ts、相关 URL 参数与测试"
+    },
+    {
+      "id": "T10",
+      "priority": "P1",
+      "status": "pending",
+      "title": "Viewer hooks/组件/性能/资源与样式（query key、batch 缺项错误态、AbortSignal、setScope 函数式不丢参、playback rAF 余量入 ref、deriveScopeDoc 单遍与短路、EventsPanel 索引/窗口化、SessionMapSvg 优化、/api 与下载限长、Tailwind 缺失 token）",
+      "notes": "对应 T2C-16、17、18、19、20、21、22、23、15、29、31、06、13、25 原语共用与 T1-C1、C3、C4",
+      "next_action": "T09 完成后修改 viewer/src/data、hooks、explorer 组件与 tailwind/dialog/EmptyState 并补 vitest"
+    },
+    {
+      "id": "T11",
+      "priority": "P2",
+      "status": "pending",
+      "title": "Python 死代码/死属性生产者与冗余壳清理（死模块与零读取 span 属性、18 个死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 13 home 名单收敛、public refs 接口）",
+      "notes": "对应 T1-A1、A2、A3、A6、A7、T1-C2、B1、B2、T2A-25、T2A-17（随死模块删除消除）；以 map content_hash 不变性为保护验证",
+      "next_action": "T10 完成后先建立 fixture map content_hash 基线测试，再分小步删除死生产者并全量 pytest 验证"
+    },
+    {
+      "id": "T12",
+      "priority": "P2",
+      "status": "pending",
+      "title": "可测试性、E2E 与文档护栏（autouse conftest 隔离、并发测试 barrier 化、symlink 用例拆分、zod/schema 自动差分、Tailwind 类存在性测试、build:bundled 跨平台同步、smoke 可见性与子进程回收、tsconfig 未用检查、README 参数表与文档同步）",
+      "notes": "对应 T2B-16、T2B-17、T2A-22 活分支测试、T2B-13 check_clean 扩展路径检查、T2C-32、T2C-33、T2C-34、T1-B3、O-01、README:335 测试数",
+      "next_action": "T11 完成后实现测试/E2E/文档护栏改动并全量运行验证"
+    },
+    {
+      "id": "T13",
+      "priority": "P0",
+      "status": "pending",
+      "title": "全量终检、并发压测与双检回归（make check 等价全门禁、coverage 门槛、benchmark、E2E、16 进程并发压测多轮、check_clean、context_gate --final、审查台账同步核实）",
+      "notes": "确认所有任务 done 或带理由与触发条件的 deferred 后再运行 check --final 并做最终本地 commit",
+      "next_action": "T12 完成后执行完整回归套件与压力测试并收尾台账"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D-001",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "无限上下文门禁优化落盘：磁盘 LEDGER.json 为唯一任务状态来源，强制每节点/临近压缩执行 checkpoint + check，并接入 Makefile check 与 CI。",
+      "rationale": "用户明确要求设为必须遵从的门禁；相对上一版增加了 init、next_action 强制、git_head 绑定与 LEDGER.md 同步校验，单测 4 项通过。"
+    },
+    {
+      "id": "D-002",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "批次按文件内聚分组而非纯按优先级跨文件穿插，避免同一文件在多个批次反复修改产生上下文重复加载。",
+      "rationale": "cli.py、store.py、schema.ts、sessionScope.ts 在多个根因中同时出现；文件内聚分批能显著降低 diff 与上下文消耗，P0/P1 仍在最早涉及批次优先修。"
+    },
+    {
+      "id": "D-003",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "agentplay/v1 消费端 JSON Schema 不因 producer 清洗而加严枚举（如 compaction.trigger 不加 enum 拒绝旧文件）；清洗只在生产端执行。",
+      "rationale": "README/format 承诺 v1 向后兼容与第三方 producer 可写；给 schema 加严枚举会导致既有或第三方合法 string 被拒（重蹈 T2C-01 漂移）。"
+    },
+    {
+      "id": "D-004",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "contentHash 的 provenance 偏差通过更新 docs/format.md 明确同时剔除 session.cliVersion 与顶层 provenance 解决，不改实现公式。",
+      "rationale": "builder.py 注释说明剔除 provenance 是为了让 import 写入来源信息后不触发内容冲突；若改为文档公式会让同内容重复 import 被误判为 different content（违反 README:209）。"
+    },
+    {
+      "id": "D-005",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "playback rAF 余量移入 hook 的 ref 累积、仅整数事件步进才 dispatch tick，保留 playbackReducer 纯函数签名与行为不变。",
+      "rationale": "若 reducer 在 acc<1 时返回原 state 会丢失小数时间余量；在 hook 层累加余量可同时消除 70%–92.5% 空转 render 且不破坏 reducer 契约。"
+    },
+    {
+      "id": "D-006",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "import 校验对齐 schema 的必需字段与元素类型，但 totals 缺失子键按 additive 补默认值而非强制 8 键必填；运行时仍保持纯标准库零依赖（不引入 jsonschema 到运行时）。",
+      "rationale": "jsonschema 已是 dev 依赖，用于 CI 参数化差分测试验证 Python 校验与 schema.json 一致；运行时做精简结构校验即可满足 format.md:229。"
+    },
+    {
+      "id": "D-007",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "死代码清理以 map 产物 content_hash 不变性和全量测试/覆盖率门禁作为安全网；两套 Claude 解析器整体合并延期。",
+      "rationale": "_builder_claude 与 parsers/claude_code 输出模型不同（子代理逐请求与 hooks vs span 树），整体合并属高风险架构重写且已有 claude_common 共享内核；删除已证明零消费者写入的 span 属性风险低且可验证。"
+    },
+    {
+      "id": "D-008",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "文件长度本身不作为重构目标；SidePanels 等组件只做原语共用和职责外依赖消除，不做纯行数机械拆分。",
+      "rationale": "符合仓库既有架构原则（高内聚/职责边界而非行数）；减少无行为收益的大规模文件搬移风险。"
+    },
+    {
+      "id": "D-009",
+      "at": "2026-12-30T19:22:16+08:00",
+      "decision": "每个可验证批次测试通过后允许本地 git commit 但不 push；临时脚本/日志/pytest basetemp 一律放仓库内 .remediation-work/ 以兼容开启的沙箱。",
+      "rationale": "本地 commit 给 checkpoint 的 git_head 提供精确恢复锚点；沙箱开启时写仓库外临时目录可能被拒绝。"
+    }
+  ],
+  "risks": [
+    {
+      "id": "R01",
+      "risk": "修改 Store 锁与合并逻辑可能引入死锁或降低并发吞吐。",
+      "mitigation": "保持锁顺序固定 self._lock -> _PROCESS_INDEX_LOCK -> _exclusive_index_lock；锁内只做内存合并与原子写，不在持锁时做网络/子进程；跑多轮 16 进程压测与现有跨进程测试。",
+      "status": "open"
+    },
+    {
+      "id": "R02",
+      "risk": "删除死模块与死属性写入时同步修改专属测试可能降低 coverage 行覆盖率。",
+      "mitigation": "删前以 map content_hash 不变性保护 map 输出；新增修复回归测试覆盖大量新分支；每批或关键批跑 coverage report 确认 ≥77%，若接近阈值则补活代码测试而非保留死代码。",
+      "status": "open"
+    },
+    {
+      "id": "R03",
+      "risk": "环境受限边界无法在本机实测：真实外部 Apps Script/Sheet、macOS/Linux 原生行为、Windows symlink 特权分支与 POSIX 权限位。",
+      "mitigation": "用 127.0.0.1 本机假端点、SQLite WAL 副本、CI ubuntu/windows 工作流（含 3.11 job）覆盖；测试拆出非 symlink 部分使其在 Windows 本机必跑。",
+      "status": "open"
+    },
+    {
+      "id": "R04",
+      "risk": "外部环境 PreToolUse hook 3s 超时偶发阻断工具调用。",
+      "mitigation": "控制每轮并行调用 ≤3 个，遇超时单发重试；关键进度及时落盘 LEDGER.json 并 checkpoint（上一阶段已验证此纪律有效）。",
+      "status": "open"
+    }
+  ],
+  "verification": [
+    {
+      "at": "2026-12-30T19:20:38+08:00",
+      "command": "context_gate.py init",
+      "result": "ledger skeleton created"
+    },
+    {
+      "at": "2026-12-30T19:22:16+08:00",
+      "command": "覆盖核对脚本（T01 内）",
+      "result": "70 Python + 70 TS/TSX 源码文件 100% 纳入审查域；37 个未入 code-audit 的 .tsx 已补严格 tsc unused 与危险模式扫描无新增问题"
+    },
+    {
+      "at": "2026-12-30T19:22:16+08:00",
+      "command": "pytest tests/test_context_gate.py",
+      "result": "4 passed"
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "CP-000",
+      "at": "2026-12-30T19:20:38+08:00",
+      "stage": "init",
+      "title": "initial ledger",
+      "strategy_review": "初始策略已建立，采用磁盘 JSON 为唯一事实来源与脚本门禁校验。",
+      "git_head": "03bba67e246641f55238683cc2003193910e7552",
+      "next_action": "写入正式任务列表并 checkpoint"
+    },
+    {
+      "id": "CP-001",
+      "at": "2026-12-30T19:22:17+08:00",
+      "stage": "T02-redaction",
+      "title": "T01 完成：无限上下文门禁优化落盘、完全核查确认与整治批次可行性优化",
+      "strategy_review": "优化策略生效：文件内聚 13 批次、P0/P1 优先、所有临时文件限仓库内 .remediation-work 以适配沙箱；非终态强制 next_action，checkpoint 绑定 git_head，LEDGER.md 同步由脚本生成。",
+      "git_head": "03bba67e246641f55238683cc2003193910e7552",
+      "next_action": "开始 T02：修改 _builder_claude.py、builder.py、_builder_rules.py、_builder_outputs.py 收口脱敏标识护栏，写 test_remediation_redaction.py 并跑测试"
+    },
+    {
+      "id": "CP-002",
+      "at": "2026-12-30T19:22:43+08:00",
+      "stage": "T02-redaction",
+      "title": "修正风险 ID 命名避免触发 check_clean 工单规则",
+      "strategy_review": "策略补充强化：风险 ID 也统一用无横线短码（R01..），避免任何大写字母段加两位以上数字的横线格式，与 STRATEGY 中卫生门禁规则一致。",
+      "git_head": "03bba67e246641f55238683cc2003193910e7552",
+      "next_action": "开始 T02：收口 trigger/srcUuid/stop/default_model/vcs.action 脱敏护栏并补测试"
+    }
+  ]
+}

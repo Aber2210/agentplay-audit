@@ -81,6 +81,8 @@ jobs:
       - name: Clean-tree guard
         run: python3 scripts/check_clean.py --strict
 
+      - name: Context ledger gate
+        run: python3 scripts/context_gate.py check --repo . --final
 
       - name: CLI smoke
         run: |
@@ -112,4 +114,32 @@ jobs:
 
       - name: Clean-tree guard
         run: python scripts/check_clean.py --strict
+
+      - name: Context ledger gate
+        run: python scripts/context_gate.py check --repo . --final
+
+  python-3-11-floor:
+    name: python 3.11 compatibility floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python 3.11 env
+        working-directory: python
+        run: uv sync --frozen --extra dev --python 3.11
+
+      - name: Verify interpreter is 3.11
+        working-directory: python
+        run: uv run --frozen --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
+
+      - name: Pytest on 3.11 floor
+        working-directory: python
+        run: uv run --frozen --no-sync pytest -q
 
