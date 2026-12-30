@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import multiprocessing as mp
 import os
+import threading
 from pathlib import Path
 
 import pytest
 
+from agentplay.server import serve
 from agentplay.store import INDEX_VERSION, Store, map_key
 
 
@@ -206,3 +209,115 @@ def test_multiprocess_natural_stress_no_lost_rows(tmp_path: Path) -> None:
     sessions = json.loads((Path(base) / "index.json").read_text(encoding="utf-8"))["sessions"]
     assert len(sessions) == 40
     assert not list(Path(base).glob("index.json.corrupt-*"))
+
+
+def test_mismatched_row_dropped_even_when_scan_skips_minimal_maps(tmp_path: Path) -> None:
+    """Rows whose explicit sessionId contradicts their key are dropped and unpersisted.
+
+    Minimal map files without `totals` are skipped by `_scan_maps`, so reconciliation
+    cannot rely on re-scanning the map to overwrite or dedupe the bogus row.
+    """
+    st = Store(tmp_path)
+    maps = st.maps_dir
+    maps.mkdir(parents=True, exist_ok=True)
+    doc1 = {"session": {"id": "s1"}, "tag": "one"}
+    doc2 = {"session": {"id": "s2"}, "tag": "two"}
+    (maps / f"{map_key('s1')}.json").write_text(json.dumps(doc1), encoding="utf-8")
+    (maps / f"{map_key('s2')}.json").write_text(json.dumps(doc2), encoding="utf-8")
+    (tmp_path / "index.json").write_text(
+        json.dumps(
+            {
+                "version": INDEX_VERSION,
+                "sessions": {
+                    "s1": {"sessionId": "s1", "key": map_key("s1")},
+                    "s_evil": {"sessionId": "s2", "key": map_key("s2")},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    fresh = Store(tmp_path)
+    assert fresh.get("s_evil") is None
+    assert "s_evil" not in fresh.index
+    assert fresh.get("s1") == doc1
+    on_disk = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["sessions"]
+    assert "s_evil" not in on_disk
+    assert "s1" in on_disk
+
+
+def test_get_refuses_mismatched_rows_and_foreign_docs_in_memory(tmp_path: Path) -> None:
+    st = Store(tmp_path)
+    st.put(_doc("s1"), {"sessionId": "s1"})
+    st.put(_doc("s2"), {"sessionId": "s2"})
+    st.save_index()
+    _ = st.index
+    st.index["s_evil"] = {"sessionId": "s2", "key": map_key("s2")}
+    st.index["s_evil_no_sid"] = {"key": map_key("s2")}
+    st.index["s1_liar_row"] = {"sessionId": "s1", "key": map_key("s2")}
+    st.index["not_a_dict"] = "broken"
+    assert st.get("s_evil") is None
+    assert st.get("s_evil_no_sid") is None
+    assert st.get("s1_liar_row") is None
+    assert st.get("not_a_dict") is None
+    assert st.get("s2") == _doc("s2")
+
+    # A custom file stem still resolves when both row sessionId and doc id match.
+    custom_key = "custom-stem-0123456789"
+    custom_doc = _doc("custom-session")
+    (st.maps_dir / f"{custom_key}.json").write_text(json.dumps(custom_doc), encoding="utf-8")
+    st.index["custom-session"] = {"sessionId": "custom-session", "key": custom_key}
+    assert st.get("custom-session") == custom_doc
+
+
+def _http_get(server, path: str) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def test_http_map_doc_never_serves_mismatched_index_row(tmp_path: Path) -> None:
+    st = Store(tmp_path)
+    st.put(_doc("s1"), {"sessionId": "s1", "contentHash": "h1"})
+    st.put(_doc("s2"), {"sessionId": "s2", "contentHash": "h2"})
+    st.save_index()
+    st.index["s_evil_mem"] = {"sessionId": "s2", "key": map_key("s2"), "contentHash": "h2"}
+    server = serve(port=0, store=st)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body = _http_get(server, "/api/map-doc?id=s_evil_mem")
+        assert status != 200 and b'"s2"' not in body
+
+        (tmp_path / "index.json").write_text(
+            json.dumps(
+                {
+                    "version": INDEX_VERSION,
+                    "sessions": {
+                        "s1": {"sessionId": "s1", "key": map_key("s1"), "contentHash": "h1"},
+                        "s_evil": {"sessionId": "s2", "key": map_key("s2"), "contentHash": "h2"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        fresh_store = Store(tmp_path)
+        server2 = serve(port=0, store=fresh_store)
+        thread2 = threading.Thread(target=server2.serve_forever, daemon=True)
+        thread2.start()
+        try:
+            status2, body2 = _http_get(server2, "/api/map-doc?id=s_evil")
+            assert status2 != 200 and b'"s2"' not in body2
+            ok_status, ok_body = _http_get(server2, "/api/map-doc?id=s1")
+            assert ok_status == 200 and json.loads(ok_body)["session"]["id"] == "s1"
+        finally:
+            server2.shutdown()
+            server2.server_close()
+            thread2.join(timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

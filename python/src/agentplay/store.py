@@ -278,6 +278,8 @@ class Store:
                 # three-way merge, while concurrent writers' additions survive.
                 self._base_snapshot = copy.deepcopy(sessions)
                 index, repaired = self._drop_bad_rows(sessions)
+                index, id_mismatch = self._drop_mismatched_id_rows(index)
+                repaired = repaired or id_mismatch
                 index, merged = self._drop_alias_rows(index)
                 repaired = repaired or merged
                 before = copy.deepcopy(index)
@@ -304,6 +306,29 @@ class Store:
             return sessions, False
         print(f"agentplay: dropped {len(bad)} malformed index row(s)", file=sys.stderr)
         return {sid: row for sid, row in sessions.items() if isinstance(row, dict)}, True
+
+    def _drop_mismatched_id_rows(self, index: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
+        """Drop rows whose explicit `sessionId` contradicts their index key.
+
+        A hand-edited or foreign row such as `sessions["s_evil"] = {"sessionId": "s2", ...}`
+        asks `get("s_evil")` to serve `s2`'s map. `_reconcile_orphans` cannot be relied on
+        to pop it (it only pops duplicates when `_scan_maps` rebuilt the target row, which
+        skips maps missing `totals`). Because `_base_snapshot` holds the pre-drop rows,
+        the repair merge below also removes the bogus row from `index.json`.
+        """
+        bad = [
+            sid
+            for sid, row in index.items()
+            if isinstance(row, dict)
+            and row.get("sessionId") is not None
+            and row.get("sessionId") != sid
+        ]
+        if not bad:
+            return index, False
+        for sid in bad:
+            print(f"agentplay: dropped index row {sid} whose sessionId differs from its key", file=sys.stderr)
+        bad_set = set(bad)
+        return {sid: row for sid, row in index.items() if sid not in bad_set}, True
 
     def _drop_alias_rows(self, index: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], bool]:
         """Keep one row per map file when two ids point at the same one.
@@ -706,7 +731,12 @@ class Store:
 
     def get(self, session_id: str) -> dict[str, Any] | None:
         row = self.index.get(session_id)
-        key = row.get("key") if row else None
+        if not isinstance(row, dict):
+            return None
+        row_sid = row.get("sessionId")
+        if row_sid is not None and row_sid != session_id:
+            return None
+        key = row.get("key")
         if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
             return None
         try:
@@ -715,9 +745,14 @@ class Store:
             if not target.is_relative_to(maps):  # e.g. a symlink planted in maps/
                 return None
             doc = json.loads(_read_text(target))
-            return doc if isinstance(doc, dict) else None
         except (OSError, ValueError):
             return None
+        if not isinstance(doc, dict):
+            return None
+        session = doc.get("session")
+        if not isinstance(session, dict) or session.get("id") != session_id:
+            return None
+        return doc
 
     def rows(self) -> list[dict[str, Any]]:
         """Index rows, newest first."""

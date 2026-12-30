@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T03:45:48+08:00",
+  "updated_at": "2026-12-31T04:05:40+08:00",
   "stage": "T13-final-verification-stress-ledger",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "执行 T13：全量 coverage/pytest/vitest/benchmark/E2E 门禁、16 进程多轮并发压测、双检台账同步核实与 check --final",
+  "next_action": "修复 Store.get / index 懒加载的 R1-A-03 残余错位行泄露并补红绿测试，随后在新冻结代码提交上完成 TPIR 10+6 回归、Python 门禁复跑、.audit 台账同步与 T13 收官",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T03:45:48+08:00",
+    "reviewed_at": "2026-12-31T04:05:40+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-019"
+    "last_checkpoint": "CP-020"
   },
   "tasks": [
     {
@@ -231,8 +231,8 @@
       "priority": "P0",
       "status": "in_progress",
       "title": "全量终检、并发压测与双检回归（make check 等价全门禁、coverage 门槛、benchmark、E2E、16 进程并发压测多轮、check_clean、context_gate --final、审查台账同步核实）",
-      "notes": "开始 T13：全量终检、并发压测与审查台账同步核实（本地所有任务除 T13 外已全部 done，无 deferred）。明确执行清单：(1) 全门禁等价重跑（本机无 make 二进制、PATH 无 pnpm，按 Makefile/CI 各配方逐条直接执行并如实记录：Python ruff check src tests、coverage run -m pytest -q + coverage report（77% 行门槛）、scripts/benchmark.py --check、viewer tsc -b --noEmit、vitest run --coverage（92/80/90/93 门槛）、node --test helper 单测（CHROMIUM_PATH 下 REQUIRE_E2E_BROWSER=1 0 skip）、build:bundled + smoke E2E、check_clean.py --strict、context_gate.py check 以及所有任务置 done 后的 check --final）；Python 3.11 语法下限静态核验（ast.parse feature_version=(3,11) 全 src）与已安装 3.11 解释器探测（仅离线已安装才跑，不下载）；(2) 16 进程并发压测多轮（复用/核查 T03 stress 脚本 .remediation-work/stress_t03.py，在最终代码上跑 16 进程多轮索引/map 落盘完整性，并连同新 test_store_processes.py 交叉验证）；(3) 双检回归：针对审查发现簇重跑定向行为回归（redaction canary、并发合并、CLI/server 边界、schema null 与 zod 差分、时序/rAF、Tailwind CSS 生成）并做 code-audit × TPIR 双台账一致性核实：核查 .audit/findings.jsonl、state.json、status.jsonl 格式与 code-audit 台账规则，把已修复并经测试证明的条目按 code-audit 规范标记/同步状态（out_of_scope 与有意保留项注明 D-xxx 决策理由），确认无孤儿无矛盾；(4) risks R01-R04 与 decisions 收尾核对（风险状态据实更新：R01/R02 已由压测与覆盖率验证可标 closed/mitigated，R03/R04 属外部环境固有约束保留 mitigated/open 并写明本机证据）；(5) 最后一个本地 commit 前所有任务 done 且 context_gate.py check --repo . 与 check --final 均 PASS，绝不 git push。",
-      "next_action": "执行 T13 第 1 步：读取 pyproject coverage 配置与 .remediation-work/stress_t03.py 及 .audit 台账格式，并行规划全量回归（Python coverage 全量 + viewer pnpm coverage）与 16 进程压测"
+      "notes": "在冻结提交 70430fe 上已完成：Python coverage（1138 passed/1 skipped，TOTAL 88% >= 77%，coverage report RC=0）、ruff、check_clean 两种模式、benchmark、3.11 AST 语法下限（64 src 文件 0 失败）；Viewer typecheck/strict tsc、568 Vitest 全过且 coverage 95.34/86.53/94.79/96.61 过阈值、test:node-helpers 9 过 0 skip（REQUIRE_E2E_BROWSER=1）、build:bundled 与真实 Chromium E2E 全 RC=0（均有本机 corepack 离线缓存 pnpm@10.33.0 实跑证据）；16 进程 x 10 轮 x 10 trial 压测全过（1600 次并发保存 0 丢行/0 字段丢/0 .corrupt-*）。TPIR verification-plan 回归实跑发现 R1-A-01、R1-A-02（严格 t0-t3 屏障 3/3）PASS，但 R1-A-03 存在残余真实缺陷：错位行 key='s_evil' 显式 sessionId='s2' 在 map 缺 totals 被 _scan_maps 跳过重建时，_reconcile_orphans 不触发去重 pop，Store.get('s_evil') 泄露 s2 文档；RED 证据已落盘 _tpir/post-fix-regression/red-before-fix-R1-A-03.txt（不改 round-01）。",
+      "next_action": "在 Store.get 增加行 sessionId 与读出文档 session.id 归属校验、在 index 懒加载坏行清理中剔除显式 sessionId 与键不一致的行并持久化删除；补最小 doc/完整 doc/HTTP /api/map-doc/自定义 key 回归测试；修 tpir_postfix_regression.py 工作目录创建后在新冻结提交 H_CODE2 重跑 10+6 断言、Python 门禁与压测；官方 CLI 同步 .audit 并出两份分开裁决的 REPORT.md；最终 context_gate check --final 双 PASS 后本地提交。"
     }
   ],
   "decisions": [
@@ -746,6 +746,15 @@
       "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：T12 完成并落盘 CP-019，done=12 / in_progress=1 (T13)。本阶段核心经验：(1) 真正的跨层验证必须实跑而不能只静态推断——真实 Chromium E2E 先抓出了我们自己可见性 helper 里 el.textContent 让可见父元素替 aria-hidden 模糊子元素背书的漏洞，修成 TreeWalker 可见文本节点采集后才真正拦住了模糊预览误判；此后离线 Chromium node:test 还验证了 JSX 插值拆开的文本节点需用无分隔拼接再折叠空白（不能用空格 join）。(2) pnpm 不在 PATH 不等于不可用——找到 corepack 离线缓存 pnpm@10.33.0（与 packageManager 精确同版）并用 node <pnpm.cjs> 执行，完整跑通了真实 pnpm scripts、license 收集与 build:bundled，没有触碰网络也没有伪造产物。(3) 本机 wmic.exe 被沙箱黑名单策略拦截的提示不影响 Chromium 启动和场景执行；不触碰该黑名单程序。(4) 所有测试时序问题先实证——发现现有 sleep/waitFor 均已包 act，故只做真正消除 11 份重复 Date.now() 轮询的共享单调时钟 helper 收敛，不动必要的 debounce 窗口等待，全量 568 测试一次全绿。下一步 T13 按 notes 清单完成全门禁、coverage、16 进程压测、审查台账同步核实与 --final 门禁。",
       "git_head": "cb6dc6cb84f6555b323a5baf25e0964d4b441f2d",
       "next_action": "执行 T13：全量 coverage/pytest/vitest/benchmark/E2E 门禁、16 进程多轮并发压测、双检台账同步核实与 check --final"
+    },
+    {
+      "id": "CP-020",
+      "at": "2026-12-31T04:05:40+08:00",
+      "stage": "T13-final-verification-stress-ledger",
+      "title": "T13 mid-node review: full gates green on 70430fe; R1-A-03 residual Store.get leak found via TPIR plan regression",
+      "strategy_review": "策略回顾：磁盘 LEDGER.json/LEDGER.md 与 CP-001..CP-019 完整保留跨压缩事实；本轮恢复后先用 context_gate check 与 git status 核实磁盘真实状态（HEAD=70430fe，工作区干净），未凭记忆假设 H_CODE2 已产生。验证策略证明有效：TPIR 原字面回归比仅靠现有 pytest 更能暴露残余路径（最小 doc 缺 totals 时 _scan_maps 跳过 summary 使旧去重副作用失效）。不修改 _tpir/round-01 历史 FAIL；同一修复者回归 independence 记 context=asserted/execution=shared，形式 DoD 上限 CONDITIONAL_PASS，两份裁决分开报告不合成 PASS。",
+      "git_head": "70430fe02b82ce8024e90dae316bfb1824704767",
+      "next_action": "修复 Store.get / index 懒加载的 R1-A-03 残余错位行泄露并补红绿测试，随后在新冻结代码提交上完成 TPIR 10+6 回归、Python 门禁复跑、.audit 台账同步与 T13 收官"
     }
   ]
 }
