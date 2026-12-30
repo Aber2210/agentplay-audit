@@ -205,7 +205,7 @@ def build_all(
         except discover.SkipSession as exc:
             report.skip(str(exc))
             continue
-        except Exception as exc:  # noqa: BLE001 - one bad transcript must not stop the run
+        except Exception as exc:  # one bad transcript must not stop the run
             report.failed += 1
             report.errors.append(f"{c.session_id}: {type(exc).__name__}: {exc}")
             logger.debug("build failed for %s", c.session_id, exc_info=True)

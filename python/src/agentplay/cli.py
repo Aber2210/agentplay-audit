@@ -131,7 +131,7 @@ class _LogHandler(logging.StreamHandler):
 class _LogFormatter(logging.Formatter):
     """``agentplay: warning: message``; ``-v`` adds the logger name."""
 
-    def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 - logging API
+    def formatMessage(self, record: logging.LogRecord) -> str:  # logging API
         record.level = record.levelname.lower()
         return super().formatMessage(record)
 
@@ -246,7 +246,7 @@ def _background_scan(args: argparse.Namespace) -> None:
     """
     try:
         rep = cmd_build(args, quiet=True)
-    except Exception as exc:  # noqa: BLE001 - the viewer outlives a failed scan
+    except Exception as exc:  # the viewer outlives a failed scan
         print(_dim(f"Scan failed: {type(exc).__name__}: {exc}"), file=sys.stderr, flush=True)
         return
     built = f"{rep.built} new" if rep.built else "nothing new"

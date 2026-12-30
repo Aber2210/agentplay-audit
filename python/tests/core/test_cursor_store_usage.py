@@ -168,7 +168,7 @@ def test_stamp_turn_billed_usage_aggregates_per_turn_and_keeps_absent_cents():
             # no cost fields at all -> no billed_cents key for this bucket
         },
     ]
-    _stamp_turn_billed_usage(turns, [None, None, None], events)  # type: ignore[arg-type]
+    _stamp_turn_billed_usage(turns, [None, None, None], events)
 
     # Order spread over 3 turns / 3 events: one event per turn.
     assert turns[0].attributes == {
@@ -211,7 +211,7 @@ def test_stamp_turn_billed_usage_sums_multiple_events_in_one_turn():
         {"ts": ms(t0) + 5_000, "input_tokens": 4, "cache_read_tokens": 6, "cost_cents": 2.5},
         {"ts": ms(t1) + 1_000, "output_tokens": 2, "charged_cents": 0},
     ]
-    _stamp_turn_billed_usage(turns, [t0, t1], events)  # type: ignore[arg-type]
+    _stamp_turn_billed_usage(turns, [t0, t1], events)
     assert turns[0].attributes["llm.token_count.prompt"] == 13
     assert turns[0].attributes["llm.token_count.input_fresh"] == 7
     assert turns[0].attributes["llm.cost.billed_cents"] == 3.5

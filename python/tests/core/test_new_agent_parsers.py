@@ -610,7 +610,7 @@ def test_local_source_indexes_new_agents(tmp_path: Path):
         zed_homes=[zed_home],
         qoder_homes=[qd_home],
     )
-    index = source._build_index()  # noqa: SLF001
+    index = source._build_index()
     ids = set(index)
     assert "local:workbuddy:aaaa-bbbb" in ids
     assert "local:antigravity:conv-uuid" in ids
@@ -654,7 +654,7 @@ def test_local_source_trae_from_cache(tmp_path: Path):
         b"\n".join([json.dumps(header).encode()] + [json.dumps(e).encode() for e in events])
     )
     source = LocalSource(claude_code_homes=[], codex_homes=[], trae_homes=[cache])
-    index = source._build_index()  # noqa: SLF001
+    index = source._build_index()
     assert "local:trae:s1" in index
     spans = source.get_spans_by_session("local:trae:s1")
     assert any(s.name.startswith("Turn ") for s in spans)

@@ -24,17 +24,17 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
     parse_trae,
     parse_zcode,
 )
-from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import finite_int  # noqa: SLF001
-from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_usage import (  # noqa: SLF001
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import finite_int
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_usage import (
     _as_count,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers.copilot_vscode import (
     parse_copilot_vscode,
 )
-from agentplay._core.ingestion.coding_agent._sources.local.parsers.workbuddy import (  # noqa: SLF001
+from agentplay._core.ingestion.coding_agent._sources.local.parsers.workbuddy import (
     _as_int as wb_as_int,
 )
-from agentplay._core.ingestion.coding_agent._sources.local.parsers.zcode import (  # noqa: SLF001
+from agentplay._core.ingestion.coding_agent._sources.local.parsers.zcode import (
     _as_int as zcode_as_int,
 )
 from agentplay.builder import build_map_from_spans, content_hash
@@ -56,7 +56,7 @@ def _assert_finite_numbers(spans) -> None:
                 assert math.isfinite(val), f"non-finite float attr {key}={val}"
 
 
-@pytest.mark.parametrize("fn", [finite_int, _as_count, wb_as_int, zcode_as_int, copilot_mod._as_int])  # noqa: SLF001
+@pytest.mark.parametrize("fn", [finite_int, _as_count, wb_as_int, zcode_as_int, copilot_mod._as_int])
 def test_finite_int_helpers_reject_nonfinite_bool_and_strings(fn) -> None:
     for bad in (float("nan"), float("inf"), float("-inf"), True, False, "12", -4, None, [], {}):
         assert fn(bad) == 0
@@ -181,7 +181,7 @@ def test_trae_missing_or_invalid_end_time_falls_back(tmp_path, bad_updated) -> N
 def _trae_synthesize(session: dict, workspace: str | None) -> bytes | None:
     from agentplay.materialize import _trae
 
-    return _trae._trae_synthesize(session, workspace)  # noqa: SLF001
+    return _trae._trae_synthesize(session, workspace)
 
 
 _UNDATED_INPUTS = {

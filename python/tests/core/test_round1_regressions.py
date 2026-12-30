@@ -94,7 +94,7 @@ def test_zed_conversation_over_the_head_cap_is_indexed(tmp_path):
     assert path.stat().st_size > 5_000_000
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zed_homes=[home])
-    index = source._build_index()  # noqa: SLF001
+    index = source._build_index()
 
     assert "local:zed:big" in index
     assert any(s.name.startswith("Turn ") for s in source.get_spans_by_session("local:zed:big"))
@@ -107,7 +107,7 @@ def test_zed_small_non_conversation_json_is_still_rejected(tmp_path):
     (conv / "other.json").write_bytes(json.dumps({"unrelated": [1, 2, 3]}).encode())
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zed_homes=[home])
-    assert "local:zed:other" not in source._build_index()  # noqa: SLF001
+    assert "local:zed:other" not in source._build_index()
 
 
 # ------------------------------------------------------------------ paths
@@ -135,7 +135,7 @@ def test_network_paths_never_reach_the_filesystem(monkeypatch):
     calls: list[str] = []
     real_isdir = Path.is_dir
 
-    def spy(self):  # noqa: ANN001
+    def spy(self):
         calls.append(str(self))
         return real_isdir(self)
 
@@ -147,7 +147,7 @@ def test_network_paths_never_reach_the_filesystem(monkeypatch):
     target = b.target("\\\\attacker.invalid\\share\\secrets", "read")
     assert target is not None and target["scope"] == "outside"
     assert b.resolver.resolve("\\\\attacker.invalid\\share\\secrets") is None
-    builder._shell_paths("cat notes.txt", "\\\\attacker.invalid\\share")  # noqa: SLF001
+    builder._shell_paths("cat notes.txt", "\\\\attacker.invalid\\share")
 
     assert not [c for c in calls if c.startswith(("\\\\", "//"))], calls
 
@@ -213,7 +213,7 @@ def test_import_rejects_non_finite_numbers():
         },
         "events": [],
     }
-    assert cli._import_shape_problem(doc) == "contains a non-finite number"  # noqa: SLF001
+    assert cli._import_shape_problem(doc) == "contains a non-finite number"
 
 
 def test_import_rejects_a_gzip_bomb(tmp_path, monkeypatch):
@@ -222,11 +222,11 @@ def test_import_rejects_a_gzip_bomb(tmp_path, monkeypatch):
     with gzip.open(bomb, "wb") as fh:
         fh.write(b" " * (4 * 1024))
     with pytest.raises(ValueError, match="expands past"):
-        cli._read_imported_map(bomb)  # noqa: SLF001
+        cli._read_imported_map(bomb)
 
 
 def test_import_rejects_a_document_without_totals():
-    assert cli._import_shape_problem(  # noqa: SLF001
+    assert cli._import_shape_problem(
         {"session": {"id": "a", "startedAt": "t"}, "events": []}
     ) == "has no totals object"
 
@@ -260,9 +260,9 @@ def test_trae_warm_cache_does_not_decode_the_database(tmp_path, monkeypatch):
     con.close()
 
     reads = 0
-    real = _trae._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob
 
-    def counting(path):  # noqa: ANN001
+    def counting(path):
         nonlocal reads
         reads += 1
         return real(path)
@@ -413,9 +413,9 @@ def test_trae_empty_workspace_is_never_redecoded(tmp_path, monkeypatch):
     """A workspace that never opened the agent panel used to be decoded every run."""
     home = _trae_home(tmp_path, with_session=False)
     reads = 0
-    real = _trae._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob
 
-    def counting(path):  # noqa: ANN001
+    def counting(path):
         nonlocal reads
         reads += 1
         return real(path)
@@ -464,7 +464,7 @@ def test_zcode_slim_rollout_survives_when_the_full_one_is_pruned(tmp_path):
     )
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    index = source._build_index()  # noqa: SLF001
+    index = source._build_index()
 
     assert "local:zcode:sess_u" in index
     assert any(s.name.startswith("Turn ") for s in source.get_spans_by_session("local:zcode:sess_u"))
@@ -477,7 +477,7 @@ def test_zcode_slim_is_skipped_while_its_full_rollout_exists(tmp_path):
     _zcode_rollout_file(rollout / "slim" / "model-io-sess_u.jsonl.slim.jsonl")
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    assert len(source._build_index()) == 1  # noqa: SLF001
+    assert len(source._build_index()) == 1
 
 
 def test_zcode_rollout_without_a_session_id_is_not_a_session(tmp_path):
@@ -493,7 +493,7 @@ def test_zcode_rollout_without_a_session_id_is_not_a_session(tmp_path):
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    assert source._build_index() == {}  # noqa: SLF001
+    assert source._build_index() == {}
 
 
 def test_zcode_rollout_with_a_huge_first_record_is_indexed(tmp_path):
@@ -510,7 +510,7 @@ def test_zcode_rollout_with_a_huge_first_record_is_indexed(tmp_path):
     assert path.stat().st_size > 5_000_000
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    assert "local:zcode:sess_big" in source._build_index()  # noqa: SLF001
+    assert "local:zcode:sess_big" in source._build_index()
 
 
 def test_zcode_zero_byte_full_rollout_does_not_hide_its_slim(tmp_path):
@@ -521,7 +521,7 @@ def test_zcode_zero_byte_full_rollout_does_not_hide_its_slim(tmp_path):
     _zcode_rollout_file(rollout / "slim" / "model-io-sess_u.jsonl.slim.jsonl")
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    assert "local:zcode:sess_u" in source._build_index()  # noqa: SLF001
+    assert "local:zcode:sess_u" in source._build_index()
 
 
 def test_trae_unreadable_db_is_not_stamped(tmp_path, monkeypatch):
@@ -531,7 +531,7 @@ def test_trae_unreadable_db_is_not_stamped(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     reads = 0
 
-    def broken(path):  # noqa: ANN001
+    def broken(path):
         nonlocal reads
         reads += 1
         return None
@@ -550,9 +550,9 @@ def test_trae_stale_cache_file_does_not_defeat_the_warm_cache(tmp_path, monkeypa
     spec = materialize.HomeSpec(kind=materialize.AgentKind.TRAE, path=home)
     cache = tmp_path / "cache"
     reads = 0
-    real = _trae._trae_read_blob  # noqa: SLF001
+    real = _trae._trae_read_blob
 
-    def counting(path):  # noqa: ANN001
+    def counting(path):
         nonlocal reads
         reads += 1
         return real(path)
@@ -576,7 +576,7 @@ def test_trae_failed_write_is_not_stamped(tmp_path, monkeypatch):
     spec = materialize.HomeSpec(kind=materialize.AgentKind.TRAE, path=home)
     cache = tmp_path / "cache"
 
-    def no_write(path, data):  # noqa: ANN001, ARG001
+    def no_write(path, data):
         return None
 
     monkeypatch.setattr(_trae, "_write_private", no_write)
@@ -631,7 +631,7 @@ def test_zcode_truncated_full_rollout_does_not_hide_its_slim(tmp_path):
     _zcode_rollout_file(rollout / "slim" / "model-io-sess_u.jsonl.slim.jsonl")
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    index = source._build_index()  # noqa: SLF001
+    index = source._build_index()
     assert "local:zcode:sess_u" in index
     assert index["local:zcode:sess_u"].path.name.endswith(".slim.jsonl")
 
@@ -654,4 +654,4 @@ def test_zcode_page_text_mentioning_session_id_is_not_a_session(tmp_path):
     path.write_text(json.dumps(record) + "\n", encoding="utf-8")
 
     source = LocalSource(claude_code_homes=[], codex_homes=[], zcode_homes=[home])
-    assert source._build_index() == {}  # noqa: SLF001
+    assert source._build_index() == {}

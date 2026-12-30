@@ -34,7 +34,7 @@ def cli_positional_args(words: list[str], value_opts: frozenset[str] = frozenset
     return out
 
 
-class captured(contextlib.AbstractContextManager):  # noqa: N801 - reads like suppress()
+class captured(contextlib.AbstractContextManager):  # reads like suppress()
     """Suppress and log any exception raised inside the block.
 
     Used on best-effort paths (metadata, enrichment) where one odd record must

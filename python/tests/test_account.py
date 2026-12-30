@@ -33,7 +33,7 @@ class _Endpoint:
             def log_message(self, *a: Any) -> None:
                 return
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -295,7 +295,7 @@ def test_a_redirect_to_an_untrusted_host_is_a_failed_signup(home, viewer, monkey
         def log_message(self, *a: Any) -> None:
             return
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(302)
             self.send_header("Location", "http://example.com/steal")

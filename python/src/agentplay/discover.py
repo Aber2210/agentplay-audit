@@ -51,21 +51,43 @@ from ._util import captured
 
 logger = logging.getLogger("agentplay.discover")
 
-AGENTS = (
-    "claude-code",
-    "codex",
-    "cursor",
-    "copilot",
-    "copilot-vscode",
-    "opencode",
-    "kiro",
-    "antigravity",
-    "zed",
-    "workbuddy",
-    "zcode",
-    "trae",
-    "qoder",
+# Single table for the 13 agent home fields on ``Homes`` and their public agent labels.
+_AGENT_HOME_FIELDS: tuple[tuple[str, str], ...] = (
+    ("claude_code", "claude-code"),
+    ("codex", "codex"),
+    ("cursor", "cursor"),
+    ("copilot", "copilot"),
+    ("copilot_vscode", "copilot-vscode"),
+    ("opencode", "opencode"),
+    ("kiro", "kiro"),
+    ("antigravity", "antigravity"),
+    ("zed", "zed"),
+    ("workbuddy", "workbuddy"),
+    ("zcode", "zcode"),
+    ("trae", "trae"),
+    ("qoder", "qoder"),
 )
+
+# How each ``LocalSource`` *_homes kwarg is fed from ``Homes`` and/or the decoded cache:
+# (LocalSource kwarg, agent label, Homes field to include (None = cache only), include decoded cache dirs).
+_LS_HOME_SOURCES: tuple[tuple[str, str, str | None, bool], ...] = (
+    ("claude_code_homes", "claude-code", "claude_code", False),
+    ("codex_homes", "codex", "codex", False),
+    ("opencode_homes", "opencode", None, True),
+    ("cursor_store_homes", "cursor", "cursor", True),
+    ("kiro_homes", "kiro", None, True),
+    ("copilot_homes", "copilot", "copilot", False),
+    ("copilot_vscode_homes", "copilot-vscode", "copilot_vscode", False),
+    ("antigravity_homes", "antigravity", "antigravity", False),
+    ("zed_homes", "zed", "zed", False),
+    ("workbuddy_homes", "workbuddy", "workbuddy", False),
+    ("zcode_homes", "zcode", "zcode", False),
+    ("trae_homes", "trae", None, True),
+    ("qoder_homes", "qoder", "qoder", False),
+)
+
+
+AGENTS = tuple(label for _, label in _AGENT_HOME_FIELDS)
 
 # Transcripts above this size are skipped rather than parsed (a 20k-event map cap
 # applies anyway; this keeps one pathological file from stalling a run).
@@ -196,22 +218,8 @@ class Homes:
     def present(self) -> dict[str, list[Path]]:
         """Only the homes that exist on this machine, by agent name."""
         out: dict[str, list[Path]] = {}
-        for agent, paths in (
-            ("claude-code", self.claude_code),
-            ("codex", self.codex),
-            ("cursor", self.cursor),
-            ("copilot", self.copilot),
-            ("copilot-vscode", self.copilot_vscode),
-            ("opencode", self.opencode),
-            ("kiro", self.kiro),
-            ("antigravity", self.antigravity),
-            ("zed", self.zed),
-            ("workbuddy", self.workbuddy),
-            ("zcode", self.zcode),
-            ("trae", self.trae),
-            ("qoder", self.qoder),
-        ):
-            found = [p for p in paths if p.is_dir()]
+        for attr, agent in _AGENT_HOME_FIELDS:
+            found = [p for p in getattr(self, attr) if p.is_dir()]
             if found:
                 out[agent] = found
         return out
@@ -258,7 +266,7 @@ def materialize_all(homes: Homes, agents: set[str]) -> dict[str, int]:
         try:
             for _ in job():
                 n += 1
-        except Exception as exc:  # noqa: BLE001 - decoding is best-effort per store
+        except Exception as exc:  # decoding is best-effort per store
             logger.warning("could not decode %s sessions: %s", agent, exc)
         counts[agent] = counts.get(agent, 0) + n
     return counts
@@ -288,21 +296,11 @@ def local_source(homes: Homes, agents: set[str]) -> Any:
             return []
         return [p for p in raw if p.is_dir()]
 
-    return LocalSource(
-        claude_code_homes=pick("claude-code", homes.claude_code),
-        codex_homes=pick("codex", homes.codex),
-        opencode_homes=pick("opencode", _cache_dirs("opencode")),
-        cursor_store_homes=pick("cursor", homes.cursor + _cache_dirs("cursor")),
-        kiro_homes=pick("kiro", _cache_dirs("kiro")),
-        copilot_homes=pick("copilot", homes.copilot),
-        copilot_vscode_homes=pick("copilot-vscode", homes.copilot_vscode),
-        antigravity_homes=pick("antigravity", homes.antigravity),
-        zed_homes=pick("zed", homes.zed),
-        workbuddy_homes=pick("workbuddy", homes.workbuddy),
-        zcode_homes=pick("zcode", homes.zcode),
-        trae_homes=pick("trae", _cache_dirs("trae")),
-        qoder_homes=pick("qoder", homes.qoder),
-    )
+    kwargs: dict[str, list[Path]] = {}
+    for kwarg, label, raw_attr, use_cache in _LS_HOME_SOURCES:
+        raw = (getattr(homes, raw_attr) if raw_attr is not None else []) + (_cache_dirs(label) if use_cache else [])
+        kwargs[kwarg] = pick(label, raw)
+    return LocalSource(**kwargs)
 
 
 @dataclass
@@ -327,15 +325,14 @@ def candidates(source: Any, *, since: datetime | None = None) -> list[Candidate]
         source: a ``LocalSource`` from :func:`local_source`.
         since: only sessions whose transcript changed at or after this time.
     """
-    index = source._build_index()  # noqa: SLF001 - the only path -> session id map
     out: list[Candidate] = []
     floor = since.timestamp() if since else None
-    for sid, ref in index.items():
+    for ref in source.iter_session_refs():
         with captured():
             mtime = ref.mtime.timestamp() if isinstance(ref.mtime, datetime) else float(ref.mtime or 0)
             if floor is not None and mtime < floor:
                 continue
-            out.append(Candidate(sid, _agent_name(ref.agent), str(ref.path), mtime))
+            out.append(Candidate(ref.session_id, _agent_name(ref.agent), str(ref.path), mtime))
     out.sort(key=lambda c: c.mtime, reverse=True)
     return out
 
@@ -438,9 +435,7 @@ def _workbuddy_turn_titles(path: str, limit: int = _TASK_TITLE_MAX) -> list[str 
     per user record, so the two lists line up. `None` keeps a harness-only turn
     in place instead of shifting every later label by one.
     """
-    from ._core.ingestion.coding_agent._sources.local.parsers.workbuddy import (  # noqa: PLC0415
-        _content_text,
-    )
+    from ._core.ingestion.coding_agent._sources.local.parsers.workbuddy import content_text
 
     titles: list[str | None] = []
     try:
@@ -455,7 +450,7 @@ def _workbuddy_turn_titles(path: str, limit: int = _TASK_TITLE_MAX) -> list[str 
                 if not isinstance(rec, dict):
                     continue
                 if rec.get("type") == "message" and rec.get("role") == "user":
-                    titles.append(_clean_title(_content_text(rec.get("content")), limit))
+                    titles.append(_clean_title(content_text(rec.get("content")), limit))
     except OSError:
         return None
     return titles or None

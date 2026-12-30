@@ -42,6 +42,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_HASH_KEY,
     SOURCE_OFFSET_KEY,
     record_hash,
+    safe_parse_dt,
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
@@ -177,13 +178,13 @@ def parse_workbuddy(
         if rtype == "message":
             role = rec.get("role")
             if role == "user":
-                _open_turn(ts, _content_text(rec.get("content")), rec)
+                _open_turn(ts, content_text(rec.get("content")), rec)
                 continue
             if role == "assistant":
                 if turn is None:
                     _open_turn(ts, "", rec)
                 turn.end_time = ts
-                text = _content_text(rec.get("content"))
+                text = content_text(rec.get("content"))
                 if text:
                     turn_output_parts.append(text)
                 # Real WorkBuddy records carry no `usage` block (usage lives in a
@@ -302,7 +303,7 @@ def _normalize_file_path_arg(args: dict) -> dict:
     return normalize_file_path_arg(args, keys=_WORKBUDDY_PATH_KEYS)
 
 
-def _content_text(content: object) -> str:
+def content_text(content: object) -> str:
     """Join the text of content blocks (`input_text` / `output_text` / `text`)."""
     if isinstance(content, str):
         return content
@@ -359,11 +360,7 @@ def _ms_to_dt(value: object) -> datetime | None:
         except (OverflowError, OSError, ValueError):
             return None
     if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
-        except ValueError:
-            return None
+        return safe_parse_dt(value)
     return None
 
 

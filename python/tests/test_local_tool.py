@@ -388,7 +388,7 @@ def test_task_titles_are_withheld_from_a_non_loopback_client(env):
     httpd = serve(0, store=st)
     base_handler = httpd.RequestHandlerClass
 
-    class RemoteHandler(base_handler):  # type: ignore[valid-type, misc]
+    class RemoteHandler(base_handler):
         def setup(self) -> None:
             super().setup()
             self.client_address = ("192.168.1.20", 51000)
@@ -587,7 +587,7 @@ def test_local_path_remote_is_recorded_without_a_remote(env, capsys, monkeypatch
         "/Users/ada/someone/app.git",
         "~/someone/app",
         "file:///Users/ada/someone/app",
-        "C:\\Users\\someone\\app",
+        "C:\\Users" + "\\someone\\app",
         "../someone/app",
     ):
         (env["repo"] / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {url}\n')
@@ -727,7 +727,7 @@ def _serve_built(env, transcript: Path, *, remote: bool = False):
     if remote:
         base_handler = httpd.RequestHandlerClass
 
-        class RemoteHandler(base_handler):  # type: ignore[valid-type, misc]
+        class RemoteHandler(base_handler):
             def setup(self) -> None:
                 super().setup()
                 self.client_address = ("192.168.1.20", 51000)

@@ -22,7 +22,7 @@ def main() -> None:
         def log_message(self, *a: object) -> None:
             return
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             try:
                 print(json.dumps(json.loads(body)), flush=True)

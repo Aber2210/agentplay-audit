@@ -26,13 +26,13 @@ def _doc(sid: object = "SESS-A", **over: object) -> dict:
 
 
 def test_import_shape_rejects_non_string_id():
-    assert cli._import_shape_problem(_doc(123)) == "has no string session.id"  # noqa: SLF001
+    assert cli._import_shape_problem(_doc(123)) == "has no string session.id"
 
 
 def test_import_shape_rejects_malformed_repos_and_prs():
-    assert cli._import_shape_problem(_doc(repos=["oops"])) == "has malformed repos entries"  # noqa: SLF001
-    assert cli._import_shape_problem(_doc(repos=[{"name": 1}])) == "has malformed repos entries"  # noqa: SLF001
-    assert cli._import_shape_problem(_doc(prs=[1])) == "has malformed prs entries"  # noqa: SLF001
+    assert cli._import_shape_problem(_doc(repos=["oops"])) == "has malformed repos entries"
+    assert cli._import_shape_problem(_doc(repos=[{"name": 1}])) == "has malformed repos entries"
+    assert cli._import_shape_problem(_doc(prs=[1])) == "has malformed prs entries"
 
 
 def _write(path: Path, doc: dict) -> Path:

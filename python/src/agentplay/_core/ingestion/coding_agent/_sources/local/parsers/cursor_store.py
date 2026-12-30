@@ -77,6 +77,7 @@ from agentplay._core.ingestion.coding_agent._paths import basename as path_basen
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_KIND_SQLITE,
     SOURCE_ROW_CURSOR_KEY,
+    safe_parse_dt_utc,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import TRUNCATE
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
@@ -159,7 +160,7 @@ def parse_cursor_store(
     n_messages = len(messages)
 
     def _clock(i: int) -> datetime:
-        real = _iso_to_dt(messages[i].get("createdAt"))
+        real = safe_parse_dt_utc(messages[i].get("createdAt"))
         if real is not None:
             return real
         if n_messages <= 1:
@@ -260,7 +261,7 @@ def parse_cursor_store(
             _open_turn(
                 ts,
                 _text_from_content(msg.get("content")),
-                _iso_to_dt(msg.get("createdAt")),
+                safe_parse_dt_utc(msg.get("createdAt")),
                 source_hash=_event_hash(msg),
                 row_cursor=_row_cursor(msg),
             )
@@ -271,7 +272,7 @@ def parse_cursor_store(
             # agent-initiated step) still needs a turn to live under.
             _open_turn(
                 ts,
-                real_ts=_iso_to_dt(msg.get("createdAt")),
+                real_ts=safe_parse_dt_utc(msg.get("createdAt")),
                 source_hash=_event_hash(msg),
                 row_cursor=_row_cursor(msg),
             )
@@ -410,7 +411,7 @@ def parse_cursor_store(
         },
     )
     all_spans.insert(0, root_span)
-    if messages and not any(_iso_to_dt(m.get("createdAt")) is not None for m in messages):
+    if messages and not any(safe_parse_dt_utc(m.get("createdAt")) is not None for m in messages):
         # Every turn clock above came from `_clock`'s even spread between the
         # header's createdAt/updatedAt — synthetic ordering, not observed
         # activity time. Same flag cursor_agent_transcript raises for its
@@ -505,25 +506,6 @@ def _ms_to_dt(ms: object) -> datetime | None:
         return datetime.fromtimestamp(ms / 1000, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return None
-
-
-def _iso_to_dt(value: object) -> datetime | None:
-    """ISO-8601 string (e.g. ``"2025-10-02T06:43:45.379Z"``) -> aware UTC
-    datetime, or None when missing/unparsable.
-
-    IDE composer bubbles are the only Cursor messages that carry a
-    timestamp, and they carry it in this shape; a naive result (no offset)
-    is assumed UTC, matching how Cursor writes them.
-    """
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
 
 
 __all__ = ["parse_cursor_store"]

@@ -12,7 +12,8 @@ import copy
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,52 @@ from ._local_support import (
 logger = logging.getLogger(__name__)
 
 
+# Home attribute names on LocalSource, in canonical order: single table driving
+# optional-home init assignment, manifest identity loading and home-count logging
+# (keep aligned with the explicit __init__ signature parameters).
+# Layout notes for these homes:
+# - opencode / cursor_store / kiro / trae hold decoded NDJSON materialized from DB stores,
+#   walked by rglob rather than Claude's projects/<slug>/ layout;
+# - copilot holds session-state/<id>/events.jsonl (id from header sessionId or parent dir);
+# - copilot_vscode walks workspaceStorage chatSessions and globalStorage chatSessions (.jsonl/.json);
+# - antigravity reads brain/<uuid>/.system_generated/logs/transcript.jsonl in place;
+# - zed reads JSON documents under conversations/ and threads/;
+# - workbuddy reads projects/<slug>/<session>.jsonl like Claude Code without subagent folding;
+# - zcode reads cli/rollout/model-io-<session>.jsonl;
+# - qoder reads *.jsonl over the whole home (CLI and IDE project trees).
+_LOCAL_HOME_ATTRS: tuple[str, ...] = (
+    "claude_code_homes",
+    "codex_homes",
+    "opencode_homes",
+    "cursor_store_homes",
+    "kiro_homes",
+    "copilot_homes",
+    "copilot_vscode_homes",
+    "antigravity_homes",
+    "zed_homes",
+    "workbuddy_homes",
+    "zcode_homes",
+    "trae_homes",
+    "qoder_homes",
+)
+_OPTIONAL_HOME_ATTRS: tuple[str, ...] = _LOCAL_HOME_ATTRS[2:]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRef:
+    """Read-only public snapshot of one indexed session's source file.
+
+    Returned by :meth:`LocalSource.iter_session_refs` so callers that need
+    ``path`` / ``agent`` / ``mtime`` never reach into private ``_build_index()``
+    or internal ``_FileRef`` objects.
+    """
+
+    session_id: str
+    agent: Any
+    path: Path
+    mtime: Any
+
+
 class LocalSource:
     """Read JSONL session files from local Claude Code / Codex homes.
 
@@ -128,77 +175,14 @@ class LocalSource:
     ) -> None:
         self.claude_code_homes = claude_code_homes
         self.codex_homes = codex_homes
-        # opencode has no per-session file - each SQLite
-        # session is materialized to NDJSON under a home labelled `opencode`, laid out
-        # `<home>/<project_id>/<session_id>.jsonl` (no `projects/`/`sessions/`
-        # wrapper), so it gets its own rglob walk + indexer below.
-        self.opencode_homes = opencode_homes or []
-        # Cursor CLI/agent sessions have no per-session JSONL either — the
-        # materializer decodes each `store.db` into an NDJSON
-        # transcript per session, laid out flat as `<home>/<session_id>.jsonl`
-        # (no `projects/`/`sessions/` wrapper, no per-project subdir like
-        # opencode). Same rglob-the-whole-home treatment.
-        self.cursor_store_homes = cursor_store_homes or []
-        # Kiro sessions are a DIRECTORY per session, so the materializer merges
-        # each one (session.json + messages.jsonl + sub-executions/*.jsonl) into
-        # a single NDJSON transcript, laid out `<home>/<ws_hash>/<session_id>
-        # .jsonl` — one subdir level, like opencode. Same rglob walk.
-        self.kiro_homes = kiro_homes or []
-        # Copilot CLI writes a real per-session JSONL itself, so no
-        # materialization step: `<home>/session-state/<session-id>/events.jsonl`
-        # (older builds: `<home>/session-state/<session-id>.jsonl`). Every file
-        # is named `events.jsonl`, so the session id comes from the header's
-        # `sessionId` (else the parent directory), never the file stem.
-        self.copilot_homes = copilot_homes or []
-        # Copilot in VS Code (Chat/agent mode) writes a `User` dir that
-        # `_copilot_vscode_homes()` resolves per app/OS; chat sessions live
-        # one or two levels under it (`workspaceStorage/*/chatSessions/` or
-        # `globalStorage/emptyWindowChatSessions/`), so this also gets the
-        # whole-home rglob treatment, over both `.jsonl` and `.json`.
-        self.copilot_vscode_homes = copilot_vscode_homes or []
-        # Antigravity (Google) writes one step transcript per conversation at
-        # `<home>/brain/<uuid>/.system_generated/logs/transcript.jsonl` (the
-        # untruncated `transcript_full.jsonl` sibling is preferred). Read in
-        # place; the walk globs the fixed `brain/` shape.
-        self.antigravity_homes = antigravity_homes or []
-        # Zed persists one JSON DOCUMENT per agent-panel conversation under
-        # `<data-dir>/conversations/` (and `threads/` on newer builds). Read
-        # in place over both subdirs.
-        self.zed_homes = zed_homes or []
-        # WorkBuddy writes Claude-Code-shaped project homes:
-        # `<home>/projects/<slug>/<session>.jsonl`, read in place like
-        # Claude Code's own walk (minus the subagent folding).
-        self.workbuddy_homes = workbuddy_homes or []
-        # ZCode writes one model-io rollout per session at
-        # `<home>/cli/rollout/model-io-<session>.jsonl`, read in place.
-        self.zcode_homes = zcode_homes or []
-        # Trae sessions are materialized from workspaceStorage state.vscdb
-        # blobs into NDJSON at `<cache>/<home-label>/<ws>/<session>.jsonl` —
-        # same rglob-the-cache treatment as Kiro.
-        self.trae_homes = trae_homes or []
-        # Qoder (CLI `~/.qoder/projects/**`, IDE
-        # `<appdata>/Qoder/SharedClientCache/cli/projects/**`) writes one
-        # JSONL per session, read in place over the whole home.
-        self.qoder_homes = qoder_homes or []
+        init_args = locals().copy()
+        for attr in _OPTIONAL_HOME_ATTRS:
+            setattr(self, attr, init_args[attr] or [])
         # Per-home identity stamp (`<home>/_manifest/*.json`). It carries a
         # user_uuid/email/github_username used to detect duplicated sessions
         # that belong to different owners. Missing manifest → empty dict.
         self._home_identities: dict[Path, ManifestIdentity] = {}
-        for home in (
-            *claude_code_homes,
-            *codex_homes,
-            *self.opencode_homes,
-            *self.cursor_store_homes,
-            *self.kiro_homes,
-            *self.copilot_homes,
-            *self.copilot_vscode_homes,
-            *self.antigravity_homes,
-            *self.zed_homes,
-            *self.workbuddy_homes,
-            *self.zcode_homes,
-            *self.trae_homes,
-            *self.qoder_homes,
-        ):
+        for home in [h for attr in _LOCAL_HOME_ATTRS for h in getattr(self, attr)]:
             identity = _load_manifest_identity(home)
             if identity is not None:
                 self._home_identities[home] = identity
@@ -509,19 +493,7 @@ class LocalSource:
         logger.info(
             "Indexed %d local JSONL files from %d homes",
             len(index),
-            len(self.claude_code_homes)
-            + len(self.codex_homes)
-            + len(self.opencode_homes)
-            + len(self.cursor_store_homes)
-            + len(self.kiro_homes)
-            + len(self.copilot_homes)
-            + len(self.copilot_vscode_homes)
-            + len(self.antigravity_homes)
-            + len(self.zed_homes)
-            + len(self.workbuddy_homes)
-            + len(self.zcode_homes)
-            + len(self.trae_homes)
-            + len(self.qoder_homes),
+            sum(len(getattr(self, attr)) for attr in _LOCAL_HOME_ATTRS),
         )
         return index
 
@@ -1527,6 +1499,18 @@ class LocalSource:
             project_name=ref.project_name,
         )
         return spans
+
+    def iter_session_refs(self) -> Iterator[SessionRef]:
+        """Yield an immutable snapshot list of every indexed session as a public ``SessionRef``.
+
+        Public read-only alternative to calling ``_build_index()`` and reading
+        internal ``_FileRef`` fields (``path`` / ``agent`` / ``mtime``).
+        """
+        refs = [
+            SessionRef(session_id=sid, agent=ref.agent, path=ref.path, mtime=ref.mtime)
+            for sid, ref in self._build_index().items()
+        ]
+        return iter(refs)
 
     def get_agent_type(self, session_id: str) -> str | None:
         """Return the agent that produced this session ('claude-code', 'codex', ...)."""

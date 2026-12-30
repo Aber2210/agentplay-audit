@@ -547,7 +547,7 @@ def _claude_role(transcript: Path) -> str | None:
         if _claude_subagent_transcript(data):
             return "subagent"
         return "root"
-    except Exception:  # noqa: BLE001 — a role is metadata; never fail the map over it
+    except Exception:  # a role is metadata; never fail the map over it
         return None
 
 

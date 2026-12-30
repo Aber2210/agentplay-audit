@@ -10,7 +10,7 @@ if not _script.is_file():
     pytest.skip("scripts/ is only in a repo checkout, not the sdist", allow_module_level=True)
 _spec = importlib.util.spec_from_file_location("check_clean", _script)
 check_clean = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(check_clean)  # type: ignore[union-attr]
+_spec.loader.exec_module(check_clean)
 
 
 def test_flags_leak_shapes() -> None:
@@ -41,5 +41,29 @@ def test_git_files_uses_nul_delimited_paths(monkeypatch) -> None:
         return Result()
 
     monkeypatch.setattr(check_clean.subprocess, "run", fake_run)
-    assert check_clean._git_files() == ["a b.py", "dir/中文.md"]  # noqa: SLF001
-    assert "-z" in seen["cmd"]  # type: ignore[operator]
+    assert check_clean._git_files() == ["a b.py", "dir/中文.md"]
+    assert "-z" in seen["cmd"]
+
+
+def test_flags_windows_and_linux_personal_homes() -> None:
+    for line in (
+        "open " + r"C:\Users" + r"\bob\project",
+        "C:/Users" + "/bob/project",
+        r"c:\users" + r"\bob\file.txt",
+        "log at /home" + "/bob/project/src",
+        "cwd /home" + "/bob",
+    ):
+        assert "personal home path" in check_clean.scan_line(line), line
+
+
+def test_placeholder_windows_and_linux_homes_pass() -> None:
+    for line in (
+        r"C:\Users" + r"\you\project",
+        r"C:\Users" + r"\runner\repo",
+        "C:/Users/ada/x",
+        "/home/runner/work",
+        "/home/user/x",
+        "/home/username/x",
+        "/homepage/x",
+    ):
+        assert check_clean.scan_line(line) == [], (line, check_clean.scan_line(line))

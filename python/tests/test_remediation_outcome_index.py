@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 
 from agentplay import cli
-from agentplay._builder_claude import _tool_result_ids, build_claude_code_map  # noqa: SLF001
-from agentplay._builder_outputs import classify_outcome  # noqa: SLF001
+from agentplay._builder_claude import _tool_result_ids, build_claude_code_map
+from agentplay._builder_outputs import classify_outcome
 from agentplay._core.ingestion.coding_agent._sources.local.source import LocalSource
 from agentplay.builder import content_hash
 from agentplay.store import Store

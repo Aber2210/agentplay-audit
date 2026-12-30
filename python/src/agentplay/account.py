@@ -116,7 +116,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
     ``http://127.0.0.1`` must not turn into a request to a local service.
     """
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201 - urllib's signature
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # urllib's signature
         came_from_local = allowed_url(req.full_url) and not allowed_url(req.full_url, local=False)
         if not allowed_url(newurl, local=came_from_local):
             raise urllib.error.HTTPError(newurl, code, "redirect to an untrusted host", headers, fp)

@@ -143,29 +143,29 @@ def test_trae_stamp_invalidates_on_wal_only_update(tmp_path, monkeypatch) -> Non
 
 def test_common_atomic_writers_use_unique_temp_and_survive_failure(tmp_path, monkeypatch) -> None:
     target = tmp_path / "cache" / "s.jsonl"
-    _common._write_private(target, b"baseline")  # noqa: SLF001
+    _common._write_private(target, b"baseline")
     assert target.read_bytes() == b"baseline"
 
     # Simulate a torn write that truncates/writes partial bytes then raises OSError:
     # it lands in a private temp file and the previous target survives intact.
-    real_write = _common._write_bytes_private  # noqa: SLF001
+    real_write = _common._write_bytes_private
 
     def torn(path, data):
         real_write(path, data[:4])
         raise OSError("disk full")
 
     monkeypatch.setattr(_common, "_write_bytes_private", torn)
-    _common._write_private(target, b"new-content")  # noqa: SLF001
+    _common._write_private(target, b"new-content")
     stamp = tmp_path / "cache" / ".stamp"
     monkeypatch.setattr(_common, "_write_bytes_private", real_write)
-    _common._write_stamp(stamp, "stamp-v1", ["a.jsonl"])  # noqa: SLF001
+    _common._write_stamp(stamp, "stamp-v1", ["a.jsonl"])
     monkeypatch.setattr(_common, "_write_bytes_private", torn)
-    _common._write_stamp(stamp, "stamp-v2", ["b.jsonl"])  # noqa: SLF001
+    _common._write_stamp(stamp, "stamp-v2", ["b.jsonl"])
     monkeypatch.setattr(_common, "_write_bytes_private", real_write)
 
     assert target.read_bytes() == b"baseline"
-    assert _common._read_stamp(stamp, "stamp-v1") == {"a.jsonl"}  # noqa: SLF001
-    assert _common._read_stamp(stamp, "stamp-v2") is None  # noqa: SLF001
+    assert _common._read_stamp(stamp, "stamp-v1") == {"a.jsonl"}
+    assert _common._read_stamp(stamp, "stamp-v2") is None
     assert sorted(p.name for p in target.parent.iterdir()) == [".stamp", "s.jsonl"]
 
 
@@ -176,7 +176,7 @@ def test_concurrent_writers_to_same_target_never_corrupt_or_leave_tmp(tmp_path) 
 
     def worker(idx: int) -> None:
         for k in range(3):
-            _common._write_private(target, payloads[(idx + k) % len(payloads)])  # noqa: SLF001
+            _common._write_private(target, payloads[(idx + k) % len(payloads)])
 
     with ThreadPoolExecutor(max_workers=12) as pool:
         list(pool.map(worker, range(24)))
@@ -186,7 +186,7 @@ def test_concurrent_writers_to_same_target_never_corrupt_or_leave_tmp(tmp_path) 
 
 
 def _direct_tool_call_id(bubble: dict) -> str:
-    msgs = _cursor_composer._cursor_bubble_to_messages(bubble)  # noqa: SLF001
+    msgs = _cursor_composer._cursor_bubble_to_messages(bubble)
     part = next(p for m in msgs if m["role"] == "assistant" for p in m["content"] if p["type"] == "tool-call")
     return part["toolCallId"]
 
@@ -281,7 +281,7 @@ def test_composer_streaming_closes_connections_on_partial_consume_and_fallback(t
         return Tracked(real, fail_begin=(state["opened"] == 1))
 
     monkeypatch.setattr(sqlite3, "connect", tracking_connect)
-    gen = _cursor_composer._cursor_read_composers(db)  # noqa: SLF001
+    gen = _cursor_composer._cursor_read_composers(db)
     assert iter(gen) is gen
     first = next(gen)
     assert first[0]["agentId"] == "c1"
@@ -290,7 +290,7 @@ def test_composer_streaming_closes_connections_on_partial_consume_and_fallback(t
     assert state["open"] == 0  # partial consume + close releases connection
 
     # Full run through the fallback route also closes every opened connection.
-    all_items = list(_cursor_composer._cursor_read_composers(db))  # noqa: SLF001
+    all_items = list(_cursor_composer._cursor_read_composers(db))
     assert [h["agentId"] for h, _m in all_items] == ["c1", "c2", "c3"]
     assert state["open"] == 0
 
@@ -299,8 +299,8 @@ def test_warn_once_is_capped_and_thread_safe(monkeypatch, caplog) -> None:
     monkeypatch.setattr(_common, "_WARNED_CAP", 32)
     caplog.set_level(logging.WARNING, logger="agentplay.materialize")
     for i in range(200):
-        _common._warn_once(f"key-{i}", "warn %s", i)  # noqa: SLF001
-    assert len(_common._warned) <= 32  # noqa: SLF001
+        _common._warn_once(f"key-{i}", "warn %s", i)
+    assert len(_common._warned) <= 32
 
     _common._reset_warnings_for_tests()
     caplog.clear()
@@ -308,7 +308,7 @@ def test_warn_once_is_capped_and_thread_safe(monkeypatch, caplog) -> None:
 
     def shout() -> None:
         barrier.wait(timeout=5)
-        _common._warn_once("same-key", "shared warning")  # noqa: SLF001
+        _common._warn_once("same-key", "shared warning")
 
     threads = [threading.Thread(target=shout) for _ in range(16)]
     for t in threads:

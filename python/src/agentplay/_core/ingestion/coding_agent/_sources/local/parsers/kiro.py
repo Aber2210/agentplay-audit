@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     parse_jsonl_records,
+    safe_parse_dt_utc,
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
@@ -102,11 +103,11 @@ def parse_kiro(
     if not project_name and cwd:
         project_name = path_basename(cwd) or None
 
-    session_start = _iso_to_dt(header.get("createdAt"))
-    session_end = _iso_to_dt(header.get("lastModifiedAt"))
+    session_start = safe_parse_dt_utc(header.get("createdAt"))
+    session_end = safe_parse_dt_utc(header.get("lastModifiedAt"))
     # Fall back to the event stream when the header's stamps are absent/junk —
     # the events are the source of truth for when work actually happened.
-    event_times = [t for t in (_iso_to_dt(e.get("timestamp")) for e in events) if t is not None]
+    event_times = [t for t in (safe_parse_dt_utc(e.get("timestamp")) for e in events) if t is not None]
     if session_start is None:
         session_start = event_times[0] if event_times else _EPOCH
     if session_end is None or session_end < session_start:
@@ -184,7 +185,7 @@ def parse_kiro(
         if not isinstance(payload, dict):
             continue
         ptype = payload.get("type")
-        ts = _iso_to_dt(event.get("timestamp")) or prev_ts
+        ts = safe_parse_dt_utc(event.get("timestamp")) or prev_ts
         prev_ts = ts
 
         if ptype == "user":
@@ -399,23 +400,6 @@ def _parse_ndjson(data: bytes) -> tuple[dict | None, list[dict]]:
     # depends on order, and a hand-edited or re-merged file could drift.
     events.sort(key=lambda e: str(e.get("timestamp") or ""))
     return header, events
-
-
-def _iso_to_dt(value: object) -> datetime | None:
-    """ISO-8601 string (e.g. `"2026-07-17T07:38:01.179Z"`) -> aware UTC datetime.
-
-    Returns None when missing/unparsable. A naive result is assumed UTC,
-    matching how Kiro writes them.
-    """
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
 
 
 # Kiro payload types this parser drops ON PURPOSE. Prefix matching because Kiro

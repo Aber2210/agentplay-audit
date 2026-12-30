@@ -54,7 +54,7 @@ def test_dual_home_missing_manifest_on_one_side_indexes_once(tmp_path) -> None:
     _write_manifest(h1, user_uuid="u1")
 
     ls = LocalSource(claude_code_homes=[h1, h2], codex_homes=[])
-    idx = ls._build_index()  # noqa: SLF001
+    idx = ls._build_index()
     assert list(idx) == ["local:claude-code:sess-1"]
 
 
@@ -66,7 +66,7 @@ def test_dual_home_real_owner_conflict_skips_duplicate_without_raising(tmp_path,
     _write_manifest(h2, user_uuid="u2", org_uuid="o1")
 
     ls = LocalSource(claude_code_homes=[h1, h2], codex_homes=[])
-    idx = ls._build_index()  # noqa: SLF001
+    idx = ls._build_index()
     assert list(idx) == ["local:claude-code:sess-1"]
     assert any("conflicting owner identity" in r.getMessage() for r in caplog.records)
     # And spans still build cleanly for the surviving session.
@@ -103,7 +103,7 @@ def test_source_cache_returns_deep_copies_and_preflights_size(tmp_path, monkeypa
 
     monkeypatch.setattr(Path, "read_bytes", guarded_read)
     with pytest.raises(OversizedSessionError):
-        ls._parse_spans("local:claude-code:sess-1")  # noqa: SLF001
+        ls._parse_spans("local:claude-code:sess-1")
 
 
 class _RepoResolver:

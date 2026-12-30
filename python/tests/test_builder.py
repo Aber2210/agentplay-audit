@@ -387,7 +387,7 @@ def test_error_taxonomy_retries_delays_and_compaction(tmp_path):
         "id": i,
         "name": "Bash",
         "input": {"command": "pytest -x"},
-    }  # noqa: E731
+    }
     rows = [
         u(0, "go"),
         a(

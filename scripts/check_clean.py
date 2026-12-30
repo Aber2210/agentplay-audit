@@ -35,6 +35,8 @@ OK_EMAIL = re.compile(
 EMAIL = re.compile(r"(?<![:/\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b")
 HOME_OK = {"dev", "you", "ada", "me", "runner", "user", "name", "x", "username", "yourname"}
 HOME = re.compile(r"/Users/([A-Za-z0-9._-]+)/")
+WIN_HOME = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]+Users[\\/]+([A-Za-z0-9._-]+)(?:[\\/]+|$)", re.I)
+LINUX_HOME = re.compile(r"(?<![\w/])/home/([A-Za-z0-9._-]+)(?:/|$)")
 # The same home as a Claude Code project folder name (-Users-<name>-repo) and
 # a default macOS hostname (<name>s-MacBook-Pro.local).
 SLUG = re.compile(r"(?<![\w-])-Users-([A-Za-z0-9._]+)-")
@@ -62,7 +64,7 @@ def scan_line(line: str) -> list[str]:
             found.append(label)
     if any(m.group(1) not in TICKET_ALLOW for m in TICKET.finditer(line)):
         found.append("ticket id")
-    homes = [m.group(1) for pat in (HOME, SLUG, MAC_HOST) for m in pat.finditer(line)]
+    homes = [m.group(1) for pat in (HOME, SLUG, MAC_HOST, WIN_HOME, LINUX_HOME) for m in pat.finditer(line)]
     if any(h.lower() not in HOME_OK for h in homes):
         found.append("personal home path")
     if any(not OK_EMAIL.search(m.group(0)) for m in EMAIL.finditer(line)):

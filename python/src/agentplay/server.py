@@ -253,7 +253,7 @@ class _Server(ThreadingHTTPServer):
         finally:
             self._slots.release()
 
-    def handle_error(self, request, client_address):  # noqa: ANN001, ANN201 - socketserver hook
+    def handle_error(self, request, client_address):  # socketserver hook
         exc = sys.exc_info()[1]
         if isinstance(exc, ConnectionError):
             # Browser refresh/navigation closes sockets mid-response; not a bug.
@@ -294,7 +294,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
-    def parse_request(self) -> bool:  # type: ignore[override]
+    def parse_request(self) -> bool:
         """Read the request body up front so the socket is never closed with unread data.
 
         HTTP/1.0 closes the connection after the response. If the client sent a body
@@ -495,7 +495,7 @@ class _Handler(BaseHTTPRequestHandler):
         return origin.strip().lower() in allowed
 
     # ------------------------------------------------------------------ routes
-    def do_GET(self) -> None:  # noqa: N802 - http.server naming
+    def do_GET(self) -> None:  # http.server naming
         # Every read is the user's own data (session titles are prompt text, maps
         # name private repos and files), so a DNS-rebinding page gets nothing.
         if not self._from_this_machine():
@@ -542,14 +542,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._static(url.path)
         except ConnectionError:
             return None
-        except Exception:  # noqa: BLE001 - never leak a traceback to the page
+        except Exception:  # never leak a traceback to the page
             logger.exception("unhandled error handling GET %s", url.path)
             try:
                 return self._error(500, "internal_error", "Something went wrong reading your local sessions.")
             except OSError:
                 return None
 
-    def do_OPTIONS(self) -> None:  # noqa: N802 - http.server naming
+    def do_OPTIONS(self) -> None:  # http.server naming
         """CORS preflight for the viewer's documented cross-origin ?server= mode."""
         url = urlsplit(self.path)
         origin = self.headers.get("Origin")
@@ -569,7 +569,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def do_POST(self) -> None:  # noqa: N802 - http.server naming
+    def do_POST(self) -> None:  # http.server naming
         url = urlsplit(self.path)
         if url.path != "/api/account":
             return self._error(404, "not_found", "Unknown endpoint.")
@@ -610,7 +610,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(400, "invalid_input", "Unknown action.")
         except ConnectionError:
             return None
-        except Exception:  # noqa: BLE001 - never leak a traceback to the page
+        except Exception:  # never leak a traceback to the page
             logger.exception("unhandled error handling POST %s", url.path)
             try:
                 return self._error(500, "internal_error", "Something went wrong saving that.")

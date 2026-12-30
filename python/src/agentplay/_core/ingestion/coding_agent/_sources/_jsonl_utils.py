@@ -51,6 +51,12 @@ def safe_parse_dt(value: object) -> datetime | None:
         return None
 
 
+def safe_parse_dt_utc(value: object) -> datetime | None:
+    """`safe_parse_dt` normalized to aware UTC via `astimezone(UTC)` (naive values read as UTC)."""
+    dt = safe_parse_dt(value)
+    return dt.astimezone(UTC) if dt is not None else None
+
+
 def drop_untyped(container: dict, keys: tuple[str, ...], kind: type | tuple) -> None:
     """Delete the ``keys`` whose value is not a ``kind``, so ``.get`` defaults apply.
 

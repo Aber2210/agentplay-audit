@@ -671,7 +671,7 @@ def pr_create_intent(tool: str, inp: dict[str, Any]) -> dict[str, Any] | None:
         attrs = creation_command_attributes(
             json.dumps(value) if isinstance(value, dict) else value, tool
         )
-    except Exception:  # noqa: BLE001 — detection is best-effort
+    except Exception:  # detection is best-effort
         attrs = {}
     if attrs.get("pr.create.provider"):
         return {

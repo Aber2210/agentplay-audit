@@ -117,9 +117,9 @@ def test_claude_code_map_survives_scalar_content_and_bad_tool_fields(tmp_path) -
 def test_rule_helpers_tolerate_non_string_and_non_dict_fields() -> None:
     from agentplay._builder_rules import classify, file_ops
 
-    assert classify("Read", {"file_path": 123}, 456) == ("read", [], "read", None)  # type: ignore[arg-type]
-    assert classify("Bash", "not-a-dict", 456) == ("exec", [], "hit", "sh")  # type: ignore[arg-type]
-    assert file_ops("Read", {"file_path": 123}, 456) == {}  # type: ignore[arg-type]
+    assert classify("Read", {"file_path": 123}, 456) == ("read", [], "read", None)
+    assert classify("Bash", "not-a-dict", 456) == ("exec", [], "hit", "sh")
+    assert file_ops("Read", {"file_path": 123}, 456) == {}
     assert file_ops("Bash", {"command": ["echo", "x"], "workdir": 123}, None) == {}
 
 
@@ -192,7 +192,7 @@ def test_index_stamp_is_captured_before_reading_the_file(tmp_path, monkeypatch) 
     monkeypatch.setattr(store, "_disk_stamp", fake_stamp)
     assert "s1" in store.index
     assert calls == [1]
-    assert store._index_stamp == (123, 456)  # noqa: SLF001
+    assert store._index_stamp == (123, 456)
 
 
 # ---------------------------------------------------------------- server
@@ -591,7 +591,7 @@ def test_concurrent_saves_from_separate_stores_keep_every_row(tmp_path) -> None:
         try:
             barrier.wait(timeout=5)
             st.save_index()
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=save, args=(st,)) for st in stores]
@@ -616,7 +616,7 @@ def test_lazy_index_load_is_safe_under_concurrent_threads(tmp_path) -> None:
                 st = Store(base)
                 st._index = None  # force the lazy load path repeatedly
                 assert "s1" in st.index
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=worker) for _ in range(8)]

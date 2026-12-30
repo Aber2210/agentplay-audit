@@ -16,6 +16,7 @@ for the session-map contract see [format.md](format.md).
 ├── CONTRIBUTING.md                 # ground rules, setup, adding an agent, changing the format
 ├── LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
 ├── Makefile                        # setup / test / check / viewer / run / clean
+├── AGENTS.md                       # mandatory infinite-context gate rules (see docs/context/STRATEGY.md)
 ├── README.md                       # overview, install, privacy, CLI, configuration, development
 ├── SECURITY.md
 ├── install.md                      # step-by-step setup instructions written for a coding agent
@@ -88,24 +89,25 @@ never uploads session data, and the only network call is the optional signup in
 | `materialize/_cursor_composer.py` | Cursor IDE composer `state.vscdb` to per-chat NDJSON cache. |
 | `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
 | `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
-| `_core/` | Pure compute: `pricing.py` (rate card), `code_authorship.py`, `claude_edit_evidence.py`. |
-| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `metrics.py`, `edit_lines.py`, `file_paths.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
-| `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | Source adapter base and JSONL parsing helpers. |
+| `_core/` | Pure compute: `pricing.py` (model rate card and model-key normalization). |
+| `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
+| `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | `_base.py`: session byte cap and `OversizedSessionError`; `_jsonl_utils.py`: shared JSONL decode, record anchoring, timestamp/count cleaning and turn grouping helpers. |
 | `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py`, `_head_scan.py` | Local filesystem walkers for the agent transcript directories; `_head_scan.py` owns per-agent head metadata extraction and `_local_support.py` owns index/manifest bookkeeping. |
-| `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py`, `claude_cost_summary.py`, and private helpers for Claude Code, Codex usage and Cursor stores. |
+| `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py` (shared span/tool/finite-int helpers) and private helpers `_claude_code_support.py`, `_codex_usage.py`, `_cursor_store_tools.py`, `_cursor_store_usage.py`. |
 
 ### Python tests (`python/tests/`)
 
 | Path | Covers |
 |---|---|
-| `tests/core/` | Per-agent parser tests and pure-model regressions (edit lines, taxonomy, discovery stats, cursor usage, PR creation, robustness). |
+| `tests/core/` | Per-agent parser tests and pure-model regressions (tool taxonomy, discovery stats, cursor usage, PR creation, skill call attributes, robustness). |
 | `tests/fixtures/<agent>/` | Small transcript fixtures for antigravity, qoder, trae, workbuddy, zcode and zed. |
 | `tests/test_builder*.py` | Builder redaction, shape, stage-2 behaviour and PR outcomes. |
 | `tests/test_local_tool.py`, `test_cli_output.py`, `test_launch_regressions.py` | CLI, pipeline, server and store end to end. |
 | `tests/test_store_processes.py` | Cross-process concurrent saves. |
 | `tests/test_materialize_*.py` | DB materializers (Cursor store/composer, Kiro, OpenCode, warnings). |
 | `tests/test_account.py`, `test_prompt_images.py`, `test_robustness.py` | Signup contract, on-demand reads, environment edge cases. |
-| `tests/test_check_clean.py`, `test_license_copies.py` | Repository hygiene and packaged license copies. |
+| `tests/test_check_clean.py`, `test_license_copies.py`, `test_context_gate.py` | Repository hygiene, packaged license copies and infinite-context gate contract. |
+| `tests/test_remediation_*.py` | Remediation regression suites (redaction, store concurrency, CLI/server, materialize, parsers, outcome/index, dead-code cleanup and golden map `content_hash` baseline). |
 | `tests/test_tpir_*_regressions.py` | Historical regression batches kept as permanent guards. |
 
 ## Viewer (`viewer/src/`)
