@@ -1,27 +1,11 @@
-"""Session maps: a redacted, chronological replay of one coding-agent session.
+"""Shared pure rule helpers for the session-map builders.
 
-A session map (schema ``agentplay/v1``) is what the Agentplay viewer
-renders: every tool call, file touch, MCP call, skill, subagent
-and LLM request of a session, in order, with repo-relative paths.
-
-This module is **pure**: it reads local transcripts and returns a dict. It never
-touches the network or the CLI's state files. Anything that goes wrong raises;
-callers decide how soft to be.
-
-Redaction contract (raw transcripts never leave the machine):
-
-* no prompt / assistant text, no tool inputs or outputs, no file contents;
-* shell commands contribute only their verb (``git log``, ``pytest``), never args;
-* subagents contribute their type and model, never their prompt/description;
-* file paths inside a git repo are repo-relative; paths outside any repo collapse
-  to coarse buckets (``/tmp (scratch)``, ``~/Documents``, ``~/.claude/…``);
-* ``path_mode`` = ``dirs_only`` drops file names, ``hashed`` HMACs every segment.
-
-This module holds the shared classification, path-mode, VCS/command verb and repo
-resolution rules used by the session-map builders (JSONL readers live in
-``_builder_claude.py`` and ``builder.py``).
+This module holds tool/input classification (``classify``), shell command verb/path
+helpers, VCS/PR intents, ``file_ops``, model/error label rules and ``RepoResolver``
+used by ``builder.py`` and ``_builder_claude.py`` (the JSONL transcript readers).
+It does not read transcript files itself. The redaction contract it implements
+(``path_mode``, path buckets, safe labels) is specified in ``docs/format.md``.
 """
-
 from __future__ import annotations
 
 import configparser
