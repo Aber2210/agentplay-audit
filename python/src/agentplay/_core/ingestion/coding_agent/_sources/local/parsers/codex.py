@@ -334,13 +334,29 @@ def parse_codex(
     return trace, all_spans
 
 
+_CODEX_INJECTED_PREFIXES = (
+    "<environment_context",
+    "<user_instructions",
+    "# AGENTS.md instructions",
+)
+
+
+def _is_codex_context_injection(text: object) -> bool:
+    """Whether a user-role text block is one of Codex's own context envelopes.
+
+    Narrow on purpose: users legitimately start Markdown prompts with ``# `` or
+    paste ``<...>`` snippets, which must open turns just like any other prompt.
+    """
+    return isinstance(text, str) and text.startswith(_CODEX_INJECTED_PREFIXES)
+
+
 def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
     """Group Codex lines into turns keyed on user `response_item` messages.
 
-    Codex turn boundary = a `response_item` with `role=user` carrying
-    text that isn't a system context injection (lines starting with
-    `<` or `#`). Tokens land on `event_msg` `token_count` lines and
-    accumulate into the current turn.
+    Codex turn boundary = a `response_item` with `role=user` carrying text that
+    isn't one of Codex's context envelopes (`<environment_context>`,
+    `<user_instructions>`, `# AGENTS.md instructions`). Tokens land on
+    `event_msg` `token_count` lines and accumulate into the current turn.
     """
     turns: list[dict] = []
     current_turn: dict | None = None
@@ -427,7 +443,7 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
             for block in content if isinstance(content, list) else []:
                 if isinstance(block, dict) and block.get("type") == "input_text":
                     text = block.get("text", "")
-                    if not text.startswith("<") and not text.startswith("#"):
+                    if isinstance(text, str) and text and not _is_codex_context_injection(text):
                         user_text = text
                         break
 
@@ -458,20 +474,22 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
         elif line_type == "event_msg":
             evt_type = payload.get("type", "")
             if evt_type == "user_message" and not current_turn:
-                current_turn = {
-                    "_src": line,
-                    "user_query": payload.get("message", ""),
-                    "start_ts": ts,
-                    "end_ts": ts,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "reasoning_tokens": 0,
-                    "cache_read": 0,
-                    "tools": [],
-                    "cost_events": [],
-                    "model": current_model,
-                    "_native_turn_id": active_native_turn_id,
-                }
+                msg_text = payload.get("message")
+                if isinstance(msg_text, str) and msg_text and not _is_codex_context_injection(msg_text):
+                    current_turn = {
+                        "_src": line,
+                        "user_query": msg_text,
+                        "start_ts": ts,
+                        "end_ts": ts,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "reasoning_tokens": 0,
+                        "cache_read": 0,
+                        "tools": [],
+                        "cost_events": [],
+                        "model": current_model,
+                        "_native_turn_id": active_native_turn_id,
+                    }
             elif evt_type == "token_count" and current_turn:
                 if native_events is not None:
                     continue
@@ -671,6 +689,7 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
                 arguments = _apply_patch_input(arguments)
             pending_calls[call_id] = {
                 "_src": line,  # the line that requested the call
+                "_owner_turn": current_turn,  # turn dict active when call was issued
                 "call_id": call_id,
                 "name": name,
                 "input": arguments[:2000],
@@ -721,9 +740,10 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
             call_id = payload.get("call_id", "")
             output = payload.get("output", "")
             pending = pending_calls.get(call_id)
+            owner_turn = (pending.get("_owner_turn") if pending else None) or current_turn
             operations = pending.get("_operations", []) if pending else []
             results = literal_results(output, len(operations)) if operations else []
-            if pending and results and current_turn:
+            if pending and results and owner_turn:
                 for index, ((name, args), result) in enumerate(
                     zip(operations, results, strict=False)
                 ):
@@ -755,9 +775,10 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
                         )
                     )
                     processes.observe(native, args, result)
-                    current_turn["tools"].append(native)
+                    owner_turn["tools"].append(native)
                 pending_calls.pop(call_id)
-                current_turn["end_ts"] = ts
+                if ts:
+                    owner_turn["end_ts"] = ts
                 continue
             if isinstance(output, list):
                 output = "\n".join(
@@ -790,16 +811,23 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
                 else:
                     if isinstance(result, dict):
                         processes.observe(pending_calls[call_id], args, result)
-                if current_turn:
-                    current_turn["tools"].append(pending_calls.pop(call_id))
-                    current_turn["end_ts"] = ts
+                target_turn = pending_calls[call_id].get("_owner_turn") or current_turn
+                if target_turn is not None:
+                    target_turn["tools"].append(pending_calls.pop(call_id))
+                    if ts:
+                        target_turn["end_ts"] = ts
 
         elif current_turn and ts:
             current_turn["end_ts"] = ts
 
+    # Flush calls that never got an output onto the turn that ISSUED them (not
+    # the last turn, which may have opened after an interrupted call); only fall
+    # back to current_turn when no issuing turn was active for that call.
+    for call in list(pending_calls.values()):
+        owner_turn = call.get("_owner_turn") or current_turn
+        if owner_turn is not None:
+            owner_turn["tools"].append(call)
     if current_turn:
-        for call in pending_calls.values():
-            current_turn["tools"].append(call)
         turns.append(current_turn)
 
     turns_by_native_id = {

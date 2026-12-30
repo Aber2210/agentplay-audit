@@ -196,12 +196,88 @@ def build_tool_span(
     )
 
 
+def parts_text(content: object) -> str:
+    """Join the text of string parts and `{"type": "text"|absent, "text": str}` blocks."""
+    if isinstance(content, str):
+        return content
+    out: list[str] = []
+    for part in content if isinstance(content, list) else []:
+        if isinstance(part, str):
+            out.append(part)
+        elif isinstance(part, dict) and isinstance(part.get("text"), str) and (
+            part.get("type") in (None, "text")
+        ):
+            out.append(part["text"])
+    return "\n".join(out)
+
+
+def tool_span_with_source(
+    trace_id: str,
+    turn_id: str,
+    call: dict | None,
+    result: dict | None,
+    start,
+    end,
+    *,
+    aliases: dict[str, str],
+    src_record: dict | None,
+    source_kind: str = "jsonl",
+):
+    """`build_tool_span` plus a consistent `source_attrs` anchor on every tool span."""
+    from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import source_attrs
+
+    span = build_tool_span(trace_id, turn_id, call, result, start, end, aliases=aliases)
+    span.attributes.update(source_attrs(src_record, kind=source_kind))
+    return span
+
+
+class PendingToolCalls:
+    """Pending tool-call table shared by the qoder and zed parsers.
+
+    Stores each call's owning turn span id, start time and source record/part so
+    matched results, id-less results and end-of-turn dangling calls all anchor
+    consistently and carry valid source attributes.
+    """
+
+    def __init__(self) -> None:
+        self._calls: dict[str, tuple[dict, str, Any, dict]] = {}
+
+    def put(self, call_id: str, call: dict, turn_id: str, ts: Any, event: dict) -> None:
+        if call_id:
+            self._calls[call_id] = (call, turn_id, ts, event)
+
+    def pop(
+        self, call_id: object, default_turn_id: str, default_ts: Any
+    ) -> tuple[dict | None, str, Any, dict | None]:
+        key = call_id if isinstance(call_id, str) else ""
+        return self._calls.pop(key, (None, default_turn_id, default_ts, None))
+
+    def drain(self) -> list[tuple[dict, str, Any, dict]]:
+        items = list(self._calls.values())
+        self._calls.clear()
+        return items
+
+    def flush_dangling(
+        self, trace_id: str, *, aliases: dict[str, str], source_kind: str = "jsonl"
+    ) -> list[Any]:
+        return [
+            tool_span_with_source(
+                trace_id, turn_id, call, None, call_ts, call_ts,
+                aliases=aliases, src_record=call_event, source_kind=source_kind,
+            )
+            for call, turn_id, call_ts, call_event in self.drain()
+        ]
+
+
 __all__ = [
     "TRUNCATE",
+    "PendingToolCalls",
     "arg_digest",
     "build_tool_span",
-    "finite_int",
     "file_path_attribute",
+    "finite_int",
     "make_tool_span",
     "normalize_file_path_arg",
+    "parts_text",
+    "tool_span_with_source",
 ]

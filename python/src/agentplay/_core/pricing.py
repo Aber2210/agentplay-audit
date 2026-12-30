@@ -493,8 +493,7 @@ def normalize_model_key(model_id: str) -> str:
     ``gpt-5.1-codex``) — is returned WITHOUT variant-stripping so it keeps
     matching the card. Generic effort/speed tails (``-high``, ``-thinking``, …)
     still strip, because for those the base name IS the priced model. In short:
-    prefer an exact rate-card hit before applying generic suffix stripping
-.
+    prefer an exact rate-card hit before applying generic suffix stripping.
 
     Provider catalog paths (``accounts/<owner>/models/<name>``) and Fireworks'
     dot-encoding are handled as CANDIDATES only: a transform is adopted solely

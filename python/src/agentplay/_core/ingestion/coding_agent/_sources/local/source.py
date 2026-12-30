@@ -8,6 +8,7 @@ a Claude Code session in the same home and the index picks both up.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -297,14 +298,25 @@ class LocalSource:
                         new_identity = self._home_identities.get(home)
 
                         def owner(identity):
-                            return (
-                                (identity.org_uuid, identity.user_uuid or identity.email)
-                                if identity
-                                else None
-                            )
+                            if identity is None:
+                                return None
+                            org = identity.org_uuid if isinstance(identity.org_uuid, str) and identity.org_uuid else None
+                            usr = (identity.user_uuid or identity.email)
+                            usr = usr if isinstance(usr, str) and usr else None
+                            return (org, usr) if (org or usr) else None
 
-                        if owner(old_identity) != owner(new_identity):
-                            raise ValueError(f"Conflicting owners for duplicated session {ref[0]}")
+                        old_owner, new_owner = owner(old_identity), owner(new_identity)
+                        # Only TWO present, non-empty identities that DISAGREE are a
+                        # real owner conflict. A missing _manifest on one home means
+                        # "no identity stamp", not a different owner; and even a real
+                        # conflict skips only this duplicate copy (keep incumbent).
+                        if old_owner is not None and new_owner is not None and old_owner != new_owner:
+                            logger.warning(
+                                "claude-code: skipping duplicate session %s from home %s due to conflicting owner identity",
+                                ref[0],
+                                home.name,
+                            )
+                            continue
                     self._claude_code_families.setdefault(ref[0], set()).add(jsonl_file)
                     _index_put(index, ref[0], ref[1], newest)
 
@@ -1503,12 +1515,14 @@ class LocalSource:
         return results
 
     def get_spans_by_session(self, session_id: str) -> list[SpanData]:
-        """Spans for one session, memoized for the current build pass.
+        """Spans for one session, memoized (up to 2 hot sessions) for this build pass.
 
-        The pipeline asks for the same session three times in a row (build the
-        map, then its title, then its task labels). Parsing a 13 MB transcript
-        three times made a first run 4× slower than it needed to be; the cache
-        holds the last two sessions only, so memory stays bounded.
+        The pipeline typically calls this once per non-Claude session for the map
+        (titles and task labels share ``local_titles``), and repeat callers or a
+        resumed pass can hit the same session again; parsing a 13 MB transcript
+        twice is what the 2-entry cache avoids. Every return value is a deep copy
+        of the cached spans so callers that mutate a span's attributes (or reorder
+        the list) cannot corrupt later callers' view of the session.
         """
         index = self._build_index()
         ref = index.get(session_id)
@@ -1518,15 +1532,24 @@ class LocalSource:
         key = (_ref_cache_key(ref),)
         cached = self._spans_cache.get(session_id)
         if cached is not None and cached[0] == key:
-            # A copy: callers must not be able to mutate the cached tree
-            # (and, through it, the next caller's view of the session).
-            return list(cached[1])
+            return copy.deepcopy(cached[1])
         spans = self._parse_spans(session_id)
         if spans:
             if len(self._spans_cache) >= 2:
                 self._spans_cache.clear()
             self._spans_cache[session_id] = (key, spans)
+            return copy.deepcopy(spans)
         return spans
+
+    @staticmethod
+    def _preflight_transcript_size(path: Path) -> None:
+        """Refuse a transcript larger than ``MAX_SESSION_BYTES`` BEFORE reading bytes."""
+        size = path.stat().st_size
+        if size > MAX_SESSION_BYTES:
+            raise OversizedSessionError(
+                f"{path.name}: {size // (1024 * 1024)} MB "
+                f"exceeds {MAX_SESSION_BYTES // (1024 * 1024)} MB cap"
+            )
 
     def _parse_spans(self, session_id: str) -> list[SpanData]:
         index = self._build_index()
@@ -1536,6 +1559,7 @@ class LocalSource:
             return []
 
         try:
+            self._preflight_transcript_size(ref.path)
             data = ref.path.read_bytes()
         except FileNotFoundError:
             # The file moved after the index was built -- typically a Codex
@@ -1550,6 +1574,7 @@ class LocalSource:
             try:
                 if ref is None:
                     raise FileNotFoundError(session_id)
+                self._preflight_transcript_size(ref.path)
                 data = ref.path.read_bytes()
             except FileNotFoundError:
                 logger.info("Session file moved or deleted: %s", session_id)

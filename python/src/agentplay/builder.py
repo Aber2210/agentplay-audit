@@ -574,6 +574,31 @@ class MapBuilder:
         if switches:
             evs.extend(switches)
             evs.sort(key=lambda e: e["_ts"] if e["_ts"] is not None else float("inf"))
+        # Drop files only referenced by events that did not survive the event cap
+        # (or derived/model-switch truncation), then renumber `file`/`id` so `file`
+        # ids stay dense 0..N-1 indices into the emitted `files` list (mirrors
+        # `prune_created_prs` for truncated PR events).
+        live_file_keys = {
+            tg["_key"]
+            for e in evs
+            for tg in (e.get("targets") or [])
+            if isinstance(tg, dict) and tg.get("_key")
+        }
+        if len(live_file_keys) != len(self.files):
+            old_id_to_new: dict[int, int] = {}
+            pruned: dict[str, dict[str, Any]] = {}
+            for key in sorted(self.files, key=lambda k: self.files[k]["id"]):
+                if key not in live_file_keys:
+                    continue
+                entry = dict(self.files[key])
+                old_id_to_new[entry["id"]] = len(old_id_to_new)
+                entry["id"] = old_id_to_new[entry["id"]]
+                pruned[key] = entry
+            for e in evs:
+                for tg in e.get("targets") or []:
+                    if isinstance(tg, dict) and tg.get("file") in old_id_to_new:
+                        tg["file"] = old_id_to_new[tg["file"]]
+            self.files = pruned
         t0 = number_events(evs, self.files)
         self._mark_retries(evs)
         tasks = self._assign_tasks(evs, t0)

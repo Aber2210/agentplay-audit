@@ -46,7 +46,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
-    build_tool_span,
+    PendingToolCalls,
+    parts_text,
+    tool_span_with_source,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -56,12 +58,10 @@ logger = logging.getLogger(__name__)
 # Sentinel for "this record carries no time": deterministic across rebuilds.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-
 _TOOL_ALIASES: dict[str, str] = aliases_for("zed")
 
 _TOOL_CALL_TYPES = frozenset({"tool_use", "tool_invocation", "tool_call", "tool"})
 _TOOL_RESULT_TYPES = frozenset({"tool_result", "tool_response"})
-
 
 def parse_zed(
     data: bytes,
@@ -111,7 +111,7 @@ def parse_zed(
 
     root_id = f"{trace_id}:root"
     all_spans: list[SpanData] = []
-    pending_calls: dict[str, tuple[dict, str, datetime, dict]] = {}
+    pending_calls = PendingToolCalls()
 
     turn_num = 0
     turn: SpanData | None = None
@@ -126,10 +126,10 @@ def parse_zed(
         nonlocal turn, turn_output_parts
         if turn is not None:
             turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
-        for call, tool_turn_id, call_ts, _part in pending_calls.values():
-            dangling = _build_tool_span(trace_id, tool_turn_id, call, None, call_ts, call_ts)
+        for dangling in pending_calls.flush_dangling(
+            trace_id, aliases=_TOOL_ALIASES, source_kind=SOURCE_KIND_JSON_DOC
+        ):
             all_spans.append(dangling)
-        pending_calls.clear()
         turn = None
         turn_output_parts = []
 
@@ -164,7 +164,7 @@ def parse_zed(
         ts = _ts(index)
         role = str(message.get("role") or "")
         if role == "user":
-            _open_turn(ts, _parts_text(message.get("content")), message)
+            _open_turn(ts, parts_text(message.get("content")), message)
             continue
         if role == "system":
             continue
@@ -176,11 +176,10 @@ def parse_zed(
                 call_id = part.get("tool_call_id") or part.get("id")
             elif isinstance(part, list):
                 for block in part:
-                    if isinstance(block, dict) and block.get("type") in _TOOL_RESULT_TYPES:
+                    if isinstance(block, dict) and str(block.get("type") or "") in _TOOL_RESULT_TYPES:
                         call_id = block.get("tool_call_id") or block.get("tool_use_id") or block.get("id")
             call, tool_turn_id, call_ts, call_part = pending_calls.pop(
-                call_id if isinstance(call_id, str) else "",
-                (None, turn.span_id if turn else root_id, ts, None),
+                call_id, turn.span_id if turn else root_id, ts
             )
             if turn is not None:
                 turn.end_time = ts
@@ -192,8 +191,11 @@ def parse_zed(
                 is_error = part.get("is_error") is True
             else:
                 is_error = False
-            result = {"status": "completed", "output": _parts_text(output_part), "is_error": is_error}
-            span = _build_tool_span(trace_id, tool_turn_id, call, result, call_ts, ts)
+            result = {"status": "completed", "output": parts_text(output_part), "is_error": is_error}
+            span = tool_span_with_source(
+                trace_id, tool_turn_id, call, result, call_ts, ts,
+                aliases=_TOOL_ALIASES, src_record=call_part or message, source_kind=SOURCE_KIND_JSON_DOC,
+            )
             all_spans.append(span)
             continue
 
@@ -201,7 +203,7 @@ def parse_zed(
         if turn is None:
             _open_turn(ts, "", message)
         turn.end_time = ts
-        text = _parts_text(message.get("content"))
+        text = parts_text(message.get("content"))
         if text:
             turn_output_parts.append(text)
         for part in _parts_list(message.get("content")):
@@ -218,22 +220,27 @@ def parse_zed(
                 }
                 call_id = call["id"] if isinstance(call["id"], str) and call["id"] else ""
                 if call_id:
-                    pending_calls[call_id] = (call, turn.span_id, ts, part)
+                    pending_calls.put(call_id, call, turn.span_id, ts, part)
                 else:
-                    span = _build_tool_span(trace_id, turn.span_id, call, None, ts, ts)
+                    span = tool_span_with_source(
+                        trace_id, turn.span_id, call, None, ts, ts,
+                        aliases=_TOOL_ALIASES, src_record=part, source_kind=SOURCE_KIND_JSON_DOC,
+                    )
                     all_spans.append(span)
             elif ptype in _TOOL_RESULT_TYPES:
                 call_id = part.get("tool_call_id") or part.get("tool_use_id") or part.get("id")
                 call, tool_turn_id, call_ts, call_part = pending_calls.pop(
-                    call_id if isinstance(call_id, str) else "",
-                    (None, turn.span_id, ts, None),
+                    call_id, turn.span_id, ts
                 )
                 result = {
                     "status": "completed",
-                    "output": _parts_text(part.get("content") if "content" in part else part),
+                    "output": parts_text(part.get("content") if "content" in part else part),
                     "is_error": part.get("is_error") is True,
                 }
-                span = _build_tool_span(trace_id, tool_turn_id, call, result, call_ts, ts)
+                span = tool_span_with_source(
+                    trace_id, tool_turn_id, call, result, call_ts, ts,
+                    aliases=_TOOL_ALIASES, src_record=call_part or part, source_kind=SOURCE_KIND_JSON_DOC,
+                )
                 all_spans.append(span)
 
     _close_turn()
@@ -272,15 +279,6 @@ def parse_zed(
     )
     return trace, all_spans
 
-
-
-def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
-    """Thin alias wrapper: the span skeleton lives in `_common.build_tool_span`."""
-    return build_tool_span(
-        trace_id, turn_id, call, result, start, end, aliases=_TOOL_ALIASES
-    )
-
-
 def _load_document(data: bytes) -> tuple[dict, list[dict]]:
     """`(doc, messages)` from a JSON document (or JSONL fallback)."""
     try:
@@ -306,7 +304,6 @@ def _load_document(data: bytes) -> tuple[dict, list[dict]]:
             messages.extend(m for m in obj["messages"] if isinstance(m, dict))
     return (doc if isinstance(doc, dict) else {}), messages
 
-
 def _parts_list(content: object) -> list:
     """Content as a list of parts (str → single text part)."""
     if isinstance(content, list):
@@ -315,29 +312,12 @@ def _parts_list(content: object) -> list:
         return [{"type": "text", "text": content}]
     return []
 
-
-def _parts_text(content: object) -> str:
-    """Join the text of text-typed parts."""
-    if isinstance(content, str):
-        return content
-    parts = []
-    for part in _parts_list(content):
-        if isinstance(part, str):
-            parts.append(part)
-        elif isinstance(part, dict) and isinstance(part.get("text"), str) and (
-            part.get("type") in (None, "text")
-        ):
-            parts.append(part["text"])
-    return "\n".join(parts)
-
-
 def _msg_time(message: dict) -> datetime | None:
     for key in ("timestamp", "created_at", "created", "sent_at"):
         dt = safe_parse_dt(message.get(key))
         if dt is not None:
             return dt
     return None
-
 
 def _doc_time(doc: dict, keys: tuple[str, ...]) -> datetime | None:
     for key in keys:
@@ -346,11 +326,9 @@ def _doc_time(doc: dict, keys: tuple[str, ...]) -> datetime | None:
             return dt
     return None
 
-
 def _empty(trace_id: str) -> tuple[TraceData, list[SpanData]]:
     epoch = safe_parse_dt("1970-01-01T00:00:00Z")
     assert epoch is not None
     return TraceData(trace_id=trace_id, start_time=epoch, end_time=epoch), []
-
 
 __all__ = ["parse_zed"]

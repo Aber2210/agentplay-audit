@@ -37,7 +37,9 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
-    build_tool_span,
+    PendingToolCalls,
+    parts_text,
+    tool_span_with_source,
 )
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
@@ -47,12 +49,10 @@ logger = logging.getLogger(__name__)
 # Sentinel for "this record carries no time": deterministic across rebuilds.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-
 _TOOL_ALIASES: dict[str, str] = aliases_for("qoder")
 
 _TOOL_CALL_TYPES = frozenset({"tool-invocation", "tool_invocation", "tool_use", "tool_call"})
 _TOOL_RESULT_TYPES = frozenset({"tool-result", "tool_result", "tool_response"})
-
 
 def parse_qoder(
     data: bytes,
@@ -93,7 +93,7 @@ def parse_qoder(
 
     root_id = f"{trace_id}:root"
     all_spans: list[SpanData] = []
-    pending_calls: dict[str, tuple[dict, str, datetime, dict]] = {}
+    pending_calls = PendingToolCalls()
 
     turn_num = 0
     turn: SpanData | None = None
@@ -106,11 +106,8 @@ def parse_qoder(
         nonlocal turn, turn_output_parts
         if turn is not None:
             turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
-        for call, tool_turn_id, call_ts, call_event in pending_calls.values():
-            dangling = _build_tool_span(trace_id, tool_turn_id, call, None, call_ts, call_ts)
-            dangling.attributes.update(source_attrs(call_event))
+        for dangling in pending_calls.flush_dangling(trace_id, aliases=_TOOL_ALIASES):
             all_spans.append(dangling)
-        pending_calls.clear()
         turn = None
         turn_output_parts = []
 
@@ -147,14 +144,14 @@ def parse_qoder(
         parts = _parts_of(rec)
 
         if role == "user":
-            _open_turn(ts, _parts_text(parts), rec)
+            _open_turn(ts, parts_text(parts), rec)
             continue
 
         if turn is None:
             _open_turn(ts, "", rec)
         turn.end_time = ts
 
-        text = _parts_text(parts)
+        text = parts_text(parts)
         if text:
             turn_output_parts.append(text)
 
@@ -170,25 +167,28 @@ def parse_qoder(
                 }
                 call_id = call["id"] if isinstance(call["id"], str) and call["id"] else ""
                 if call_id:
-                    pending_calls[call_id] = (call, turn.span_id, ts, rec)
+                    pending_calls.put(call_id, call, turn.span_id, ts, rec)
                 else:
-                    span = _build_tool_span(trace_id, turn.span_id, call, None, ts, ts)
-                    span.attributes.update(source_attrs(rec))
+                    span = tool_span_with_source(
+                        trace_id, turn.span_id, call, None, ts, ts,
+                        aliases=_TOOL_ALIASES, src_record=rec,
+                    )
                     all_spans.append(span)
             elif ptype in _TOOL_RESULT_TYPES:
                 call_id = part.get("toolCallId") or part.get("tool_call_id") or part.get("tool_use_id") or part.get("id")
                 call, tool_turn_id, call_ts, call_event = pending_calls.pop(
-                    call_id if isinstance(call_id, str) else "",
-                    (None, turn.span_id, ts, None),
+                    call_id, turn.span_id, ts
                 )
                 is_error = part.get("is_error") is True or part.get("state") == "error"
                 result = {
                     "status": "completed",
-                    "output": _parts_text(part.get("output") if "output" in part else part),
+                    "output": parts_text(part.get("output") if "output" in part else part),
                     "is_error": is_error,
                 }
-                span = _build_tool_span(trace_id, tool_turn_id, call, result, call_ts, ts)
-                span.attributes.update(source_attrs(call_event or rec))
+                span = tool_span_with_source(
+                    trace_id, tool_turn_id, call, result, call_ts, ts,
+                    aliases=_TOOL_ALIASES, src_record=call_event or rec,
+                )
                 all_spans.append(span)
 
     _close_turn()
@@ -226,15 +226,6 @@ def parse_qoder(
     )
     return trace, all_spans
 
-
-
-def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
-    """Thin alias wrapper: the span skeleton lives in `_common.build_tool_span`."""
-    return build_tool_span(
-        trace_id, turn_id, call, result, start, end, aliases=_TOOL_ALIASES
-    )
-
-
 def _role_of(rec: dict) -> str | None:
     """The record's role, nested or top-level; None for non-message records."""
     message = rec.get("message")
@@ -242,7 +233,6 @@ def _role_of(rec: dict) -> str | None:
         return message["role"]
     role = rec.get("role")
     return role if isinstance(role, str) else None
-
 
 def _parts_of(rec: dict) -> list:
     """The record's parts/content, nested or top-level."""
@@ -257,21 +247,6 @@ def _parts_of(rec: dict) -> list:
             if isinstance(value, str) and value:
                 return [{"type": "text", "text": value}]
     return []
-
-
-def _parts_text(parts: object) -> str:
-    if isinstance(parts, str):
-        return parts
-    out = []
-    for part in parts if isinstance(parts, list) else []:
-        if isinstance(part, str):
-            out.append(part)
-        elif isinstance(part, dict) and isinstance(part.get("text"), str) and (
-            part.get("type") in (None, "text")
-        ):
-            out.append(part["text"])
-    return "\n".join(out)
-
 
 def _rec_time(rec: dict) -> datetime | None:
     """A record's timestamp: ISO string, or epoch seconds/milliseconds.
@@ -294,9 +269,7 @@ def _rec_time(rec: dict) -> datetime | None:
             return dt
     return None
 
-
 def _empty(trace_id: str) -> tuple[TraceData, list[SpanData]]:
     return TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH), []
-
 
 __all__ = ["parse_qoder"]

@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T00:03:21+08:00",
-  "stage": "T07-parse-index-structure",
+  "updated_at": "2026-12-31T00:12:27+08:00",
+  "stage": "T08-outcome-hash-index",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "实施 T07：先提取 T2A-04/05/11/21/24 报告细节并查测试挂钩，再修 codex/source/qoder/zed 并跑测试 checkpoint",
+  "next_action": "实施 T08：读取 R1-C-01/R1-C-02/R1-B-03/T2A-16 细节与相关代码，修复 outcome 判定、format.md 文档、_tool_result_ids 线性化及 _index_* 公共骨架抽取",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T00:03:21+08:00",
+    "reviewed_at": "2026-12-31T00:12:27+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-008"
+    "last_checkpoint": "CP-009"
   },
   "tasks": [
     {
@@ -122,18 +122,26 @@
     {
       "id": "T07",
       "priority": "P1",
-      "status": "in_progress",
+      "status": "done",
       "title": "解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释）",
-      "notes": "开始 T07：解析/索引结构性正确性（codex prompt 过滤与 pending_calls 跨轮 turn 归属 T2A-05/L1:d149b7:a5fcd7；双 home manifest 冲突跳副本 T2A-04；cap 幽灵 files T2A-11；_parse_spans stat 预检 L1:79824f:c875d4；qoder/zed 收敛 T2A-21；source.py 浅拷贝与注释 T2A-24）。",
-      "next_action": "读取 track2a 报告中 T2A-04/05/11/21/24 精确描述与 codex.py/source.py/_codex_usage.py/qoder.py/zed.py 代码及测试 monkeypatch 点，写测试并修复"
+      "notes": "已收口 T07 结构正确性：双 Claude home 仅两侧身份均非空且不一致才判冲突并跳过当前重复副本（记 warning，不再 raise ValueError 中断 build），单侧无 manifest 正常索引；codex 注入过滤收窄为 <environment_context/<user_instructions/# AGENTS.md instructions 精确前缀并加 str 守卫，# 开头与 <custom> 真实提问正常开新 turn，event_msg user_message 同样过滤注入；codex pending_calls 记录 _owner_turn 引用，迟到 output/literal ops/EOF 未配对调用均挂回发起 turn（修跨轮错挂与 start_ts 早于父 turn），EOF flush 遍历全部 pending 而非仅 current_turn；builder.finish 在 number_events 前按保留事件 live _key 剪除幽灵 files 并重映射 tg['file'] 与 f['id'] 保持稠密 0..N-1；source.get_spans_by_session 改 copy.deepcopy 真隔离并修正 docstring，_parse_spans 首次及重定位读取前均 stat 预检 MAX_SESSION_BYTES 抛 OversizedSessionError 不先 read_bytes；pricing.py 孤立点号删除；_common 提取 parts_text、tool_span_with_source、PendingToolCalls（含 flush_dangling 带 source_attrs），qoder/zed 删除重复 _parts_text/_build_tool_span，zed 所有工具 span 补齐 kind=json_doc 的 source_attrs 与 role='tool' 列表 block type 的 str 守卫。",
+      "evidence": [
+        "修改 python/src/agentplay/builder.py、_core/pricing.py、_sources/local/source.py 与 parsers/{_common,codex,qoder,zed}.py",
+        "新增 python/tests/test_remediation_parse_structure.py（9 个用例：单侧无 manifest 索引 1 会话、双侧真冲突跳过冲突副本记 warning 且可解析 spans、缓存首次/命中返回值深拷贝防污染与 stat 预检在 read_bytes 前抛 OversizedSessionError、MAX_EVENTS=8 截断后幽灵文件清零且 id 稠密索引一致、codex #/<custom> 开 turn 而精确上下文信封不开、跨轮迟到 output 与 EOF dangling 归发起 turn、qoder/zed 参数化非 str type 下三类工具 span 锚点与 zed json_doc kind 完整）"
+      ],
+      "verification": [
+        "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1223 passed, 1 skipped in 146.53s",
+        "cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!",
+        "python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T08",
       "priority": "P1",
-      "status": "pending",
+      "status": "in_progress",
       "title": "Builder 结果与截断性能一致性（classify_outcome 两类错误求和与 incomplete 尾部判断、contentHash 文档公式对齐、_tool_result_ids 线性化、_index_* 公共 sniff 骨架）",
-      "notes": "对应 R1-C-01、R1-C-02、R1-B-03/T2A-16、L1:79824f:903b4f、format.md:198/223 同步",
-      "next_action": "T07 完成后修改 _builder_outputs.py、_builder_claude.py 与 format.md/schema 注释一致性并跑 builder 测试"
+      "notes": "开始 T08：Builder 结果与截断性能一致性（R1-C-01 classify_outcome trailing_errors/incomplete、R1-C-02 format.md contentHash/errClass 文档、R1-B-03/T2A-16 _tool_result_ids 线性化、L1:79824f:903b4f _index_* 公共 sniff 骨架抽取）。",
+      "next_action": "读取 seat-b/seat-c/T2A-16 报告细节与 _builder_outputs.classify_outcome、_tool_result_ids、docs/format.md、source.py 13 个 _index_* 方法与对应测试，写测试并修复"
     },
     {
       "id": "T09",
@@ -347,6 +355,16 @@
       "at": "2026-12-31T00:03:21+08:00",
       "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
       "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-31T00:12:26+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q",
+      "result": "1223 passed, 1 skipped in 146.53s"
+    },
+    {
+      "at": "2026-12-31T00:12:26+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
     }
   ],
   "checkpoints": [
@@ -430,6 +448,15 @@
       "strategy_review": "T06 在写测试前先用探针脚本对 7 个解析器验证最小 fixture 输出，测试首轮即 760 passed；唯一失败因 patch_t06.py 漏写 antigravity.py 条目，已用 Edit 单独补齐并全量 1214 passed。教训固化：补丁脚本执行后核对 apply_file 打印的文件列表是否与台账清单完全相等，避免漏文件；复杂修复优先用 Edit 直接改已读源码段，批量同构替换再用脚本。",
       "git_head": "5cb8b898e0e3316757294fc8b38b2fad63245001",
       "next_action": "实施 T07：先提取 T2A-04/05/11/21/24 报告细节并查测试挂钩，再修 codex/source/qoder/zed 并跑测试 checkpoint"
+    },
+    {
+      "id": "CP-009",
+      "at": "2026-12-31T00:12:27+08:00",
+      "stage": "T08-outcome-hash-index",
+      "title": "T07 解析/索引结构正确性完成（1223 passed），进入 T08 outcome/hash/索引骨架",
+      "strategy_review": "T07 用探针先行确认 MapBuilder/LocalSource/codex 最小 fixture 输出，首次测试仅 zed role='tool' 单消息发 1 个工具 span 的计数期望写多，1 分钟内修正；全量 1223 passed。补丁脚本结尾加 expected 文件名集合断言有效保证了 7/7 文件全部落盘。后续 T08 保持先核对既有测试断言与 monkeypatch 点再改内部结构。",
+      "git_head": "981f21f157c237520cc733be63e35ca7c8b7aaae",
+      "next_action": "实施 T08：读取 R1-C-01/R1-C-02/R1-B-03/T2A-16 细节与相关代码，修复 outcome 判定、format.md 文档、_tool_result_ids 线性化及 _index_* 公共骨架抽取"
     }
   ]
 }
