@@ -47,6 +47,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
     arg_digest,
+    finite_int,
     make_tool_span,
     normalize_file_path_arg,
 )
@@ -374,14 +375,8 @@ def _ms_to_dt(value: object) -> datetime | None:
 
 
 def _as_int(value: object) -> int:
-    """Non-negative int coercion (0 on junk / bool), matching `as_count`."""
-    if isinstance(value, bool):
-        return 0
-    if isinstance(value, int | float):
-        if isinstance(value, float) and not math.isfinite(value):
-            return 0
-        return max(int(value), 0)
-    return 0
+    """Non-negative int coercion (0 on junk / bool / NaN / inf)."""
+    return finite_int(value)
 
 
 __all__ = ["parse_workbuddy"]

@@ -20,7 +20,6 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     extract_user_content,
     fold_subagent_skills,
     group_into_turns,
-    parse_dt,
     parse_lines,
     safe_parse_dt,
     source_attrs,
@@ -52,6 +51,8 @@ from agentplay._core.ingestion.coding_agent.produced import (
 from agentplay._core.ingestion.coding_agent.skill_names import skill_call_attributes
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData, model_id_or_none
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
 
 def parse_claude_code(
     data: bytes,
@@ -74,8 +75,7 @@ def parse_claude_code(
     lines = [line for line in parse_lines(data) if _sanitize_line(line)]
     native_edit_results = result_patches(lines)
     if not lines:
-        now = datetime.now(UTC)
-        trace = TraceData(trace_id=trace_id, start_time=now, end_time=now)
+        trace = TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH)
         return trace, []
 
     # Subagent (Agent tool) traffic. Claude Code writes each subagent's
@@ -103,8 +103,10 @@ def parse_claude_code(
         if not agent_version and line.get("version"):
             agent_version = line["version"]
         thinking_meta = line.get("thinkingMetadata")
-        if thinking_meta and not effort_level:
-            effort_level = thinking_meta.get("level", "")
+        if isinstance(thinking_meta, dict) and thinking_meta and not effort_level:
+            lvl = thinking_meta.get("level")
+            if isinstance(lvl, str):
+                effort_level = lvl
             adaptive_thinking_disabled = bool(thinking_meta.get("disabled", False))
         if line.get("type") == "assistant":
             model_id = model_id_or_none(line.get("message", {}).get("model"))
@@ -134,12 +136,12 @@ def parse_claude_code(
         if line.get("isSidechain") is True:
             sidechain_count += 1
 
-    all_timestamps = [parse_dt(line["timestamp"]) for line in lines if line.get("timestamp")]
+    all_timestamps = [dt for line in lines if (dt := safe_parse_dt(line.get("timestamp")))]
     if all_timestamps:
         session_start = min(all_timestamps)
         session_end = max(all_timestamps)
     else:
-        session_start = datetime.now(UTC)
+        session_start = _EPOCH
         session_end = session_start
 
     for turn_num, turn in enumerate(turns, 1):
@@ -148,15 +150,12 @@ def parse_claude_code(
         assistant_lines = turn.get("assistants", [])
         tool_results = turn.get("tool_results", {})
 
-        turn_start = (
-            parse_dt(user_line["timestamp"])
-            if user_line and "timestamp" in user_line
-            else session_start
-        )
+        turn_start = (safe_parse_dt(user_line.get("timestamp")) if user_line else None) or session_start
         turn_end = turn_start
         for aline in assistant_lines:
-            if aline.get("timestamp"):
-                turn_end = max(turn_end, parse_dt(aline["timestamp"]))
+            aline_dt = safe_parse_dt(aline.get("timestamp"))
+            if aline_dt is not None:
+                turn_end = max(turn_end, aline_dt)
 
         # Streaming fragments share message IDs — take the max per ID.
         # Track each component (fresh input, cache write incl. its 5m/1h
@@ -416,7 +415,7 @@ def parse_claude_code(
             if not isinstance(content_blocks, list):
                 continue
             aline_ts = aline.get("timestamp")
-            tool_start = parse_dt(aline_ts) if aline_ts else turn_start
+            tool_start = safe_parse_dt(aline_ts) or turn_start
 
             for block in content_blocks:
                 if not isinstance(block, dict) or block.get("type") != "tool_use":
@@ -435,7 +434,7 @@ def parse_claude_code(
                 tool_end = tool_start
                 result_ts = turn.get("tool_result_timestamps", {}).get(tool_use_id)
                 if result_ts:
-                    tool_end = parse_dt(result_ts)
+                    tool_end = safe_parse_dt(result_ts) or tool_start
 
                 input_str = (
                     json.dumps(tool_input) if isinstance(tool_input, dict) else str(tool_input)
@@ -562,7 +561,7 @@ def parse_claude_code(
             "harness.entrypoint": entrypoint,
             "harness.sidechain_count": sidechain_count,
             "harness.subagent_count": len(
-                {line.get("agentId") for line in sidechain_lines if line.get("agentId")}
+                {line["agentId"] for line in sidechain_lines if isinstance(line.get("agentId"), str) and line["agentId"]}
             ),
             "harness.session_signals": json.dumps(session_signals),
             **({"llm.cost_summary": cost_summary} if cost_summary is not None else {}),

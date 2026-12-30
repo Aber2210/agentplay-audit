@@ -69,6 +69,9 @@ def _source_attrs(record: dict | None) -> dict:
     }
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_opencode(
     data: bytes,
     trace_id: str,
@@ -78,8 +81,7 @@ def parse_opencode(
     """Parse a materialized opencode NDJSON transcript into a span tree."""
     records = _parse_jsonl(data)
     if not records:
-        now = datetime.now(UTC)
-        return TraceData(trace_id=trace_id, start_time=now, end_time=now), []
+        return TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH), []
 
     turns = _group_into_turns(records)
 
@@ -107,7 +109,7 @@ def parse_opencode(
     if all_ts:
         session_start, session_end = min(all_ts), max(all_ts)
     else:
-        session_start = session_end = datetime.now(UTC)
+        session_start = session_end = _EPOCH
 
     all_spans: list[SpanData] = []
     root_id = f"{trace_id}:root"

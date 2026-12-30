@@ -89,7 +89,7 @@ def parse_trae(
         project_name = cwd.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or None
 
     session_start = safe_parse_dt(header.get("createdAt")) or _first_event_time(events) or _EPOCH
-    session_end = safe_parse_dt(header.get("updatedAt")) or _last_event_time(events)
+    session_end = safe_parse_dt(header.get("updatedAt")) or _last_event_time(events) or session_start
     if session_end < session_start:
         session_end = _last_event_time(events) or session_start
     if session_end < session_start:

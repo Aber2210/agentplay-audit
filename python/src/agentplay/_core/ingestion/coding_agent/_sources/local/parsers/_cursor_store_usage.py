@@ -6,6 +6,7 @@ import json
 from bisect import bisect_right
 from datetime import datetime
 
+from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import finite_int
 from agentplay._core.ingestion.coding_agent.spans import SpanData
 
 
@@ -119,12 +120,8 @@ def _session_context_path_attrs(header: dict) -> dict:
 
 
 def _as_count(value: object) -> int:
-    """Coerce a usage-event token field to a non-negative int (0 on junk)."""
-    if isinstance(value, bool):
-        return 0
-    if isinstance(value, int | float):
-        return max(0, int(value))
-    return 0
+    """Coerce a usage-event token field to a non-negative int (0 on junk/NaN/inf)."""
+    return finite_int(value)
 
 
 def _assign_events_to_turns(

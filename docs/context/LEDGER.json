@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-30T23:53:21+08:00",
-  "stage": "T06-parser-guards-determinism",
+  "updated_at": "2026-12-31T00:03:21+08:00",
+  "stage": "T07-parse-index-structure",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "实施 T06：读取各解析器数值转换、_sanitize_line、_head_scan、trae session_end、无时间戳 fallback、copilot_vscode span_id、zcode 模型、antigravity 锚点代码并修复",
+  "next_action": "实施 T07：先提取 T2A-04/05/11/21/24 报告细节并查测试挂钩，再修 codex/source/qoder/zed 并跑测试 checkpoint",
   "context_strategy": {
-    "reviewed_at": "2026-12-30T23:53:21+08:00",
+    "reviewed_at": "2026-12-31T00:03:21+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-007"
+    "last_checkpoint": "CP-008"
   },
   "tasks": [
     {
@@ -106,18 +106,26 @@
     {
       "id": "T06",
       "priority": "P1",
-      "status": "in_progress",
+      "status": "done",
       "title": "解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC）",
-      "notes": "开始 T06：解析器数值/字段类型护栏与确定性簇（T1-A5、T2A-07、T2A-08、T2A-09、T2A-10、T2A-12、T2A-13、T2A-14、T2A-15、L1:022aa6:e515a7、L1:022aa6:87b9ec、L1:603786:487c19）。",
-      "next_action": "读取解析器目录结构、_parse_ts/_head_scan/copilot/zcode/workbuddy/trae/copilot_vscode/antigravity/_sanitize_line 相关代码与测试契约，写测试并实施护栏"
+      "notes": "已收口解析器数值/字段护栏与确定性：新增 parsers/_common.finite_int 共享非负整数清洗（拒 bool/NaN/inf/字符串），替换 copilot/zcode/workbuddy 的 _as_int 与 cursor_store_usage 的 _as_count，copilot outputTokens 与 _as_float 非有限防护；_sanitize_line 增 thinkingMetadata dict 清洗与 _LINE_STR_FIELDS 增 agentId/permissionMode/timestamp，claude_code thinking_meta/level/agentId 显式类型守卫与 5 处时间戳改 safe_parse_dt；codex 5 处时间戳改 safe_parse_dt；_branch_metadata 用 io.BytesIO 逐行读 + Copilot type str 守卫；trae session_end 兜底 or session_start；opencode/kiro/claude_code/copilot/codex/cursor_store/copilot_vscode 无时间戳兜底统一 _EPOCH（去 datetime.now 墙钟漂移）；copilot_vscode elapsed 有限数守卫、_tool_span call_index 替代 id(tc) 使 span_id 跨进程确定且同轮唯一；zcode 每轮 llm.model_name 更新且 root 取最后模型；antigravity 以 pop 前是否匹配队列选锚点（修单个待配对调用弹出后队列变空误锚到执行行）。",
+      "evidence": [
+        "修改 python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_head_scan.py 及 parsers/{_common,_claude_code_support,claude_code,_cursor_store_usage,copilot,zcode,workbuddy,trae,opencode,kiro,codex,cursor_store,copilot_vscode,antigravity}.py",
+        "新增 python/tests/test_remediation_parsers.py（约 28 个参数化用例覆盖上述每项缺陷：NaN/Infinity token 端到端、thinkingMetadata/agentId/timestamp 毒值、BytesIO 不调用 splitlines 且 unhashable type 不炸、Trae 经 materialize._trae_synthesize→parse_trae、5 个解析器在 2030/2031 假墙钟下 content_hash 不变且 root 时间戳为 1970-01-01、两子进程 copilot_vscode tool span_id 完全一致且 4 个全唯一、zcode 两轮模型与 root 最后模型、antigravity 单匹配与孤儿锚点字节偏移精确断言）"
+      ],
+      "verification": [
+        "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1214 passed, 1 skipped in 126.39s",
+        "cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!",
+        "python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T07",
       "priority": "P1",
-      "status": "pending",
+      "status": "in_progress",
       "title": "解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释）",
-      "notes": "对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释",
-      "next_action": "T06 完成后处理 codex.py、source.py、builder 文件映射与 qoder/zed 重复骨架，补测试"
+      "notes": "开始 T07：解析/索引结构性正确性（codex prompt 过滤与 pending_calls 跨轮 turn 归属 T2A-05/L1:d149b7:a5fcd7；双 home manifest 冲突跳副本 T2A-04；cap 幽灵 files T2A-11；_parse_spans stat 预检 L1:79824f:c875d4；qoder/zed 收敛 T2A-21；source.py 浅拷贝与注释 T2A-24）。",
+      "next_action": "读取 track2a 报告中 T2A-04/05/11/21/24 精确描述与 codex.py/source.py/_codex_usage.py/qoder.py/zed.py 代码及测试 monkeypatch 点，写测试并修复"
     },
     {
       "id": "T08",
@@ -329,6 +337,16 @@
       "at": "2026-12-30T23:53:21+08:00",
       "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
       "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-31T00:03:21+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q",
+      "result": "1214 passed, 1 skipped in 126.39s"
+    },
+    {
+      "at": "2026-12-31T00:03:21+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
     }
   ],
   "checkpoints": [
@@ -403,6 +421,15 @@
       "strategy_review": "T05 通过先 grep 测试 monkeypatch 挂钩点（如各模块 _write_bytes_private、shutil.copy2、_trae_read_blob）再动手重构，避免了重构破坏测试 seam，全量 1186 passed 一次通过。该策略固化为后续 T06-T11 标准前置步骤：改函数签名/内部结构前必先查测试直接调用与 monkeypatch 位置；钉住已确认缺陷的旧断言（如 call-x）明确记录并在测试中改为新契约。",
       "git_head": "31491b587d58cea9c5577a83cc0d97d10a8b0e01",
       "next_action": "实施 T06：读取各解析器数值转换、_sanitize_line、_head_scan、trae session_end、无时间戳 fallback、copilot_vscode span_id、zcode 模型、antigravity 锚点代码并修复"
+    },
+    {
+      "id": "CP-008",
+      "at": "2026-12-31T00:03:21+08:00",
+      "stage": "T07-parse-index-structure",
+      "title": "T06 解析器数值/字段护栏与确定性完成（1214 passed），进入 T07 结构性正确性",
+      "strategy_review": "T06 在写测试前先用探针脚本对 7 个解析器验证最小 fixture 输出，测试首轮即 760 passed；唯一失败因 patch_t06.py 漏写 antigravity.py 条目，已用 Edit 单独补齐并全量 1214 passed。教训固化：补丁脚本执行后核对 apply_file 打印的文件列表是否与台账清单完全相等，避免漏文件；复杂修复优先用 Edit 直接改已读源码段，批量同构替换再用脚本。",
+      "git_head": "5cb8b898e0e3316757294fc8b38b2fad63245001",
+      "next_action": "实施 T07：先提取 T2A-04/05/11/21/24 报告细节并查测试挂钩，再修 codex/source/qoder/zed 并跑测试 checkpoint"
     }
   ]
 }

@@ -70,6 +70,9 @@ logger = logging.getLogger(__name__)
 _TOOL_ALIASES: dict[str, str] = aliases_for("kiro")
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_kiro(
     data: bytes,
     trace_id: str,
@@ -93,8 +96,7 @@ def parse_kiro(
     """
     header, events = _parse_ndjson(data)
     if header is None or not events:
-        now = datetime.now(UTC)
-        return TraceData(trace_id=trace_id, start_time=now, end_time=now), []
+        return TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH), []
 
     cwd = _header_cwd(header)
     if not project_name and cwd:
@@ -106,7 +108,7 @@ def parse_kiro(
     # the events are the source of truth for when work actually happened.
     event_times = [t for t in (_iso_to_dt(e.get("timestamp")) for e in events) if t is not None]
     if session_start is None:
-        session_start = event_times[0] if event_times else datetime.now(UTC)
+        session_start = event_times[0] if event_times else _EPOCH
     if session_end is None or session_end < session_start:
         session_end = event_times[-1] if event_times else session_start
     if session_end < session_start:

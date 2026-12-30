@@ -207,9 +207,15 @@ def parse_antigravity(
         # stand alone when the planner row was replayed/absent.
         family = stype if stype in _CALL_FAMILY.values() else "GENERIC"
         queue = pending.get(family) or pending.get("GENERIC") or []
-        call, tool_turn_id, call_ts, call_event = (
-            queue.pop(0) if queue else ({}, turn.span_id if turn else root_id, ts, step)
-        )
+        if queue:
+            # Matched a pending planner call: decide the anchor from WHETHER we
+            # matched, never from `not queue` AFTER pop (a 1-item queue is empty
+            # after pop and used to mis-anchor onto the execution record).
+            call, tool_turn_id, call_ts, call_event = queue.pop(0)
+            anchor_rec = call_event or step
+        else:
+            call, tool_turn_id, call_ts, call_event = {}, turn.span_id if turn else root_id, ts, None
+            anchor_rec = step
         if turn is not None:
             turn.end_time = ts
         tool_seq += 1
@@ -217,7 +223,7 @@ def parse_antigravity(
         if not status_done:
             span.status_code = "UNSET"
         # Anchor on the execution record when standalone, the call record otherwise.
-        span.attributes.update(source_attrs(step if not queue else call_event or step))
+        span.attributes.update(source_attrs(anchor_rec))
         all_spans.append(span)
 
     _close_turn()

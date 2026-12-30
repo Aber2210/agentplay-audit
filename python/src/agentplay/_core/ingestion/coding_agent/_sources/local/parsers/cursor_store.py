@@ -118,6 +118,9 @@ def _row_cursor(event: dict | None) -> str | None:
     return None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_cursor_store(
     data: bytes,
     trace_id: str,
@@ -143,8 +146,7 @@ def parse_cursor_store(
     transcript_bytes = len(data)
     header, usage_events, messages = _parse_ndjson(data, trace_id)
     if header is None or not messages:
-        now = datetime.now(UTC)
-        return TraceData(trace_id=trace_id, start_time=now, end_time=now), []
+        return TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH), []
 
     cwd = header.get("cwd") if isinstance(header.get("cwd"), str) else ""
     if not project_name and cwd:
@@ -153,7 +155,7 @@ def parse_cursor_store(
     session_start = _ms_to_dt(header.get("createdAt"))
     session_end = _ms_to_dt(header.get("updatedAt"))
     if session_start is None and session_end is None:
-        session_start = session_end = datetime.now(UTC)
+        session_start = session_end = _EPOCH
     elif session_start is None:
         session_start = session_end
     elif session_end is None or session_end < session_start:

@@ -8,6 +8,7 @@ one home.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from pathlib import Path
@@ -210,7 +211,7 @@ def _branch_metadata(data: bytes, agent: AgentType) -> tuple[str | None, list[st
     """
     latest = None
     branches: list[str] = []
-    for line in data.splitlines():
+    for line in io.BytesIO(data):
         # Cheap prefilter: only records that can carry a branch for this agent
         # pay for a full json.loads (large transcripts are mostly tool output).
         if agent == AgentType.CLAUDE_CODE and b"gitBranch" not in line:
@@ -232,7 +233,11 @@ def _branch_metadata(data: bytes, agent: AgentType) -> tuple[str | None, list[st
             payload = obj.get("payload")
             git = payload.get("git") if isinstance(payload, dict) else None
             branch = git.get("branch") if isinstance(git, dict) else None
-        elif agent == AgentType.COPILOT and obj.get("type") in {"session.start", "session.resume"}:
+        elif (
+            agent == AgentType.COPILOT
+            and isinstance(obj.get("type"), str)
+            and obj["type"] in ("session.start", "session.resume")
+        ):
             payload = obj.get("data")
             context = payload.get("context") if isinstance(payload, dict) else None
             branch = context.get("branch") if isinstance(context, dict) else None

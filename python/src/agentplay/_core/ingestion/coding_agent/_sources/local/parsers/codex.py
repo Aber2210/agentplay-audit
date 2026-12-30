@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
-    parse_dt,
+    safe_parse_dt,
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._codex_usage import (
@@ -131,6 +131,9 @@ def _apply_patch_input(patch_text: str) -> str:
     return "{" + ", ".join(pairs) + "}"
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_codex(
     data: bytes,
     trace_id: str,
@@ -140,8 +143,7 @@ def parse_codex(
     """Parse a Codex JSONL file into a span tree."""
     lines = _parse_jsonl(data)
     if not lines:
-        now = datetime.now(UTC)
-        trace = TraceData(trace_id=trace_id, start_time=now, end_time=now)
+        trace = TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH)
         return trace, []
 
     # Session-level metadata. cwd, the native session id, and the CLI
@@ -176,19 +178,19 @@ def parse_codex(
     all_spans: list[SpanData] = []
     root_id = f"{trace_id}:root"
 
-    all_timestamps = [parse_dt(line["timestamp"]) for line in lines if line.get("timestamp")]
+    all_timestamps = [dt for line in lines if (dt := safe_parse_dt(line.get("timestamp")))]
     if all_timestamps:
         session_start = min(all_timestamps)
         session_end = max(all_timestamps)
     else:
-        session_start = datetime.now(UTC)
+        session_start = _EPOCH
         session_end = session_start
 
     for turn_num, turn in enumerate(turns, 1):
         turn_id = f"{trace_id}:turn:{turn_num}"
 
-        turn_start = parse_dt(turn["start_ts"]) if turn.get("start_ts") else session_start
-        turn_end = parse_dt(turn["end_ts"]) if turn.get("end_ts") else turn_start
+        turn_start = safe_parse_dt(turn.get("start_ts")) or session_start
+        turn_end = safe_parse_dt(turn.get("end_ts")) or turn_start
 
         total_prompt = turn.get("input_tokens", 0)
         total_completion = turn.get("output_tokens", 0)
@@ -230,8 +232,8 @@ def parse_codex(
         all_spans.append(turn_span)
 
         for tool in turn.get("tools", []):
-            tool_start = parse_dt(tool["start_ts"]) if tool.get("start_ts") else turn_start
-            tool_end = parse_dt(tool["end_ts"]) if tool.get("end_ts") else tool_start
+            tool_start = safe_parse_dt(tool.get("start_ts")) or turn_start
+            tool_end = safe_parse_dt(tool.get("end_ts")) or tool_start
 
             # Canonical name on both span name and `tool.name` — matching
             # cursor_store.py, which also doesn't keep the raw name; the

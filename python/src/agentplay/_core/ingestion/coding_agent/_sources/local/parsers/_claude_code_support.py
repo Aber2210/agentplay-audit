@@ -396,7 +396,10 @@ def _billed_lines_by_turn(turns: list[dict], sidechains: list[dict]) -> dict[int
 
 # Fields the parser indexes or hashes on, per record / per message / per content
 # block / per usage dict. A newer or damaged transcript can retype any of them.
-_LINE_STR_FIELDS = ("uuid", "requestId", "sessionId", "cwd", "version", "entrypoint")
+_LINE_STR_FIELDS = (
+    "uuid", "requestId", "sessionId", "cwd", "version", "entrypoint",
+    "agentId", "permissionMode", "timestamp",
+)
 _MESSAGE_STR_FIELDS = ("id", "model", "stop_reason")
 _BLOCK_STR_FIELDS = ("type", "text", "id", "name", "tool_use_id")
 _USAGE_COUNTS = CLAUDE_USAGE_COUNT_KEYS
@@ -413,6 +416,7 @@ def _sanitize_line(line: dict) -> bool:
     session, so it is removed (read as absent) instead.
     """
     drop_untyped(line, _LINE_STR_FIELDS, str)
+    drop_untyped(line, ("thinkingMetadata",), dict)
     if "message" not in line:
         return True
     message = line["message"]

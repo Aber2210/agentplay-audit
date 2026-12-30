@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -86,6 +87,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
+    finite_int,
     make_tool_span,
     normalize_file_path_arg,
 )
@@ -120,6 +122,9 @@ _SIDECHAIN_TYPES: frozenset[str] = frozenset(
 )
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def parse_copilot(
     data: bytes,
     trace_id: str,
@@ -146,8 +151,7 @@ def parse_copilot(
     transcript_bytes = len(data)
     lines = parse_lines(data)
     if not lines:
-        now = datetime.now(UTC)
-        return TraceData(trace_id=trace_id, start_time=now, end_time=now), []
+        return TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH), []
 
     root_id = f"{trace_id}:root"
     all_spans: list[SpanData] = []
@@ -179,7 +183,7 @@ def parse_copilot(
         session_start = min(all_timestamps)
         session_end = max(all_timestamps)
     else:
-        session_start = datetime.now(UTC)
+        session_start = _EPOCH
         session_end = session_start
 
     # Turn assembly state.
@@ -445,8 +449,7 @@ def parse_copilot(
 
         if etype == "assistant.message":
             out_tokens = payload.get("outputTokens")
-            if isinstance(out_tokens, int | float) and not isinstance(out_tokens, bool):
-                turn_completion += max(0, int(out_tokens))
+            turn_completion += _as_int(out_tokens)
             content = payload.get("content")
             if isinstance(content, str) and content.strip():
                 turn_output_parts.append(content)
@@ -874,17 +877,15 @@ def _str_field(obj: dict, key: str) -> str:
 
 
 def _as_int(value: object) -> int:
-    if isinstance(value, bool):
-        return 0
-    if isinstance(value, int | float):
-        return max(0, int(value))
-    return 0
+    return finite_int(value)
 
 
 def _as_float(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, int | float):
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
         return max(0.0, float(value))
     return None
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any
 
 # Cap on a single span attribute string (input/value/output); every parser
@@ -25,6 +26,24 @@ def arg_digest(value: str, length: int = 8) -> str:
     would renumber spans on every rebuild and change `content_hash`.
     """
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()[:length]
+
+
+def finite_int(value: object) -> int:
+    """Coerce a numeric token/count field to a non-negative int (0 on bool/NaN/inf/junk).
+
+    ``json.loads`` accepts non-standard ``NaN``/``Infinity`` tokens by default; a bare
+    ``int(value)`` after only an ``isinstance`` check raises ``ValueError``/``OverflowError``
+    and loses the whole session's parse. Strings are deliberately NOT parsed here
+    (callers that want string parsing use ``as_count``).
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def file_path_attribute(args: object) -> dict[str, str]:
@@ -181,6 +200,7 @@ __all__ = [
     "TRUNCATE",
     "arg_digest",
     "build_tool_span",
+    "finite_int",
     "file_path_attribute",
     "make_tool_span",
     "normalize_file_path_arg",

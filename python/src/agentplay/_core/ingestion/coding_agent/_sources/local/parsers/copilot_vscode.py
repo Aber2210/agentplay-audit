@@ -101,6 +101,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import UTC, datetime, timedelta
 
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
@@ -109,6 +110,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+    arg_digest,
     make_tool_span,
     normalize_file_path_arg,
 )
@@ -129,6 +131,7 @@ _ROUTING_MODEL_PREFIX = "capi-"
 # The router alias `modelId` appears on real requests -- also never a real model, but not `capi-`-prefixed, so
 # it needs its own check wherever a routing alias is filtered.
 _ROUTING_MODEL_ALIAS = "copilot/auto"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _is_routing_alias(model: str | None) -> bool:
@@ -153,7 +156,7 @@ def parse_copilot_vscode(
     session_created = _epoch_ms((state or {}).get("creationDate"))
 
     if not requests:
-        now = session_created or datetime.now(UTC)
+        now = session_created or _EPOCH
         trace = TraceData(trace_id=trace_id, start_time=now, end_time=now, spans=[])
         return trace, []
 
@@ -165,10 +168,12 @@ def parse_copilot_vscode(
     for turn_num, req in enumerate(requests, 1):
         if not isinstance(req, dict):
             continue
-        turn_start = _epoch_ms(req.get("timestamp")) or session_created or datetime.now(UTC)
+        turn_start = _epoch_ms(req.get("timestamp")) or session_created or _EPOCH
         elapsed = req.get("elapsedMs")
         turn_end = (
-            turn_start + _ms_delta(elapsed) if isinstance(elapsed, int | float) else turn_start
+            turn_start + _ms_delta(elapsed)
+            if isinstance(elapsed, int | float) and not isinstance(elapsed, bool) and math.isfinite(elapsed)
+            else turn_start
         )
         turn_starts.append(turn_start)
         turn_ends.append(turn_end)
@@ -230,13 +235,17 @@ def parse_copilot_vscode(
         tool_call_results = metadata.get("toolCallResults")
         tool_call_results = tool_call_results if isinstance(tool_call_results, dict) else {}
         rounds = metadata.get("toolCallRounds")
+        tool_seq = 0
         for round_ in rounds if isinstance(rounds, list) else []:
             for tc in _tool_calls_of(round_):
-                span = _tool_span(tc, tool_call_results, trace_id, turn_id, turn_start, turn_end)
+                tool_seq += 1
+                span = _tool_span(
+                    tc, tool_call_results, trace_id, turn_id, turn_start, turn_end, call_index=tool_seq
+                )
                 if span is not None:
                     all_spans.append(span)
 
-    session_start = min(turn_starts) if turn_starts else session_created or datetime.now(UTC)
+    session_start = min(turn_starts) if turn_starts else session_created or _EPOCH
     session_end = max(turn_ends) if turn_ends else session_start
     root_span = SpanData(
         span_id=root_id,
@@ -274,6 +283,7 @@ def _tool_span(
     turn_id: str,
     turn_start: datetime,
     turn_end: datetime,
+    call_index: int | None = None,
 ) -> SpanData | None:
     call_id = tc.get("id") if isinstance(tc.get("id"), str) else None
     raw_name = tc.get("name")
@@ -306,7 +316,7 @@ def _tool_span(
     return make_tool_span(
         trace_id=trace_id,
         turn_id=turn_id,
-        call_id=f"{call_id or name}:{id(tc)}",
+        call_id=f"{call_id or name}:{call_index if call_index is not None else arg_digest(tool_input)}",
         tool_name=name,
         input_value=tool_input,
         output_value=output_text,

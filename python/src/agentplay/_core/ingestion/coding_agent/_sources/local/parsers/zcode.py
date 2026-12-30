@@ -56,6 +56,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
+    finite_int,
     make_tool_span,
     normalize_file_path_arg,
 )
@@ -199,7 +200,9 @@ def parse_zcode(
         model_id = model.get("modelId") if isinstance(model, dict) else None
         if not isinstance(model_id, str) or not model_id:
             model_id = response.get("modelId") if isinstance(response.get("modelId"), str) else ""
-        if model_id and not model_name:
+        if model_id:
+            # Every turn records its own model, and the session root records the
+            # LAST model actually used (matches codex.py / opencode.py).
             model_name = model_id
             turn.attributes["llm.model_name"] = model_id
 
@@ -451,13 +454,7 @@ def _empty(trace_id: str) -> tuple[TraceData, list[SpanData]]:
 
 
 def _as_int(value: object) -> int:
-    if isinstance(value, bool):
-        return 0
-    if isinstance(value, int | float):
-        if isinstance(value, float) and not math.isfinite(value):
-            return 0
-        return max(int(value), 0)
-    return 0
+    return finite_int(value)
 
 
 __all__ = ["parse_zcode"]
