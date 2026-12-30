@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from agentplay._core.ingestion.coding_agent._sources.local._head_scan import _branch_metadata  # noqa: SLF001
 from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
-    AgentType,
+    copilot as copilot_mod,
+)
+from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
     parse_antigravity,
     parse_claude_code,
     parse_copilot,
@@ -22,9 +23,6 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
     parse_opencode,
     parse_trae,
     parse_zcode,
-)
-from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
-    copilot as copilot_mod,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import finite_int  # noqa: SLF001
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_usage import (  # noqa: SLF001
@@ -159,24 +157,6 @@ def test_claude_agent_id_non_string_and_bad_timestamps_do_not_crash() -> None:
     root = next(s for s in spans if s.parent_id is None)
     assert root.attributes["harness.subagent_count"] == 1
     _assert_finite_numbers(spans)
-
-
-class _NoSplitBytes(bytes):
-    def splitlines(self, *args, **kwargs):
-        raise AssertionError("data.splitlines() must not be called (use BytesIO line iteration)")
-
-
-def test_branch_metadata_guards_unhashable_type_and_streams_lines() -> None:
-    raw = _nd(
-        {"type": [], "branch": "poison", "data": {"context": {"branch": "poison"}}},
-        {"type": {"k": 1}, "branch": "poison2"},
-        {"type": "session.start", "data": {"context": {"branch": "main"}}},
-        {"type": "session.resume", "isSidechain": True, "data": {"context": {"branch": "side"}}},
-        {"type": "session.resume", "data": {"context": {"branch": "feature/x"}}},
-    )
-    latest, branches = _branch_metadata(_NoSplitBytes(raw), AgentType.COPILOT)
-    assert latest == "feature/x"
-    assert branches == ["main", "feature/x"]
 
 
 @pytest.mark.parametrize("bad_updated", [None, "not-a-date"])

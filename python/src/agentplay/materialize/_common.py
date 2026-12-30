@@ -30,6 +30,12 @@ _WARNED_CAP = 4096
 _warn_lock = threading.Lock()
 
 
+def _reset_warnings_for_tests() -> None:
+    """Clear process-wide ``_warn_once`` dedup state (test isolation hook)."""
+    with _warn_lock:
+        _warned.clear()
+
+
 def _warn_once(key: str, message: str, *args: object) -> None:
     """Log ``message`` at WARNING once per ``key``, bounded and thread-safe.
 

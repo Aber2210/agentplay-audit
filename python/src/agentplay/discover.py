@@ -512,20 +512,24 @@ def local_titles(c: Candidate, source: Any | None = None) -> tuple[str | None, l
             if title:
                 return title, tasks
             return _title_from_spans(c, source), tasks
-        title = _title_from_spans(c, source)
-        tasks = None
-        if source is not None:
-            # `build_map_from_spans` emits a user event only for a turn that carries
-            # a prompt, so a turn without one takes no slot here either.
-            prompts = [
-                s.attributes.get("input.value")
-                for s in source.get_spans_by_session(c.session_id)
-                if str(getattr(s, "name", "")).startswith("Turn ")
-            ]
-            prompts = [p for p in prompts if p]
-            if prompts:
-                tasks = [_clean_title(str(p), _TASK_TITLE_MAX) for p in prompts]
-        return title, tasks
+        if source is None:
+            return None, None
+        # Single pass over one span lookup: the title is the first Turn prompt that
+        # cleans down to text, while tasks keep one slot per Turn with a non-empty
+        # raw `input.value` (matching `build_map_from_spans`'s `if prompt` user rule).
+        title = None
+        labels: list[str | None] = []
+        for s in source.get_spans_by_session(c.session_id):
+            if not str(getattr(s, "name", "")).startswith("Turn "):
+                continue
+            raw_p = s.attributes.get("input.value")
+            if title is None:
+                t = _clean_title(raw_p or "")
+                if t:
+                    title = t
+            if raw_p:
+                labels.append(_clean_title(str(raw_p), _TASK_TITLE_MAX))
+        return title, (labels or None)
 
 
 def _title_from_spans(c: Candidate, source: Any | None) -> str | None:

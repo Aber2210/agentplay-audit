@@ -8,6 +8,7 @@ a Claude Code session in the same home and the index picks both up.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -611,8 +612,11 @@ def _with_claude_code_subagents(
     """Read child files beside every duplicate parent, without losing unique calls.
 
     Any unreadable/oversized child fails this session, leaving the caller's replay
-    pending. Exact lines repeated in another file are ignored; streaming fragments
-    within a file retain their parser semantics. Parent offsets remain unchanged.
+    pending. Exact lines repeated in another file are ignored; lines repeated
+    within the same child file retain their parser semantics, and parent offsets
+    remain unchanged. Deduplication stores fixed 16-byte blake2b line digests
+    rather than full raw line byte strings, and appends into one bytearray to
+    avoid holding a list of raw line bytes plus duplicate full-buffer joins.
     """
     files = sorted(
         {
@@ -621,7 +625,7 @@ def _with_claude_code_subagents(
             for child in _claude_code_subagent_files(parent)
         }
     )
-    parts = [data]
+    out = bytearray(data)
     seen: set[bytes] = set()
     total = len(data)
     for path in files:
@@ -632,19 +636,21 @@ def _with_claude_code_subagents(
         if len(extra) > MAX_SESSION_BYTES:
             raise OversizedSessionError(f"Subagent {path.name} grew past the session byte cap")
         lines = extra.splitlines(keepends=True)
-        unseen = [line for line in lines if line not in seen]
-        seen.update(lines)
-        extra = b"".join(unseen)
-        if not extra:
+        digests = [hashlib.blake2b(line, digest_size=16).digest() for line in lines]
+        unseen = [line for line, dg in zip(lines, digests, strict=True) if dg not in seen]
+        seen.update(digests)
+        if not unseen:
             continue
-        sep = b"" if parts[-1].endswith(b"\n") else b"\n"
-        if total + len(extra) + len(sep) > MAX_SESSION_BYTES:
+        extra_new = b"".join(unseen)
+        sep = b"" if out.endswith(b"\n") else b"\n"
+        if total + len(extra_new) + len(sep) > MAX_SESSION_BYTES:
             raise OversizedSessionError(
                 f"{transcript.name}: parent and children exceed the session byte cap"
             )
-        parts.extend((sep, extra))
-        total += len(extra) + len(sep)
-    return b"".join(parts)
+        out.extend(sep)
+        out.extend(extra_new)
+        total += len(extra_new) + len(sep)
+    return bytes(out)
 
 
 def _os_error_reason(exc: OSError) -> str:
@@ -664,7 +670,7 @@ def _safe_session_component(value: str) -> str:
 class _FileRef:
     """Internal pointer: session_id → file path + index-time metadata."""
 
-    __slots__ = ("agent", "branch", "cwd", "home", "mtime", "path", "project_name", "subformat")
+    __slots__ = ("agent", "cwd", "home", "mtime", "path", "project_name", "subformat")
 
     def __init__(
         self,
@@ -673,7 +679,6 @@ class _FileRef:
         mtime: datetime,
         project_name: str | None = None,
         cwd: str | None = None,
-        branch: str | None = None,
         home: Path | None = None,
         subformat: str | None = None,
     ):
@@ -691,8 +696,6 @@ class _FileRef:
         # machine-independent ground truth for project_name, and the
         # anchor the repo resolver uses to tie a session to its own repo.
         self.cwd = cwd
-        # Git branch the session ran on (Claude Code `gitBranch`).
-        self.branch = branch
         # The home dir under which this file was discovered — used to
         # look up the manifest identity for that home.
         self.home = home

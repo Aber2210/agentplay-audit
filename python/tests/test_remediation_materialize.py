@@ -302,7 +302,7 @@ def test_warn_once_is_capped_and_thread_safe(monkeypatch, caplog) -> None:
         _common._warn_once(f"key-{i}", "warn %s", i)  # noqa: SLF001
     assert len(_common._warned) <= 32  # noqa: SLF001
 
-    _common._warned.clear()  # noqa: SLF001
+    _common._reset_warnings_for_tests()
     caplog.clear()
     barrier = threading.Barrier(16)
 

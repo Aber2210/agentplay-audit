@@ -9,11 +9,9 @@ a Claude Code session in the same home and the index picks both up.
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import logging
 import os
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,9 +44,6 @@ from agentplay._core.ingestion.coding_agent.spans import DiscoveredSession, Span
 from ._head_scan import (
     _COPILOT_CWD_SCAN_MAX_BYTES,
     _agent_detected,
-    _branch_from_cc_head,
-    _branch_from_copilot_head,
-    _branch_metadata,
     _copilot_cwd_present,
     _copilot_has_conversation,
     _copilot_session_key,
@@ -218,7 +213,6 @@ class LocalSource:
         # session_id -> (cache key, spans) for the last two parsed sessions, so
         # build/title/task-label passes share one parse. See get_spans_by_session.
         self._spans_cache: dict[str, tuple[tuple[str], list[SpanData]]] = {}
-        self._branch_history: dict[str, tuple[str | None, list[str]]] = {}
         self._claude_code_families: dict[str, set[Path]] = {}
         self._slug_cache: dict[str, str | None] = {}
         # Per-agent file-discovery tally, filled in by
@@ -714,7 +708,6 @@ class LocalSource:
             mtime=mtime,
             project_name=project_name,
             cwd=cwd,
-            branch=_branch_from_cc_head(head),
             home=home,
         )
 
@@ -903,7 +896,6 @@ class LocalSource:
             mtime=mtime,
             project_name=project_name,
             cwd=cwd,
-            branch=_branch_from_copilot_head(start),
             home=home,
         )
 
@@ -1371,16 +1363,14 @@ class LocalSource:
         results = []
 
         for session_id, ref in index.items():
-            # Metadata can arrive after a completed transcript checkpoint.
-            # Snapshot validation still happens against the exact parsed bytes.
+            # An optional sidecar arriving later can bump the discovery mtime.
             try:
                 sidecar_time = datetime.fromtimestamp(
                     ref.path.with_suffix(".metadata.json").stat().st_mtime, tz=UTC
                 )
             except OSError:
                 # One inaccessible optional sidecar must not block discovery
-                # of the other sessions. Reading selected sessions still
-                # validates metadata and reports access failures for retry.
+                # of the other sessions.
                 pass
             else:
                 ref.mtime = max(ref.mtime, sidecar_time)
@@ -1486,24 +1476,6 @@ class LocalSource:
             )
             return []
 
-        # Verify against the exact parent bytes being parsed, before appending
-        # subagents. A partially written transcript/metadata pair must remain retryable rather
-        # than applying a new repository to an older transcript (or vice versa).
-        try:
-            metadata = json.loads(ref.path.with_suffix(".metadata.json").read_bytes())
-        except FileNotFoundError:
-            metadata = None
-        else:
-            if not isinstance(metadata, dict) or (
-                metadata.get("repo_name") is not None and not isinstance(metadata["repo_name"], str)
-            ):
-                raise ValueError("Invalid repository metadata sidecar; retry")
-        if isinstance(metadata, dict) and "transcript_sha256" in metadata:
-            if metadata["transcript_sha256"] != hashlib.sha256(data).hexdigest():
-                raise ValueError("Transcript and repository metadata snapshot mismatch; retry")
-
-        self._branch_history[session_id] = _branch_metadata(data, ref.agent)
-
         if ref.agent == AgentType.CLAUDE_CODE:
             data = _with_claude_code_subagents(
                 data,
@@ -1554,24 +1526,6 @@ class LocalSource:
             user_id=user_id,
             project_name=ref.project_name,
         )
-        branch, branches = self._branch_history[session_id]
-        root = next((span for span in spans if span.parent_id is None), None)
-        if root is not None:
-            root.attributes.update({"git.branch": branch, "git.branches": branches})
-            # A cloud-run session stores selected-repository metadata in a sidecar
-            # beside the unmodified transcript, whose remote cwd may be absent.
-            repo = metadata.get("repo_name") if isinstance(metadata, dict) else None
-            if isinstance(repo, str):
-                root.attributes["harness.repo_name"] = repo
-            if isinstance(metadata, dict) and "transcript_sha256" in metadata:
-                cloud_ids = metadata.get("claude_cloud_session_ids")
-                if (
-                    ref.agent == AgentType.CLAUDE_CODE
-                    and isinstance(cloud_ids, list)
-                    and len(cloud_ids) <= 100
-                    and all(isinstance(value, str) and re.fullmatch(r"session_[A-Za-z0-9]{1,128}", value) for value in cloud_ids)
-                ):
-                    root.attributes["harness.claude_cloud_session_ids"] = sorted(set(cloud_ids))
         return spans
 
     def get_agent_type(self, session_id: str) -> str | None:

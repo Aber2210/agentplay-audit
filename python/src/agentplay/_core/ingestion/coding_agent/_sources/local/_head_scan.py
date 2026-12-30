@@ -8,7 +8,6 @@ one home.
 
 from __future__ import annotations
 
-import io
 import json
 import re
 from pathlib import Path
@@ -200,57 +199,6 @@ def _cwd_from_cc_head(head: bytes) -> str | None:
     developer's machine, where the slug's real path doesn't exist to walk.
     """
     return _first_field_in_cc_head(head, "cwd")
-
-
-def _branch_metadata(data: bytes, agent: AgentType) -> tuple[str | None, list[str]]:
-    """Read observed branch fields in transcript order, excluding subagents.
-
-    No local git lookup: sessions may have run on another machine.
-    Claude Code records changes per event, Codex in session_meta.git, and
-    Copilot in its session context. Other formats without a branch stay empty.
-    """
-    latest = None
-    branches: list[str] = []
-    for line in io.BytesIO(data):
-        # Cheap prefilter: only records that can carry a branch for this agent
-        # pay for a full json.loads (large transcripts are mostly tool output).
-        if agent == AgentType.CLAUDE_CODE and b"gitBranch" not in line:
-            continue
-        if agent == AgentType.CODEX and b"session_meta" not in line:
-            continue
-        if agent == AgentType.COPILOT and b"branch" not in line:
-            continue
-        try:
-            obj = json.loads(line)
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            continue
-        if not isinstance(obj, dict) or obj.get("isSidechain") is True:
-            continue
-        branch = None
-        if agent == AgentType.CLAUDE_CODE:
-            branch = obj.get("gitBranch")
-        elif agent == AgentType.CODEX and obj.get("type") == "session_meta":
-            payload = obj.get("payload")
-            git = payload.get("git") if isinstance(payload, dict) else None
-            branch = git.get("branch") if isinstance(git, dict) else None
-        elif (
-            agent == AgentType.COPILOT
-            and isinstance(obj.get("type"), str)
-            and obj["type"] in ("session.start", "session.resume")
-        ):
-            payload = obj.get("data")
-            context = payload.get("context") if isinstance(payload, dict) else None
-            branch = context.get("branch") if isinstance(context, dict) else None
-        if isinstance(branch, str) and branch.strip():
-            latest = branch.strip()
-            if latest != "HEAD" and latest not in branches:
-                branches.append(latest)
-    return latest, branches
-
-
-def _branch_from_cc_head(head: bytes) -> str | None:
-    """Latest branch observed in the supplied head (full history loads on parse)."""
-    return _branch_metadata(head, AgentType.CLAUDE_CODE)[0]
 
 
 def _cwd_from_opencode_head(head: bytes) -> str | None:
@@ -473,17 +421,6 @@ def _cwd_from_copilot_head(head: bytes, start: dict | None) -> str | None:
         if path:
             return path.rstrip("/")
     return None
-
-
-def _branch_from_copilot_head(start: dict | None) -> str | None:
-    """Git branch from the ``session.start`` context, when Copilot recorded one."""
-    if start is None:
-        return None
-    ctx = start.get("context")
-    if not isinstance(ctx, dict):
-        return None
-    branch = ctx.get("branch")
-    return branch if isinstance(branch, str) and branch else None
 
 
 # Bound for the second, cwd-hunting head read on a Copilot log whose first head
