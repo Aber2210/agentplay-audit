@@ -22,6 +22,9 @@ from ._builder_rules import (
     _safe_label,
     classify_api_error,
     classify_tool_error,
+    clean_compaction_trigger,
+    clean_stop_reason,
+    clean_uuid_label,
 )
 from ._core.ingestion.coding_agent.claude_common import decode_claude_line, numeric_usage
 
@@ -207,15 +210,17 @@ def _read_claude_transcript(
                         else {}
                     )
                     ev = {"kind": "compaction", "agent": agent_id}
+                    trig = clean_compaction_trigger(cm.get("trigger"))
+                    if trig is not None:
+                        ev["trigger"] = trig
                     for src, dst in (
-                        ("trigger", "trigger"),
                         ("preTokens", "preTokens"),
                         ("postTokens", "postTokens"),
                         ("durationMs", "ms"),
                     ):
                         v = cm.get(src)
-                        if isinstance(v, (int, float)) or (src == "trigger" and isinstance(v, str)):
-                            ev[dst] = v if src == "trigger" else int(v)
+                        if isinstance(v, (int, float)):
+                            ev[dst] = int(v)
                     b.add(ev, ts)
                 elif sub == "model_refusal_fallback":
                     b.signal(
@@ -245,7 +250,7 @@ def _read_claude_transcript(
                         hook=_safe_label(att.get("hookName") or att.get("hookEvent") or "", 60) or None,
                         hookEvent=_safe_label(att.get("hookEvent") or "", 60) or None,
                         # The record's random id, so a local viewer can look the message up.
-                        srcUuid=d["uuid"][:64] if isinstance(d.get("uuid"), str) else None,
+                        srcUuid=clean_uuid_label(d.get("uuid")),
                         _ref=tool_events.get(str(att.get("toolUseID"))),
                     )
                 continue
@@ -376,8 +381,7 @@ def _read_claude_transcript(
                         # Counters must stay numeric; a malformed transcript has been
                         # seen with objects where token counts belong (O-03).
                         m["usage"] = numeric_usage(msg["usage"])
-                    if msg.get("stop_reason"):
-                        m["stop"] = str(msg["stop_reason"])[:32]
+                    m["stop"] = clean_stop_reason(msg.get("stop_reason"))
                     for c in blocks:
                         if not isinstance(c, dict):
                             continue

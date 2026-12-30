@@ -15,8 +15,14 @@ import re
 from contextlib import suppress
 from typing import Any
 
-from ._builder_rules import SHELL_TOOLS, _cmd_words
+from ._builder_rules import (
+    GH_VALUE_OPTS,
+    GIT_VALUE_OPTS,
+    SHELL_TOOLS,
+    _cmd_words,
+)
 from ._builder_shell import _is_remote_path
+from ._util import cli_positional_args
 
 # ---------------------------------------------------------------- outputs
 # Every output is confirmed-only: the call's *input* says what was attempted
@@ -205,12 +211,14 @@ def output_intents(
             cmd = " ".join(str(c) for c in cmd)
         for words in _segments_words(str(cmd)):
             head = os.path.basename(words[0])
-            args = [w for w in words[1:] if not w.startswith("-")]
+            value_opts = (
+                GIT_VALUE_OPTS
+                if head == "git"
+                else (GH_VALUE_OPTS if head in ("gh", "hub", "glab") else frozenset())
+            )
+            args = cli_positional_args(words[1:], value_opts)
             if head == "git":
-                sub = [w for w in words[1:] if not w.startswith("-")]
-                if words[1:2] == ["-C"]:
-                    sub = [w for w in words[3:] if not w.startswith("-")]
-                if sub[:1] == ["commit"]:
+                if args[:1] == ["commit"]:
                     intents.append({"type": "commit"})
             elif head in ("gh", "hub", "glab") and len(args) >= 2:
                 noun, verb = args[0], args[1]

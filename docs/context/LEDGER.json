@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-30T19:22:43+08:00",
-  "stage": "T02-redaction",
+  "updated_at": "2026-12-30T20:09:25+08:00",
+  "stage": "T03-store-concurrency",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "开始 T02：收口 trigger/srcUuid/stop/default_model/vcs.action 脱敏护栏并补测试",
+  "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError",
   "context_strategy": {
-    "reviewed_at": "2026-12-30T19:22:43+08:00",
+    "reviewed_at": "2026-12-30T20:09:25+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-002"
+    "last_checkpoint": "CP-004"
   },
   "tasks": [
     {
@@ -35,18 +35,31 @@
     {
       "id": "T02",
       "priority": "P0",
-      "status": "pending",
+      "status": "done",
       "title": "脱敏红线收口：trigger/srcUuid/stop、default_model、vcs.action 与统一出口标识护栏",
-      "notes": "对应 R1-A-01(P0)、T2A-06、T2A-03 的脱敏面；同步修 gh -R/--repo 参数跳过解析",
-      "next_action": "在 _builder_claude.py、builder.py、_builder_rules.py、_builder_outputs.py 实现白名单/枚举/_safe_label 护栏并新增 test_remediation_redaction.py"
+      "notes": "已开始 T02：收口 trigger/srcUuid/stop/default_model/vcs.action 与 gh -R 选项解析",
+      "evidence": [
+        "python/src/agentplay/_builder_claude.py：compaction.trigger 白名单（auto/manual）、attachment srcUuid 必须 UUID 格式、stop_reason 走封闭枚举",
+        "python/src/agentplay/_builder_rules.py：新增 clean_compaction_trigger/clean_stop_reason/clean_uuid_label/clean_vcs_action 与 GH_VALUE_OPTS/GIT_VALUE_OPTS；vcs_action 跳带值选项且 action 严格小写形态；_parse_ts naive 按 UTC 兜底（顺带完成 T1-A4 与 _builder_rules docstring 修正）",
+        "python/src/agentplay/_builder_outputs.py：output_intents 共用 cli_positional_args 跳过 -R/--repo 值，修复 gh -R pr merge 漏识别",
+        "python/src/agentplay/_util.py：新增 cli_positional_args 纯函数",
+        "python/src/agentplay/builder.py：MapBuilder.add 统一调用 _clean_event_for_map 兜底清洗 model/stop/trigger/srcUuid/vcs.action，default_model 经 _safe_label",
+        "python/tests/test_remediation_redaction.py：投毒 canary、双 schema/zod 兼容、default_model 与 gh -R 参数测试"
+      ],
+      "verification": [
+        "ruff check 相关 5 个源文件与新测试 -> All checks passed!",
+        "pytest test_remediation_redaction.py + test_builder*.py + test_local_tool.py + test_import_validation.py -> 257 passed",
+        "python scripts/benchmark.py --check -> claude 0.173s<=3.6s, codex 0.131s<=4.5s ok",
+        "python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T03",
       "priority": "P1",
-      "status": "pending",
+      "status": "in_progress",
       "title": "Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛）",
-      "notes": "对应 R1-A-02、T2B-01、T2B-02、T2B-03、store.py 内 R1-A-03 错位行 key 校验、store.reindex 假成功根因与 pipeline save_index OSError 处理；reindex CLI 退出码在 T04 落",
-      "next_action": "读 store.py 全文与 pipeline.py 保存尾部，实现锁内读-合并-写与 Windows 瞬态 PermissionError 退避重试，补并发屏障与故障注入测试"
+      "notes": "开始 T03：Store 持久化与 Windows 并发一致性簇",
+      "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError"
     },
     {
       "id": "T04",
@@ -183,6 +196,12 @@
       "at": "2026-12-30T19:22:16+08:00",
       "decision": "每个可验证批次测试通过后允许本地 git commit 但不 push；临时脚本/日志/pytest basetemp 一律放仓库内 .remediation-work/ 以兼容开启的沙箱。",
       "rationale": "本地 commit 给 checkpoint 的 git_head 提供精确恢复锚点；沙箱开启时写仓库外临时目录可能被拒绝。"
+    },
+    {
+      "id": "D-010",
+      "at": "2026-12-30T20:09:25+08:00",
+      "decision": "vcs.action 采用白名单/形态校验而非黑名单，compaction.trigger 仅 auto/manual，srcUuid 限标准 UUID 格式；contentHash 实现保持不变留待 T08 同步文档。",
+      "rationale": "白名单才能挡住无空格 token 形状的泄露字符串（_safe_label 单独无法挡住纯字母数字 token），D-004 已说明 provenance 公式稳定性原因。"
     }
   ],
   "risks": [
@@ -255,6 +274,24 @@
       "strategy_review": "策略补充强化：风险 ID 也统一用无横线短码（R01..），避免任何大写字母段加两位以上数字的横线格式，与 STRATEGY 中卫生门禁规则一致。",
       "git_head": "03bba67e246641f55238683cc2003193910e7552",
       "next_action": "开始 T02：收口 trigger/srcUuid/stop/default_model/vcs.action 脱敏护栏并补测试"
+    },
+    {
+      "id": "CP-003",
+      "at": "2026-12-30T19:23:10+08:00",
+      "stage": "T02-redaction",
+      "title": "T02 开工：脱敏护栏收口",
+      "strategy_review": "策略仍适用：T01 已提交基线 commit 19b5bd7 且门禁 CP-002 PASS；T02 按文件内聚修改 builder 脱敏路径，保持 schema 只增兼容不收紧。",
+      "git_head": "19b5bd72392e209c7e81d139cc213516f45b7433",
+      "next_action": "实施 T02 代码修改并补 test_remediation_redaction.py 后跑测试"
+    },
+    {
+      "id": "CP-004",
+      "at": "2026-12-30T20:09:25+08:00",
+      "stage": "T03-store-concurrency",
+      "title": "T02 完成并进入 T03：脱敏护栏收口与存储并发簇开工",
+      "strategy_review": "策略仍然有效：按文件内聚批次推进，T02 测试 257 过且 benchmark 未退化；checkpoint 绑定 commit 并立即本地提交保持工作树干净。T03 锁顺序维持 self._lock -> _PROCESS_INDEX_LOCK -> _exclusive_index_lock，避免死锁。",
+      "git_head": "19b5bd72392e209c7e81d139cc213516f45b7433",
+      "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError"
     }
   ]
 }

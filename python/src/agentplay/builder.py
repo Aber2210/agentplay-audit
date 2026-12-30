@@ -84,6 +84,10 @@ from ._builder_rules import (
     _safe_label,
     classify,
     classify_tool_error,  # noqa: F401
+    clean_compaction_trigger,
+    clean_stop_reason,
+    clean_uuid_label,
+    clean_vcs_action,
     estimate_cost_usd,
     file_ops,
     pr_create_intent,
@@ -103,6 +107,40 @@ from ._util import captured
 
 
 # ---------------------------------------------------------------- builder
+def _clean_event_for_map(ev: dict[str, Any]) -> None:
+    """Last-line-of-defence field hygiene on every event added to a map.
+
+    Individual readers also clean on ingest, but every map path funnels through
+    ``MapBuilder.add``: no identifier/enum field may ever carry free-form prose
+    even if a future producer forgets to clean it.
+    """
+    m = ev.get("model")
+    if isinstance(m, str):
+        ev["model"] = _safe_label(m, 60)
+    kind = ev.get("kind")
+    if kind == "llm" and ev.get("stop") is not None:
+        stop = clean_stop_reason(ev["stop"])
+        if stop is None:
+            ev.pop("stop", None)
+        else:
+            ev["stop"] = stop
+    elif kind == "compaction" and "trigger" in ev:
+        trig = clean_compaction_trigger(ev["trigger"])
+        if trig is None:
+            ev.pop("trigger", None)
+        else:
+            ev["trigger"] = trig
+    elif kind == "error" and ev.get("srcUuid") is not None:
+        uid = clean_uuid_label(ev["srcUuid"])
+        if uid is None:
+            ev.pop("srcUuid", None)
+        else:
+            ev["srcUuid"] = uid
+    vcs = ev.get("vcs")
+    if isinstance(vcs, dict) and "action" in vcs:
+        vcs["action"] = clean_vcs_action(vcs.get("action")) or "other"
+
+
 class MapBuilder:
     """Accumulates events for one session (main agent plus subagents) and emits the map."""
 
@@ -202,6 +240,7 @@ class MapBuilder:
     # -- events
 
     def add(self, ev: dict[str, Any], ts: float | None) -> dict[str, Any]:
+        _clean_event_for_map(ev)
         ev["_ts"] = ts
         ev.setdefault("err", False)
         if len(self.events) >= MAX_EVENTS:
@@ -749,9 +788,9 @@ def build_map_from_spans(
     root = next((s for s in spans if getattr(s, "parent_id", None) is None), None)
     if root is not None:
         # Cursor stamps its model ("default", unresolved) on the session root only.
-        b.default_model = str((getattr(root, "attributes", {}) or {}).get("llm.model_name") or "")[
-            :60
-        ]
+        b.default_model = _safe_label(
+            (getattr(root, "attributes", {}) or {}).get("llm.model_name"), 60
+        )
     for s in spans:
         attrs = getattr(s, "attributes", {}) or {}
         ts = _span_ts(getattr(s, "start_time", None))

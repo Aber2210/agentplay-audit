@@ -17,10 +17,9 @@ Redaction contract (raw transcripts never leave the machine):
   to coarse buckets (``/tmp (scratch)``, ``~/Documents``, ``~/.claude/…``);
 * ``path_mode`` = ``dirs_only`` drops file names, ``hashed`` HMACs every segment.
 
-Claude Code is read directly from its JSONL (main transcript plus
-``<session>/subagents/agent-*.jsonl``) because the shared span parser does not
-emit subagent tool calls and only keeps per-turn token totals. Every other agent
-goes through the shared ``LocalSource`` spans (``build_map_from_spans``).
+This module holds the shared classification, path-mode, VCS/command verb and repo
+resolution rules used by the session-map builders (JSONL readers live in
+``_builder_claude.py`` and ``builder.py``).
 """
 
 from __future__ import annotations
@@ -41,6 +40,7 @@ from ._builder_shell import (
     _shell_paths,
     _shell_verb,
 )
+from ._util import cli_positional_args
 
 SCHEMA = "agentplay/v1"
 LEGACY_SCHEMA = "entelligence.session-map/v1"  # accepted by readers; same document shape
@@ -63,9 +63,13 @@ def _parse_ts(value: Any) -> float | None:
     if not value or not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        # Transcript timestamps without an offset follow UTC, never machine-local TZ.
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
 
 
 def _iso(ts: float) -> str:
@@ -267,6 +271,55 @@ def _safe_label(value: object, limit: int) -> str:
     if not text or len(text) > limit or not _IDENT_RE.fullmatch(text):
         return ""
     return text
+
+
+_COMPACTION_TRIGGERS = frozenset({"auto", "manual"})
+# Fixed enum values of Anthropic stop reasons (plus OpenAI-style stop/length tokens);
+# never pass arbitrary stop_reason text through.
+_STOP_REASONS = frozenset(
+    {
+        "end_turn",
+        "max_tokens",
+        "stop_sequence",
+        "tool_use",
+        "pause_turn",
+        "refusal",
+        "stop",
+        "length",
+        "content_filter",
+    }
+)
+_UUID_LABEL_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_VCS_ACTION_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
+
+GH_VALUE_OPTS = frozenset({"-R", "--repo", "--hostname"})
+GIT_VALUE_OPTS = frozenset(
+    {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+)
+
+
+def clean_compaction_trigger(value: object) -> str | None:
+    text = value.strip() if isinstance(value, str) else ""
+    return text if text in _COMPACTION_TRIGGERS else None
+
+
+def clean_stop_reason(value: object) -> str | None:
+    text = value.strip() if isinstance(value, str) else ""
+    return text if text in _STOP_REASONS else None
+
+
+def clean_uuid_label(value: object) -> str | None:
+    text = value.strip() if isinstance(value, str) else ""
+    return text if _UUID_LABEL_RE.fullmatch(text) else None
+
+
+def clean_vcs_action(value: object) -> str | None:
+    text = value if isinstance(value, str) else ""
+    if text and _VCS_ACTION_RE.fullmatch(text) and _safe_label(text, 40) == text:
+        return text
+    return None
 
 
 def _outside_bucket(path: str) -> str:
@@ -528,7 +581,7 @@ def vcs_action(tool: str, inp: dict[str, Any], server: str | None) -> dict[str, 
         srv = server.lower()
         prov = next((p for p in ("github", "gitlab", "bitbucket") if p in srv), None)
         if prov:
-            return {"provider": prov, "action": tool[:48]}
+            return {"provider": prov, "action": _safe_label(tool, 48) or "mcp"}
         return None
     cmd = inp.get("command") or inp.get("cmd") or ""
     if isinstance(cmd, list):
@@ -540,10 +593,10 @@ def vcs_action(tool: str, inp: dict[str, Any], server: str | None) -> dict[str, 
     prov = _VCS_CLI.get(head)
     if not prov:
         return None
-    rest = [w for w in words[1:] if not w.startswith("-")]
+    rest = cli_positional_args(
+        words[1:], GIT_VALUE_OPTS if head == "git" else GH_VALUE_OPTS
+    )
     if head == "git":
-        if words[1:2] == ["-C"]:
-            rest = [w for w in words[3:] if not w.startswith("-")]
         sub = rest[0] if rest else ""
         return {
             "provider": "git",
@@ -551,7 +604,11 @@ def vcs_action(tool: str, inp: dict[str, Any], server: str | None) -> dict[str, 
         }
     noun = rest[0] if rest else ""
     verb = rest[1] if len(rest) > 1 else ""
-    action = f"{noun}_{verb}".strip("_") if re.fullmatch(r"[a-z-]{0,20}", noun + verb) else noun
+    def valid_word(s: str) -> bool:
+        return bool(re.fullmatch(r"[a-z][a-z-]{0,19}", s or ""))
+    if not valid_word(noun):
+        return {"provider": prov, "action": head}
+    action = f"{noun}_{verb}" if valid_word(verb) else noun
     if noun in ("pr", "mr") and verb == "create":
         # A command shape, not an outcome: tool_event may overwrite this with the
         # resolved "pr_create" action once (and only once) a real PR/MR URL is seen
