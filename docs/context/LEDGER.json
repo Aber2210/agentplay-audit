@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T01:41:42+08:00",
+  "updated_at": "2026-12-31T02:05:20+08:00",
   "stage": "T11-python-deadcode-shells",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "执行 T11 第一步：汇总 T11 死代码/死属性/noqa/冗余壳精确清单并建立 fixture map contentHash 基线测试",
+  "next_action": "执行 T11-A：删除死模块/死导入/死函数闭包并改写受影响测试到活 API",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T01:41:42+08:00",
+    "reviewed_at": "2026-12-31T02:05:20+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-012"
+    "last_checkpoint": "CP-013"
   },
   "tasks": [
     {
@@ -190,8 +190,8 @@
       "priority": "P2",
       "status": "in_progress",
       "title": "Python 死代码/死属性生产者与冗余壳清理（死模块与零读取 span 属性、18 个死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 13 home 名单收敛、public refs 接口）",
-      "notes": "开始 T11：Python 死代码/死属性生产者与冗余壳清理。范围：死模块与零读取 span 属性、死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 home 候选名单收敛、public refs 接口核对。必须在删除 span 属性前先建 fixture map contentHash 基线快照测试，区分不影响契约的内部死字段与进入导出 doc/contentHash 的字段。",
-      "next_action": "提取报告中 T11 对应的死代码/死属性/F401/noqa 精确清单与文件行号，跑 ruff 死代码规则与 AST 引用计数交叉核实，先建立 fixture contentHash 基线测试，再分小步删除并全量 pytest + ruff 验证"
+      "notes": "基线安全网已落地：新增 python/tests/test_map_contenthash_baseline.py（14 个确定性 map contentHash 金标：6 个真实 fixture + claude direct/spans（含 sidechain Skill/Edit）、codex apply_patch 多文件/大补丁、带 abort 的 copilot、读 SKILL.md 的 cursor_store/agent_transcript、cancelled kiro、opencode），在删除任何死属性生产者前先跑绿并通过跨目录确定性校验。已完成全量 findings 台账核对：确认 T2A-24 与 R1-A-03 已闭环；将漏派的 T2B-13（check_clean Windows/Linux home 正则）、T1-A4 重复 ISO 解析器、T2A-19 子代理合并内存放大、T2A-25 公共 DTO/home 表驱动、T2A-23 _warned 重置钩子归入 T11；将 T2A-22 活路径补测、T2C-34 store 工厂/reset 与主题纯函数、T2C-28 注释矛盾、T1-B3 测试未用 import 显式纳入 T12 台账范围。",
+      "next_action": "执行 T11-A：删除 A1/A2 死模块与 edit_lines/claude_cost_summary 死模块，清理 A3 18+ 处死 import、A6/A7 死函数与连带闭包，改写受影响测试到活 API，跑基线 contentHash + 全量 pytest + ruff"
     },
     {
       "id": "T12",
@@ -288,6 +288,18 @@
       "at": "2026-12-30T23:44:04+08:00",
       "decision": "map-doc 服务端缓存同时保留 Cache-Control: no-store 响应头，并提供可选 ETag/304 与有界 32 项服务端缓存；import totals 子键缺失或 null 补 0 以满足 format.md:229 additive 契约，present 非数值仍拒绝",
       "rationale": "既有 test_local_tool.py 断言 no-store 不可破坏；format.md:229 与 JSON Schema 允许 totals 仅作为对象存在，builder.summary 需要 8 个数值键故导入前补齐 0"
+    },
+    {
+      "id": "D-012",
+      "at": "2026-12-31T02:05:20+08:00",
+      "decision": "A7 仅测试便利包装分类处置",
+      "rationale": "内部 _core 的 CreatedPR/extract_created_prs/skill_call_name 与私有 _first_workbuddy_prompt 连同连带死函数一并删除并把测试改到活 API；discover.py 非私有 local_title/local_task_titles 采用报告 A7 方案 (b) 保留并注明 Convenience wrapper (not used by agentplay's internal pipeline)，避免外部脚本 import 破坏。"
+    },
+    {
+      "id": "D-013",
+      "at": "2026-12-31T02:05:20+08:00",
+      "decision": "B1 与 C2 死属性分治口径",
+      "rationale": "删除有 CPU/内存成本且无读取者的死生产者链（edit_evidence、session_signals 及计数循环、cost_summary、source 全文件 branch 扫描与 .metadata.json 死属性加载、codex 无人读的 lines_added/lines_removed stamp）；对成本极低且已有测试断言的调试型 span 元数据键（harness.agent_version、session.token_count.*、llm.cost.billed_cents 等）按 B1 方案保留并在注释中统一声明仅调试观测、map builder 不读取，消除 preferred/consumers prefer 等虚假暗示。"
     }
   ],
   "risks": [
@@ -426,6 +438,11 @@
       "at": "2026-12-31T01:41:41+08:00",
       "command": "python scripts/check_clean.py --strict",
       "result": "clean"
+    },
+    {
+      "at": "2026-12-31T02:05:20+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest tests/test_map_contenthash_baseline.py -q -p no:cacheprovider",
+      "result": "2 passed（14 个 contentHash 金标跨两个不同临时目录构建 100% 一致）"
     }
   ],
   "checkpoints": [
@@ -545,6 +562,15 @@
       "strategy_review": "策略回顾：无限上下文门禁运行正常（CP-011 -> CP-012，T01-T10 全部 done 落盘，不依赖对话记忆）。本节点验证了两条策略纪律的价值：(1) 小步补丁+AST/计数断言——patch_t10d.py 因字符串重复导致 Edit 未生效但脚本已执行，立即用 grep 核对落盘结果并在测试文件中直接补正，未盲目假设；(2) 把隐性运行时失败转成确定性门禁测试——tailwindTokens.test.ts 不仅验证了已知 3 类 token 修复，还额外抓出 LockedBlock 的 bg-ds-surface-white/92 因 Tailwind 默认 opacity 色阶缺 92 被静默丢弃，已通过 tailwind.config extend.opacity 根治。nuqs URL 节流导致 click 后 location.search 延迟落盘的经验已固化在测试 afterEach 90ms 异步排空中。下一步进入 Python 侧 T11 死代码/死属性清理：先读报告精确清单+建立 contentHash 基线再删，避免误删影响导出契约或 contentHash 的字段，每小步跑 ruff（在 python/ 目录内）与全量 pytest（--basetemp 指向仓库内 .remediation-work）。",
       "git_head": "7473ea02d11a95721c558682755d29cf8e4351c7",
       "next_action": "执行 T11 第一步：汇总 T11 死代码/死属性/noqa/冗余壳精确清单并建立 fixture map contentHash 基线测试"
+    },
+    {
+      "id": "CP-013",
+      "at": "2026-12-31T02:05:20+08:00",
+      "stage": "T11-python-deadcode-shells",
+      "title": "T11 baseline: golden map contentHash guard before dead producer removal",
+      "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：CP-011->CP-012 完成 T10 并提交 06b54e0（viewer 全量 554 tests + 覆盖率 95.16/86.4/94.64/96.46）。T11 前置盘点未凭摘要记忆行事，而是用 AST+字面量核查全量发现清单（T1 A/B/C 15、T2A 25、T2B 17、T2C 34、TPIR 14），找出了 T01-T10 未覆盖的 T2B-13、T2A-19、T2A-22(token_usage_record 0 测试)、T2A-25、T2C-28、T2C-34、T1-B3 和 T1-A4 去重尾巴，已重新派入 T11/T12，确保最后无孤儿。同时用正向可达性 AST 分析器精确算出删除后的连带死函数/常量闭包（消除 iterimport 再导出与函数内局部 import 干扰），避免只删表层留下孤儿私有 helper。技术教训重申：bash 双引号内绝不放反引号，Python 辅助脚本一律 Write 成文件后用 python -I 运行。",
+      "git_head": "06b54e07f610dd7c7f7ae3b06a5e57cc3da39b32",
+      "next_action": "执行 T11-A：删除死模块/死导入/死函数闭包并改写受影响测试到活 API"
     }
   ]
 }
