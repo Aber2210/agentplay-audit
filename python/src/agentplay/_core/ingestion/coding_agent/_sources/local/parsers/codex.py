@@ -14,14 +14,12 @@ import logging
 import re
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     safe_parse_dt,
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._codex_usage import (
-    _PAYLOAD_STR_FIELDS,  # noqa: F401
     _native_usage_events,
     _parse_jsonl,
     _reasoning_tokens,
@@ -30,7 +28,6 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers._codex_usage 
     _token_usage,
     _total_only_usage,
 )
-from agentplay._core.ingestion.coding_agent.edit_lines import count_patch_lines
 from agentplay._core.ingestion.coding_agent.native_operations import (
     ProcessEvidence,
     literal_operations,
@@ -78,55 +75,18 @@ _RE_PATCH_FILE_HEADER = re.compile(
 
 
 def _apply_patch_input(patch_text: str) -> str:
-    """Rewrite an apply_patch body into a `file_path`-keyed input string.
+    """Rewrite an apply_patch body into a JSON string with `file_path` and `patch` keys.
 
-    Files-touched consumers (`file_paths.extract_file_path`, ...) regex-scan a tool span's
-    `input.value` for `"file_path": "..."` pairs — they never see the
-    patch grammar, so a raw apply_patch body yields zero files touched
-    for every Codex session. This prefixes one `"file_path"` pair per
-    file named in the patch headers, then appends the original patch
-    text under `"patch"`. Paths go FIRST so they survive the parser's
-    2000-char `input.value` truncation even for long patches (same
-    lesson as opencode's `_normalize_file_path_arg`: the key must be in
-    the retained prefix, not the truncated tail).
-
-    Multi-file patches produce REPEATED `"file_path"` keys — legal JSON
-    text, and the regex consumers match every occurrence; a `json.loads`
-    consumer would keep only the last path, which no current consumer
-    does (all are regex-based, per `file_paths.py`'s module contract).
-
-    Args:
-        patch_text: The raw `custom_tool_call.input` payload — an
-            `*** Begin Patch` body, untruncated.
-
-    Also stamps `lines_added` / `lines_removed`, computed from the untruncated
-    body — see the comment at the append below for why it has to happen here.
-
-    Returns:
-        `{"lines_added": <n>, "lines_removed": <n>, "file_path": "<p1>"[,
-        "file_path": "<p2>"...], "patch": "<body>"}` as a string, or `patch_text`
-        unchanged when no file header is found (nothing to extract — keep the
-        raw evidence).
+    The map builder parses `input.value` with `json.loads`: `file_ops` matches
+    `*** Add/Update/Delete File` headers inside `patch` (or `input`), and
+    `file_path` keeps a touched-file key visible to the builder's fallback. A
+    `file_path` pair is written per file header before `patch` so the keys are
+    not lost when `input.value` is capped at 2,000 characters.
     """
     paths = list(dict.fromkeys(_RE_PATCH_FILE_HEADER.findall(patch_text)))
     if not paths:
         return patch_text
-    # AI lines of code, counted HERE because this is the last place the
-    # untruncated body exists: `input.value` is capped at 2,000 characters just
-    # below, which cuts most apply_patch spans
-    # mid-string. `edit_lines.edit_line_counts` reads the stamp by regex, so a
-    # truncated tail does not cost the session its counts.
-    #
-    # FIRST, ahead of the paths. The path list is unbounded — a multi-file patch
-    # emits one pair per file — so a patch touching enough files, or files with
-    # long enough paths, would push a trailing stamp past the cap and report
-    # no counts for a session that was measured perfectly well. These two integers
-    # cost ~45 characters of a 2,000-character budget; the paths can afford it,
-    # and file-path extraction is regex-based (`file_paths.py`) so a partially
-    # truncated path list still yields every path it retained.
-    added, removed = count_patch_lines(patch_text)
-    pairs = [f'"lines_added": {added}, "lines_removed": {removed}']
-    pairs.extend(f'"file_path": {json.dumps(p)}' for p in paths)
+    pairs = [f'"file_path": {json.dumps(p)}' for p in paths]
     pairs.append(f'"patch": {json.dumps(patch_text)}')
     return "{" + ", ".join(pairs) + "}"
 
@@ -276,11 +236,6 @@ def parse_codex(
                         )
                         if key in tool
                     },
-                    "code.edit_evidence": (
-                        tool.get("edit_evidence", {"status": "unsupported_tool", "edits": []})
-                        if "is_error" in tool and not tool["is_error"]
-                        else {"status": "not_successful", "edits": []}
-                    ),
                     "output.value": tool.get("output", "")[:2000],
                 },
             )
@@ -682,7 +637,6 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
             # function_call carries JSON `arguments`; custom_tool_call
             # (apply_patch) carries the raw patch text under `input`.
             arguments = str(payload.get("arguments") or payload.get("input") or "")
-            evidence = extract_edit_evidence(name, arguments, successful=True)
             if name == "apply_patch":
                 # Rewrite BEFORE truncation — paths must land in the
                 # retained 2000-char prefix (see `_apply_patch_input`).
@@ -699,7 +653,6 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
                 else "native_operation",
                 "_arguments": arguments if name in {"exec_command", "write_stdin"} else "",
                 **creation_command_attributes(arguments, name),
-                "edit_evidence": evidence,
                 "cwd": current_cwd,
                 "output": "",
                 "start_ts": ts,
@@ -762,9 +715,6 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
                         "end_ts": ts,
                         "output": json.dumps(result)[:2000],
                         "is_error": failed,
-                        "edit_evidence": extract_edit_evidence(
-                            name, arguments, successful=not failed
-                        ),
                         **creation_command_attributes(arguments, name),
                     }
                     native.update(

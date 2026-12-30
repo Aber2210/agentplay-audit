@@ -18,7 +18,6 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from agentplay._core.code_authorship import extract_edit_evidence
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_KIND_SQLITE,
@@ -165,7 +164,6 @@ def parse_opencode(
                     end_time=tool.get("end") or turn_end,
                     attributes={
                         "tool.name": tool["name"],
-                        "code.edit_evidence": tool["edit_evidence"],
                         "input.value": tool.get("input", "")[:2000],
                         **{
                             key: tool[key]
@@ -389,9 +387,9 @@ def _tool_from_part(part: dict, created: datetime | None) -> dict:
     `_TOOL_ALIASES` here — the span builder stamps `name` on both the span
     name and `tool.name`, matching cursor_store.py (which also doesn't keep
     the raw name). Dict args are normalized (see `_normalize_file_path_arg`)
-    so the shared `file_paths.py` extractors - which only ever match
-    a snake_case `"file_path"` key, on purpose — find opencode's camelCase
-    `filePath` too. Both quirks stay confined to this parser instead of
+    so the map builder's JSON `input.value` consumer — which looks for a
+    snake_case `"file_path"` key among other keys — also finds opencode's
+    camelCase `filePath`. Both quirks stay confined to this parser instead of
     widening the shared modules.
     """
     state = part.get("state") or {}
@@ -414,11 +412,6 @@ def _tool_from_part(part: dict, created: datetime | None) -> dict:
             (state.get("output") or "") if state.get("status") == "completed" else "",
             command_attrs.get("pr.create.provider"),
             command_attrs.get("pr.create.repository"),
-        ),
-        "edit_evidence": extract_edit_evidence(
-            "apply_patch" if raw_name == "patch" else name,
-            tool_input,
-            successful=state.get("status") == "completed",
         ),
         "output": str(state.get("output") or "")[:2000],
         "is_error": state.get("status") == "error",

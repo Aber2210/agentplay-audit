@@ -146,7 +146,7 @@ def _assign_events_to_turns(
     """
     k = len(turn_open_real_ts)
     if all(t is not None for t in turn_open_real_ts):
-        starts_ms = [int(t.timestamp() * 1000) for t in turn_open_real_ts]  # type: ignore[union-attr]
+        starts_ms = [int(t.timestamp() * 1000) for t in turn_open_real_ts if t is not None]
         if starts_ms == sorted(starts_ms):
             indexes: list[int] = []
             for event in events:
@@ -168,8 +168,8 @@ def _stamp_turn_billed_usage(
     (input + cache_read + cache_write, the same prompt convention the
     session header uses), ``.completion``, ``.cache_read``,
     ``.cache_write``, ``.input_fresh`` (codex formula: prompt − cache_read)
-    and ``llm.cost.billed_cents`` (float; exact billed cents - preferred
-    over a pricing-catalog estimate).
+    and ``llm.cost.billed_cents`` (float; billed cents). These are debug-only
+    attributes: the map builder does not read ``llm.cost.billed_cents``.
     Turns that received no event keep their zeroed attrs and get NO
     ``llm.cost.billed_cents`` key, so "no billing data" stays
     distinguishable from "billed zero cents".

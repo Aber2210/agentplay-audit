@@ -20,11 +20,9 @@ per-message ``usage`` (billed tokens), and **no** timestamps — so:
   time is not meaningful (the source has none); ordering, turn/tool
   counts, and the transcript text are.
 
-What it DOES recover : the session
-itself, its user/assistant turns, the ``tool_use`` calls (→ ``tool.name`` on TOOL
-spans, so ``tool_distribution`` populates), and ``Skill`` / ``activate_skill``
-tool calls (→ ``session_signals.skills_used``, so ``skill_distribution`` populates
-for Cursor too). It deliberately does not fabricate cost/efficiency numbers the
+What it DOES recover: the session itself, its user/assistant turns, and the
+``tool_use`` calls (``tool.name`` on tool spans and `file_path`-normalized
+``input.value``). It deliberately does not fabricate cost/efficiency numbers the
 source can't support.
 """
 
@@ -33,10 +31,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
-from agentplay._core.code_authorship import extract_edit_evidence
-from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
-    _SKILL_TOOL_NAMES,
     parse_jsonl_records,
     source_attrs,
 )
@@ -44,14 +39,13 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 # Reuse the Cursor tool-name aliases + file-path arg normalization from the
 # sibling store.db parser: both Cursor surfaces emit the same non-canonical
 # vocabulary (`StrReplace`/`Shell`/`ReadLints`/`read_file_v2` …), and the
-# read/edit/shell/search counters + the shared `file_paths.py` extractor
+# read/edit/shell/search buckets + the map builder's `file_path` key
 # only match the canonical Claude/Codex names + a `file_path` key. Without
 # this the agent-transcript sessions would count tools but show 0 on the
 # read/edit/shell buckets.
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
     _TOOL_ALIASES,
     _normalize_file_path_arg,
-    _skill_name_from_skill_md_path,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers.base import AgentType
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData
@@ -131,9 +125,6 @@ def parse_cursor_agent_transcript(
                 turns.append(current)
             current["assistants"].append(rec)
 
-    # Collect skill invocations across the whole session (Skill/activate_skill
-    # tool calls) → session_signals.skills_used, so skill_distribution populates.
-    skills_used: list[dict] = []
     clock = base
 
     for turn_num, turn in enumerate(turns, 1):
@@ -162,45 +153,13 @@ def parse_cursor_agent_transcript(
                     raw_name = str(raw_name)
                 tool_input = block.get("input", {})
                 tool_use_id = block.get("id", "") or f"{turn_num}:{len(tool_spans_this_turn)}"
-                # Skill detection uses the RAW name (skill/activate_skill aren't
-                # aliased); the span uses the canonical alias so the read/edit/
-                # shell/search counters match.
-                if str(raw_name).strip().lower() in _SKILL_TOOL_NAMES:
-                    skill_arg = ""
-                    if isinstance(tool_input, dict):
-                        skill_arg = (
-                            tool_input.get("skill")
-                            or tool_input.get("name")
-                            or tool_input.get("command")
-                            or ""
-                        )
-                    if skill_arg:
-                        skills_used.append({"path": str(skill_arg), "count": 1})
                 tool_name = _TOOL_ALIASES.get(raw_name, raw_name)
                 if isinstance(tool_input, dict):
                     tool_input = _normalize_file_path_arg(tool_input)
-                    # the _SKILL_TOOL_NAMES check above only ever
-                    # matches Claude Code's own tool vocabulary ("skill"/
-                    # "activate_skill") — genuine Cursor skill usage instead
-                    # shows up as a plain Read call on the skill's SKILL.md
-                    # path (confirmed against real local Cursor IDE history;
-                    # see cursor_store.py's _skill_read_from_tool for the
-                    # full rationale). Match on basename, not a fixed root.
-                    if tool_name == "Read":
-                        skill_path = tool_input.get("file_path")
-                        if (
-                            isinstance(skill_path, str)
-                            and skill_path
-                            and path_basename(skill_path).lower() == "skill.md"
-                        ):
-                            canonical = _skill_name_from_skill_md_path(skill_path)
-                            if canonical:
-                                skills_used.append({"path": canonical, "count": 1})
                     # Serialize file_path FIRST so it survives the input.value
                     # truncation below: a large StrReplace / multi-path arg would
-                    # otherwise push the appended key past the 2000-char cap, and
-                    # the shared file_paths.py extractor (which keys on file_path)
-                    # would find nothing — losing edit/read file attribution.
+                    # otherwise push the key past the 2000-char cap before the map
+                    # builder's json.loads sees it.
                     if "file_path" in tool_input:
                         tool_input = {
                             "file_path": tool_input["file_path"],
@@ -222,11 +181,6 @@ def parse_cursor_agent_transcript(
                         attributes={
                             "tool.name": str(tool_name),
                             "input.value": input_str[:2000],
-                            # Narrative calls have neither completion evidence nor
-                            # observed clocks. The legacy OK span is not a verdict.
-                            "code.edit_evidence": extract_edit_evidence(
-                                str(tool_name), tool_input, successful=False
-                            ),
                             "output.value": "",
                             **source_attrs(aline),
                         },
@@ -269,13 +223,6 @@ def parse_cursor_agent_transcript(
     session_start = base
     session_end = clock
 
-    # No "interrupts": {"total": 0} placeholder — `build_sidecar_signals` treats
-    # any non-empty dict as a real signal, so a hardcoded zero would make every
-    # signal-less session look like it has interrupt data and create a sidecar
-    # for nothing (same reasoning as cursor_store.py). This format
-    # has no interrupt signal source at all, so omitting the key is what "no
-    # signal source" actually means.
-    signals = {"slash_commands": [], "skills_used": skills_used}
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -290,7 +237,6 @@ def parse_cursor_agent_transcript(
             # contract (all sibling parsers set it to trace_id).
             "session.id": trace_id,
             "harness.agent": str(AgentType.CURSOR),
-            "harness.session_signals": json.dumps(signals),
             "user.id": user_id or "",
             "project.name": project_name or "",
             "llm.model_name": "",

@@ -224,11 +224,6 @@ def parse_workbuddy(
 
     _close_turn()
 
-    session_signals = {
-        "slash_commands": [],
-        "skills_used": [],
-        "interrupts": {"total": 0, "during_tool_use": 0},
-    }
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -244,7 +239,6 @@ def parse_workbuddy(
             "session.id": trace_id,
             "project.name": project_name or "",
             "harness.agent_session_id": trace_id.rsplit(":", 1)[-1],
-            "harness.session_signals": json.dumps(session_signals),
             "session.workbuddy.ai_title": ai_title,
         },
     )
@@ -296,7 +290,6 @@ def _build_tool_span(trace_id, turn_id, call, result, start, end) -> SpanData:
         start_time=start,
         end_time=end,
         status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
-        edit_successful=result is not None and not is_error,
         args_for_path=args,
     )
 

@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime
 
-from agentplay._core.claude_edit_evidence import call_edit_evidence
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_HASH_KEY,
     drop_untyped,
@@ -15,7 +12,6 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     safe_parse_dt,
 )
 from agentplay._core.ingestion.coding_agent.claude_common import (
-    CLAUDE_USAGE_COUNT_KEYS,
     sanitize_claude_usage,
 )
 from agentplay._core.ingestion.coding_agent.spans import model_id_or_none
@@ -220,106 +216,6 @@ def _tool_request_id(line: dict, msg_meta: dict, fallback: str | None) -> str | 
     return fallback
 
 
-def _subagent_edit_calls(
-    trace_id: str,
-    turns: list[dict],
-    main_lines: list[dict],
-    sidechain_lines: list[dict],
-    native_results: dict[str, dict | None],
-) -> list[dict[str, Any]]:
-    """Captured code edits made by Agent-tool subagents, in completion order.
-
-    Deliberately NOT tool spans: every span-derived metric (tool counts, error
-    rate, tool distribution) selects spans by ``tool.name`` and
-    stays parent-only. These entries exist for code-authorship replay alone and
-    are kept in a separate ``subagent_edit_calls`` array. Each keeps its
-    own completion time, so it replays in its real order among the parent's
-    edits even when the subagent ran in the background long after its spawning
-    call returned.
-
-    Args:
-        trace_id: The session's trace id; turn ids derive from it.
-        turns: The parent's turns, whose start times place each call.
-        main_lines: Parent lines. A tool_use id recorded there with its
-            successful result is already a parent tool span (Claude Code echoes
-            some subagent lines into the parent), so it is skipped here rather
-            than counted twice.
-        sidechain_lines: Subagent lines (``isSidechain: true``).
-        native_results: ``result_patches`` over the whole folded transcript.
-
-    Returns:
-        One dict per successful call with captured, non-empty evidence:
-        ``turn_id``, ``tool_name``, ``subagent_id``, ``native_call_id``,
-        ``started_at``/``completed_at`` (ISO, UTC), ``cwd``, ``input_value``
-        (the same 2000-char input a tool span carries, for the input digest)
-        and ``edit_evidence``. Ordered by completion time, then call id.
-    """
-
-    def blocks(line: dict, kind: str) -> list[dict]:
-        message = line.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, list):
-            return []
-        return [b for b in content if isinstance(b, dict) and b.get("type") == kind]
-
-    # An echoed call is the parent's only when the parent also recorded its
-    # successful result; otherwise its span is unsuccessful and only the
-    # sidechain carries the edit.
-    parent_used = {b.get("id") for line in main_lines for b in blocks(line, "tool_use")}
-    parent_calls = {
-        b.get("tool_use_id")
-        for line in main_lines
-        for b in blocks(line, "tool_result")
-        if b.get("tool_use_id") in parent_used and not b.get("is_error")
-    }
-    results: dict[str, tuple[dict, Any]] = {}
-    for line in sidechain_lines:
-        for block in blocks(line, "tool_result"):
-            results[block.get("tool_use_id")] = (block, line.get("timestamp"))
-    starts = [safe_parse_dt((turn.get("user") or {}).get("timestamp")) for turn in turns]
-    calls: dict[str, tuple[datetime, dict[str, Any]]] = {}
-    for line in sidechain_lines:
-        for block in blocks(line, "tool_use"):
-            call_id = block.get("id")
-            if not isinstance(call_id, str) or not call_id:
-                continue
-            if call_id in parent_calls or call_id in calls or call_id not in results:
-                continue
-            result, result_at = results[call_id]
-            completed = safe_parse_dt(result_at)
-            if result.get("is_error") or completed is None or not line.get("agentId"):
-                continue
-            tool_name, tool_input = block.get("name"), block.get("input", {})
-            evidence = call_edit_evidence(
-                tool_name,
-                tool_input,
-                native_results.get(call_id),
-                has_native=call_id in native_results,
-                successful=True,
-            )
-            started = safe_parse_dt(line.get("timestamp"))
-            turn_num = _turn_index_for(started or completed, starts)
-            if evidence["status"] != "captured" or not evidence["edits"] or not turn_num:
-                continue
-            input_str = json.dumps(tool_input) if isinstance(tool_input, dict) else str(tool_input)
-            calls[call_id] = (
-                completed,
-                {
-                    "turn_id": f"{trace_id}:turn:{turn_num}",
-                    "tool_name": tool_name,
-                    "subagent_id": line["agentId"],
-                    "native_call_id": call_id,
-                    "started_at": started.astimezone(UTC).isoformat() if started else None,
-                    "completed_at": completed.astimezone(UTC).isoformat(),
-                    "cwd": line.get("cwd") or "",
-                    "input_value": input_str[:2000],
-                    "edit_evidence": evidence,
-                },
-            )
-    ordered = sorted(calls.values(), key=lambda c: (c[0], c[1]["native_call_id"]))
-    return [call for _, call in ordered]
-
-
 def _billed_lines_by_turn(turns: list[dict], sidechains: list[dict]) -> dict[int, list[dict]]:
     """Assign all fragments of a request once, before summing any turn's usage."""
     requests: dict[str, tuple[int, list[dict]]] = {}
@@ -402,9 +298,6 @@ _LINE_STR_FIELDS = (
 )
 _MESSAGE_STR_FIELDS = ("id", "model", "stop_reason")
 _BLOCK_STR_FIELDS = ("type", "text", "id", "name", "tool_use_id")
-_USAGE_COUNTS = CLAUDE_USAGE_COUNT_KEYS
-
-
 def _sanitize_usage(usage: dict) -> None:
     sanitize_claude_usage(usage)
 

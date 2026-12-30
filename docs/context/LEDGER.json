@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T02:05:20+08:00",
+  "updated_at": "2026-12-31T02:27:59+08:00",
   "stage": "T11-python-deadcode-shells",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "执行 T11-A：删除死模块/死导入/死函数闭包并改写受影响测试到活 API",
+  "next_action": "执行 T11-B：多文件 apply_patch 修复、source branch 死链清理、C5/T2A-19/T2A-25 结构收敛、B2/T2A-23/T2B-13 卫生门禁",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T02:05:20+08:00",
+    "reviewed_at": "2026-12-31T02:27:59+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-013"
+    "last_checkpoint": "CP-014"
   },
   "tasks": [
     {
@@ -190,8 +190,8 @@
       "priority": "P2",
       "status": "in_progress",
       "title": "Python 死代码/死属性生产者与冗余壳清理（死模块与零读取 span 属性、18 个死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 13 home 名单收敛、public refs 接口）",
-      "notes": "基线安全网已落地：新增 python/tests/test_map_contenthash_baseline.py（14 个确定性 map contentHash 金标：6 个真实 fixture + claude direct/spans（含 sidechain Skill/Edit）、codex apply_patch 多文件/大补丁、带 abort 的 copilot、读 SKILL.md 的 cursor_store/agent_transcript、cancelled kiro、opencode），在删除任何死属性生产者前先跑绿并通过跨目录确定性校验。已完成全量 findings 台账核对：确认 T2A-24 与 R1-A-03 已闭环；将漏派的 T2B-13（check_clean Windows/Linux home 正则）、T1-A4 重复 ISO 解析器、T2A-19 子代理合并内存放大、T2A-25 公共 DTO/home 表驱动、T2A-23 _warned 重置钩子归入 T11；将 T2A-22 活路径补测、T2C-34 store 工厂/reset 与主题纯函数、T2C-28 注释矛盾、T1-B3 测试未用 import 显式纳入 T12 台账范围。",
-      "next_action": "执行 T11-A：删除 A1/A2 死模块与 edit_lines/claude_cost_summary 死模块，清理 A3 18+ 处死 import、A6/A7 死函数与连带闭包，改写受影响测试到活 API，跑基线 contentHash + 全量 pytest + ruff"
+      "notes": "T11-A 已落地并全量验证通过（1104 passed, 1 skipped，ruff 全绿，benchmark --check 通过）：删除 6 个封闭死模块（_core/code_authorship.py、_core/claude_edit_evidence.py、metrics.py、file_paths.py、edit_lines.py、claude_cost_summary.py）及 _sources/_base.py 的 build_sidecar_signals 与 _claude_code_support._subagent_edit_calls/_USAGE_COUNTS；断链全部 code.edit_evidence（_common.make_tool_span 及 9 个调用点 kwargs 全清）、code.subagent_edit_calls、11 个 parser 的 harness.session_signals 与专属计数循环（copilot slash/skill/interrupts/_note_skill、cursor_store skill_counts/skill_bodies 与 _cursor_store_tools 的 _skill_read_from_tool/_skill_body_from_result 别名链、cursor_agent_transcript skills_used、kiro interrupts 计数）、llm.cost_summary（连带删除 _jsonl_utils 的 extract_session_signals/fold_subagent_skills 及 5 个仅其使用的私有 helper/常量）、codex 死 lines_added/lines_removed stamp（_apply_patch_input 改为纯 file_path+patch JSON）。A3 清理 18 个死 F401 导入及 cursor_store 其余未用导入、source.py 的 _codex_ran_a_turn facade；A6 清理 last_genuine_model_id/failed_start_reason* /_FAILED_START_PATTERNS/match_key/_WINDOWS_ABSOLUTE/response_speed_multiplier；A7 删除内部 _first_workbuddy_prompt、produced CreatedPR/extract_created_prs/command_text/_create_provider/_SHELL_TOOLS、skill_call_name 并将 skill_names.py 收敛到存活的 SKILL_TOOL_NAMES/SKILL_CALL_NAME_ATTR/skill_call_attributes，local_title/local_task_titles 按 A7(b) 保留并注明便利包装。同步重写 B1 过时消费者注释（file_paths.py/code_authorship.py/extract_session_signals/preferred 等）。C5 local_titles 单趟合并亦在本批前准备区（未，留 T11-B 与结构批次一起）。发现 1 个由 B1 误导契约解释的真实 bug：codex apply_patch 多文件重复 file_path 键 + 工具别名 Edit 致 builder json.loads 只留最后路径，已记录 D-014 安排在 T11-B 独立修复。14 个 contentHash 金标在本批后 100% 不变。",
+      "next_action": "执行 T11-B：(1) 独立修复 codex 多文件 apply_patch 漏文件（file_ops 对含 patch 键输入解析补丁头），核验并更新对应金标；(2) source.py 删除 _branch_history/_branch_metadata/git.branch 等死分支链、.metadata.json 死属性加载、_FileRef.branch slot 与 _head_scan 死函数；(3) C5 local_titles 单趟合并、T2A-19 子代理合并摘要集合与 bytearray 累积、T2A-25 公共 SessionRef/iter_session_refs/workbuddy content_text/13-home 表驱动；(4) B2 non-enabled noqa 清理并启用 RUF100、删 type: ignore、T2A-23 _reset_warnings_for_tests、T2B-13 check_clean Windows/Linux home 正则"
     },
     {
       "id": "T12",
@@ -278,13 +278,13 @@
       "rationale": "dict 展开会丢掉 pop 键删除导致 builtWith 无法清除；区分行壳与显式写入同时解决行壳覆盖完整行与漏掉真实 put 两种方向竞态。"
     },
     {
-      "id": "D-005",
+      "id": "D-015",
       "at": "2026-12-30T23:43:48+08:00",
       "decision": "map-doc 服务端缓存同时保留 Cache-Control: no-store 响应头，并提供可选 ETag/304 与有界 32 项服务端缓存；import totals 子键缺失或 null 补 0 以满足 format.md:229 additive 契约，present 非数值仍拒绝",
       "rationale": "既有 test_local_tool.py 断言 no-store 不可破坏；format.md:229 与 JSON Schema 允许 totals 仅作为对象存在，builder.summary 需要 8 个数值键故导入前补齐 0"
     },
     {
-      "id": "D-005",
+      "id": "D-016",
       "at": "2026-12-30T23:44:04+08:00",
       "decision": "map-doc 服务端缓存同时保留 Cache-Control: no-store 响应头，并提供可选 ETag/304 与有界 32 项服务端缓存；import totals 子键缺失或 null 补 0 以满足 format.md:229 additive 契约，present 非数值仍拒绝",
       "rationale": "既有 test_local_tool.py 断言 no-store 不可破坏；format.md:229 与 JSON Schema 允许 totals 仅作为对象存在，builder.summary 需要 8 个数值键故导入前补齐 0"
@@ -300,6 +300,12 @@
       "at": "2026-12-31T02:05:20+08:00",
       "decision": "B1 与 C2 死属性分治口径",
       "rationale": "删除有 CPU/内存成本且无读取者的死生产者链（edit_evidence、session_signals 及计数循环、cost_summary、source 全文件 branch 扫描与 .metadata.json 死属性加载、codex 无人读的 lines_added/lines_removed stamp）；对成本极低且已有测试断言的调试型 span 元数据键（harness.agent_version、session.token_count.*、llm.cost.billed_cents 等）按 B1 方案保留并在注释中统一声明仅调试观测、map builder 不读取，消除 preferred/consumers prefer 等虚假暗示。"
+    },
+    {
+      "id": "D-014",
+      "at": "2026-12-31T02:27:59+08:00",
+      "decision": "codex 多文件 apply_patch 漏文件问题独立成修复项",
+      "rationale": "_apply_patch_input 历史上按死正则消费者 file_paths.py 的契约写重复 file_path JSON 键，但真实 builder 用 json.loads 且 codex apply_patch 工具别名是 Edit（不命中 file_ops 的 apply_patch 分支），导致多文件补丁只映射最后一个 file_path。T11-A 保持纯死代码删除的 contentHash 100% 不变不混入行为变更；在 T11-B 单独修改 file_ops 对含非空 patch 键输入按补丁头解析文件并在 diff 核验后更新对应金标与测试。"
     }
   ],
   "risks": [
@@ -443,6 +449,26 @@
       "at": "2026-12-31T02:05:20+08:00",
       "command": "cd python && ./.venv/Scripts/python.exe -m pytest tests/test_map_contenthash_baseline.py -q -p no:cacheprovider",
       "result": "2 passed（14 个 contentHash 金标跨两个不同临时目录构建 100% 一致）"
+    },
+    {
+      "at": "2026-12-31T02:27:59+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-31T02:27:59+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider --basetemp=.remediation-work/tmp/pytest-t11a-full2 -q",
+      "result": "1104 passed, 1 skipped in 215.27s"
+    },
+    {
+      "at": "2026-12-31T02:27:59+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest tests/test_map_contenthash_baseline.py -q",
+      "result": "2 passed：14/14 map contentHash 与清理前完全一致"
+    },
+    {
+      "at": "2026-12-31T02:27:59+08:00",
+      "command": "python/.venv/Scripts/python.exe scripts/benchmark.py --check",
+      "result": "PASS: claude median 0.176s <= 3.600s, codex median 0.136s <= 4.502s"
     }
   ],
   "checkpoints": [
@@ -571,6 +597,15 @@
       "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：CP-011->CP-012 完成 T10 并提交 06b54e0（viewer 全量 554 tests + 覆盖率 95.16/86.4/94.64/96.46）。T11 前置盘点未凭摘要记忆行事，而是用 AST+字面量核查全量发现清单（T1 A/B/C 15、T2A 25、T2B 17、T2C 34、TPIR 14），找出了 T01-T10 未覆盖的 T2B-13、T2A-19、T2A-22(token_usage_record 0 测试)、T2A-25、T2C-28、T2C-34、T1-B3 和 T1-A4 去重尾巴，已重新派入 T11/T12，确保最后无孤儿。同时用正向可达性 AST 分析器精确算出删除后的连带死函数/常量闭包（消除 iterimport 再导出与函数内局部 import 干扰），避免只删表层留下孤儿私有 helper。技术教训重申：bash 双引号内绝不放反引号，Python 辅助脚本一律 Write 成文件后用 python -I 运行。",
       "git_head": "06b54e07f610dd7c7f7ae3b06a5e57cc3da39b32",
       "next_action": "执行 T11-A：删除死模块/死导入/死函数闭包并改写受影响测试到活 API"
+    },
+    {
+      "id": "CP-014",
+      "at": "2026-12-31T02:27:59+08:00",
+      "stage": "T11-python-deadcode-shells",
+      "title": "T11-A done: dead modules/producers/imports/symbols removed, contentHash baseline 100% intact",
+      "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：T11-A 严格执行了“先基线后删除、纯删除不混行为变更”的门禁策略——14 个 map contentHash 在删除约 6 个死模块和全部 edit_evidence/session_signals/cost_summary/skill 计数生产者后 100% 不变，是最高强度的无回归证明。方法论收获：(1) AST 正向可达性 + 行区间删定义/导入辅助器（每次写入前 ast.parse 自检 + 目标计数断言）远胜手工字符串匹配；(2) 中途断言失败时立即 git checkout 回到干净提交点重跑，避免半补丁状态叠加；(3) 端到端全量 pytest 发现并定位了唯一一处工具名过滤断言差异和 B1 早已预言的多文件 apply_patch 真实契约错位，并按纯性原则把行为修复独立到 T11-B。上下文预算健康：当前 T11 进度、决策（D-012~D-014）与下一步已全量写入 LEDGER.json（CP-014），即使压缩也能直接从磁盘恢复。下一步 T11-B 仍坚持分小步、每步跑 ruff + 相关 pytest + 全量 pytest 后本地 commit。",
+      "git_head": "0ade2a1edcf7497982385212eb05024a498eee8c",
+      "next_action": "执行 T11-B：多文件 apply_patch 修复、source branch 死链清理、C5/T2A-19/T2A-25 结构收敛、B2/T2A-23/T2B-13 卫生门禁"
     }
   ]
 }

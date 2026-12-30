@@ -36,11 +36,6 @@ from typing import Any
 
 from ._builder_claude import (
     _URL_RE,
-    _claude_role,  # noqa: F401
-    _count_images,  # noqa: F401
-    _read_claude_transcript,  # noqa: F401
-    _tool_result_ids,  # noqa: F401
-    _user_text,  # noqa: F401
     build_claude_code_map,  # noqa: F401
     user_turn_text,  # noqa: F401
     user_turns,  # noqa: F401

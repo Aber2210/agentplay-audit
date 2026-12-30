@@ -25,10 +25,8 @@ from pathlib import Path
 
 import pytest
 
-from agentplay._core.ingestion.coding_agent._sources.local.source import (
-    LocalSource,
-    _codex_ran_a_turn,
-)
+from agentplay._core.ingestion.coding_agent._sources.local._local_support import _codex_ran_a_turn
+from agentplay._core.ingestion.coding_agent._sources.local.source import LocalSource
 
 IMPORTED = "01a0a028-0000-7000-8000-00000000000a"
 CONTINUED = "01a0a028-0000-7000-8000-00000000000b"

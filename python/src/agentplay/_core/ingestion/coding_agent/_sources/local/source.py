@@ -81,7 +81,6 @@ from ._local_support import (
     _claude_code_subagent_files,
     _codex_imported_thread_ids,
     _codex_is_uncontinued_import,
-    _codex_ran_a_turn,  # noqa: F401
     _FileRef,
     _index_put,
     _load_manifest_identity,

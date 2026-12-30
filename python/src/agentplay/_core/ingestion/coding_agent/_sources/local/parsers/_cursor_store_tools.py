@@ -1,15 +1,12 @@
-"""Tool-call normalization, skill detection and tool spans for the Cursor store parser."""
+"""Tool-call normalization and tool spans for the Cursor store parser."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from datetime import datetime
 
-from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
-    _SKILL_BODY_MAX_CHARS,
     SOURCE_KIND_SQLITE,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
@@ -20,106 +17,11 @@ from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
 )
-from agentplay._core.ingestion.coding_agent.skill_names import skill_name_from_skill_md_path
 from agentplay._core.ingestion.coding_agent.spans import SpanData
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
 # Raw -> canonical tool names live in the shared table (tool_taxonomy.py).
 _TOOL_ALIASES: dict[str, str] = aliases_for("cursor")
-
-
-def _skill_body_from_result(result: dict | None) -> str:
-    """Best-effort SKILL.md body from a Read tool-result part; "" if unavailable.
-
-    The part's own
-    ``"result"`` value is a JSON-encoded string wrapping ``{"contents": "..."}``.
-    Handle a plain dict too (some materializations may skip the string-encoding
-    step) since either shape is plausible.
-
-    A THIRD shape also occurs: ``"result"`` as a plain
-    string that is the file's literal content, not JSON at all (e.g. the file
-    starts with ``---`` frontmatter, which is invalid JSON). The caller only
-    reaches this function after confirming the read targeted a SKILL.md file,
-    so a string that fails to parse as JSON is the body itself, not garbage —
-    treating it as empty would drop that whole shape. Never raises -
-    a body is a nice-to-have; a parse failure here must not break the span.
-    """
-    if not isinstance(result, dict):
-        return ""
-    raw = result.get("result", "")
-    if isinstance(raw, dict):
-        contents = raw.get("contents")
-        return contents if isinstance(contents, str) else ""
-    if isinstance(raw, str) and raw:
-        try:
-            parsed = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return raw
-        if isinstance(parsed, dict):
-            contents = parsed.get("contents")
-            return contents if isinstance(contents, str) else ""
-        return ""
-    return ""
-
-
-# Lives in `skill_names` so every caller derives names through the SAME
-# function - two copies of this rule is exactly how two names for one skill
-# come to differ. Kept as a module-local alias: this parser and its tests
-# reference it by the private name, and the indirection costs nothing.
-_skill_name_from_skill_md_path = skill_name_from_skill_md_path
-
-
-def _skill_read_from_tool(
-    tool_name: str, args: dict, result: dict | None
-) -> tuple[str, str] | None:
-    """Detect a Cursor skill invocation from an already-resolved Read call.
-
-    Cursor has no dedicated ``Skill``/``activate_skill`` tool — that vocabulary
-    is Claude Code's. Cursor's own skills system is invoked by the model
-    reading the skill's SKILL.md file with a plain Read call, per Cursor's own
-    injected instructions ("read the skill file at the provided absolute path
-    using the Read tool"). Confirmed against this machine's real local Cursor
-    IDE history — the tool name in that capture was
-    ``read_file_v2``, already aliased to ``"Read"`` by ``_TOOL_ALIASES`` above.
-
-    Matches on the file's basename only (case-insensitive) via
-    `_skill_name_from_skill_md_path` — see that function for why a fixed root
-    directory doesn't work here.
-
-    Args:
-        tool_name: the tool name AFTER `_TOOL_ALIASES` resolution (e.g. "Read",
-            not "read_file_v2").
-        args: the tool call's args, already passed through
-            `_normalize_file_path_arg` (so `"file_path"` is present when
-            resolvable).
-        result: the matching tool-result part, or None if the call never
-            completed.
-
-    Returns:
-        `(canonical_skill_name, body)` when this call read a SKILL.md file
-        with a resolvable canonical name (`body` is `""` when the result
-        carried no usable content, INCLUDING a failed read — see below);
-        `None` when this isn't a skill read.
-    """
-    if tool_name != "Read":
-        return None
-    file_path = args.get("file_path")
-    if not isinstance(file_path, str) or not file_path:
-        return None
-    if path_basename(file_path).lower() != "skill.md":
-        return None
-    canonical = _skill_name_from_skill_md_path(file_path)
-    if canonical is None:
-        return None
-    # A failed read (file missing, permission denied, ...) still names the
-    # attempted skill, but its "result" is an error string/blob, not file
-    # content — post-, a non-JSON string is otherwise treated as the
-    # literal body, so an unguarded call here would store the error message
-    # as the skill's body. Same empty-body contract as a dangling call with
-    # no result at all.
-    if result is not None and _tool_result_is_error(result):
-        return canonical, ""
-    return canonical, _skill_body_from_result(result)
 
 
 def _event_hash(event: dict | None) -> str | None:
@@ -152,29 +54,14 @@ def _build_tool_span(
     result: dict | None,
     start: datetime,
     end: datetime,
-    skill_counts: Counter[str],
-    skill_bodies: dict[str, str],
     row_cursor: str | None = None,
 ) -> SpanData:
     """One tool-call/tool-result pair -> a tool span.
 
     Tool names are aliased to the canonical Claude/Codex vocabulary via
-    `_TOOL_ALIASES`. Every other local parser here passes tool names
-    through unaliased because their native names ARE canonical; Cursor's
-    aren't, so this is the one parser that needs the table. Unknown names
-    pass through unchanged.
-
-    Args are also normalized here (see `_normalize_file_path_arg`) so the
-    shared `file_paths.py` extractor — which only ever matches a
-    `"file_path"` key, on purpose, to stay byte-identical for Claude/
-    Codex/opencode — finds Cursor's file too. This keeps the Cursor-only
-    quirk (its args key the touched file as `"path"`/`"paths"`) confined
-    to this parser instead of widening the shared extractor.
-
-    `skill_counts`/`skill_bodies` are mutated in place when this call turns
-    out to be a Cursor skill invocation (see `_skill_read_from_tool`)
-    — done here rather than at the call sites so the tool-name-alias + arg-
-    normalization logic this needs stays in one place.
+    `_TOOL_ALIASES`. Args are normalized with `_normalize_file_path_arg` so the
+    builder's `json.loads` of `input.value` sees a `file_path` key in the
+    retained prefix.
     """
     raw_name = (call or {}).get("toolName")
     raw_name = raw_name if isinstance(raw_name, str) and raw_name else "unknown"
@@ -182,15 +69,6 @@ def _build_tool_span(
     args = (call or {}).get("args", {})
     if isinstance(args, dict):
         args = _normalize_file_path_arg(args)
-        skill = _skill_read_from_tool(tool_name, args, result)
-        if skill is not None:
-            canonical, body = skill
-            skill_counts[canonical] += 1
-            # Capped the same as the Claude Code path (`_skill_body_after_marker`)
-            # — a Read result can embed arbitrarily large file content otherwise.
-            body = body[:_SKILL_BODY_MAX_CHARS] if body else body
-            if body and len(body) > len(skill_bodies.get(canonical, "")):
-                skill_bodies[canonical] = body
     input_value = args if isinstance(args, str) else json.dumps(args)
 
     output_value = ""
@@ -228,8 +106,6 @@ def _build_tool_span(
         start_time=start,
         end_time=end,
         status_code="UNSET" if result is None else ("ERROR" if is_error else "OK"),
-        edit_successful=result is not None and not is_error,
-        edit_tool_name="apply_patch" if raw_name == "ApplyPatch" else tool_name,
         extra_attributes={
             **command_attrs,
             **creation_output_attributes(

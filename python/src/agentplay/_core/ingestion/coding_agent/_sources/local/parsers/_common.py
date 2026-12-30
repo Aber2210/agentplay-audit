@@ -79,8 +79,9 @@ def normalize_file_path_arg(
     """Alias one agent's file-path arg key(s) to `file_path` (shared helper).
 
     Every parser keys the touched file differently (`path`, `paths`,
-    `filePath`, `AbsolutePath`, ...). The shared `file_paths.py` extractor only
-    matches `file_path`, so each parser declares its own key order here. A key
+    `filePath`, `AbsolutePath`, ...). The map builder's `input.value` reader
+    looks for `file_path` among other keys, so each parser declares its own key
+    order here. A key
     may hold a string or a list whose first string entry is used. Purely
     additive: only fills `file_path` when absent, never mutates or removes the
     original key. `prepend=True` puts the alias FIRST so it survives the
@@ -108,8 +109,6 @@ def make_tool_span(
     start_time: Any,
     end_time: Any,
     status_code: str,
-    edit_successful: bool,
-    edit_tool_name: str | None = None,
     args_for_path: object = None,
     span_kind: str = "CHAIN",
     extra_attributes: dict[str, Any] | None = None,
@@ -117,18 +116,14 @@ def make_tool_span(
     """Build a tool `SpanData` from already-extracted parser fields.
 
     Single home for the skeleton every parser shares: truncate input/output,
-    stamp edit evidence and (when requested) the pre-truncation `file_path`,
-    then wrap into a tool span. Per-agent quirks (name vocabulary, result
-    shape, ids) stay in the calling parser.
+    stamp the pre-truncation `file_path` when `args_for_path` is given, then
+    wrap into a tool span. Per-agent quirks (name vocabulary, result shape,
+    ids) stay in the calling parser.
     """
-    from agentplay._core.code_authorship import extract_edit_evidence
     from agentplay._core.ingestion.coding_agent.spans import SpanData
 
     attributes: dict[str, Any] = {
         "tool.name": tool_name,
-        "code.edit_evidence": extract_edit_evidence(
-            edit_tool_name or tool_name, input_value, successful=edit_successful
-        ),
         "input.value": input_value[:TRUNCATE],
     }
     if extra_attributes:
@@ -191,7 +186,6 @@ def build_tool_span(
         start_time=start,
         end_time=end,
         status_code="ERROR" if is_error else "OK" if result is not None else "UNSET",
-        edit_successful=result is not None and not is_error,
         args_for_path=args,
     )
 

@@ -212,15 +212,12 @@ def test_metadata_is_found_on_a_late_first_record(tmp_path) -> None:
     """Fourth cap, same failure.
 
     Rescuing a long-preamble session from the drop is only half the job: `cwd`
-    and `gitBranch` live on the SAME late record that detection was looking for,
-    so a 30-line cap in `_first_field_in_cc_head` returned None for both and the
-    session landed with no repo attribution — silently degraded, which is worse
+    lives on the SAME late record that detection was looking for, so a 30-line
+    cap in `_first_field_in_cc_head` returned None and the session landed with
+    no repo attribution — silently degraded, which is worse
     than the drop it replaced.
     """
-    from agentplay._core.ingestion.coding_agent._sources.local.source import (
-        _branch_from_cc_head,
-        _cwd_from_cc_head,
-    )
+    from agentplay._core.ingestion.coding_agent._sources.local.source import _cwd_from_cc_head
 
     lines = [json.dumps({"type": "queue-operation", "i": i}) for i in range(39)]
     lines.append(
@@ -239,7 +236,6 @@ def test_metadata_is_found_on_a_late_first_record(tmp_path) -> None:
     head = "\n".join(lines).encode()
 
     assert _cwd_from_cc_head(head) == "/Users/dev/repo"
-    assert _branch_from_cc_head(head) == "feat/x"
 
 
 def test_metadata_on_the_first_record_still_returns_immediately(tmp_path) -> None:

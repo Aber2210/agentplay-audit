@@ -36,8 +36,10 @@ This parser maps those events onto turns and stamps the per-turn sums as
 ``llm.token_count.prompt`` (input + both cache buckets, matching the
 header's prompt convention), ``.completion``, ``.cache_read``,
 ``.cache_write``, ``.input_fresh`` (codex formula: prompt − cache_read) and
-``llm.cost.billed_cents`` (exact billed cents for the turn, preferred over
-any pricing-catalog estimate).
+``llm.cost.billed_cents`` (billed cents for the turn). These billed_* / prompt
+keys are debug/observability attributes: the map builder does not read them
+(it prices from ``llm.token_count.input_fresh``/``cache_write``/``cache_read``/
+``completion``), so keep them for span inspection only.
 
 Event→turn mapping strategy (in preference order):
   1. TIMESTAMP CONTAINMENT — used when every turn-opening message carries a
@@ -69,7 +71,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import Counter
 from datetime import UTC, datetime
 
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
@@ -81,14 +82,8 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers._common impor
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_tools import (
     _build_tool_span,
     _event_hash,
-    _skill_body_from_result,  # noqa: F401
-    _skill_read_from_tool,  # noqa: F401
-    _tool_result_is_error,  # noqa: F401
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._cursor_store_usage import (
-    _USAGE_TOKEN_FIELDS,  # noqa: F401
-    _as_count,  # noqa: F401
-    _assign_events_to_turns,  # noqa: F401
     _last_model,
     _model_from_message,
     _session_billed_usage_attrs,
@@ -176,11 +171,6 @@ def parse_cursor_store(
     # toolCallId -> (tool-call part, owning turn's span_id, call timestamp,
     # the requesting message's row cursor or None).
     pending_calls: dict[str, tuple[dict, str, datetime, str | None]] = {}
-    # skill invocations detected via `_skill_read_from_tool`, keyed by
-    # canonical name — same contract shape claude_code.py's capture produces.
-    skill_counts: Counter[str] = Counter()
-    skill_bodies: dict[str, str] = {}
-
     turn_num = 0
     turn: SpanData | None = None
     turn_output_parts: list[str] = []
@@ -317,8 +307,6 @@ def parse_cursor_store(
                                     None,
                                     old_ts,
                                     old_ts,
-                                    skill_counts,
-                                    skill_bodies,
                                     row_cursor=old_cursor,
                                 )
                             )
@@ -340,8 +328,6 @@ def parse_cursor_store(
                         part,
                         call_ts,
                         ts,
-                        skill_counts,
-                        skill_bodies,
                         # The request's message anchors the call; the result's
                         # message is the fallback for an orphaned result.
                         row_cursor=call_cursor or _row_cursor(msg),
@@ -383,8 +369,6 @@ def parse_cursor_store(
                 None,
                 call_ts,
                 call_ts,
-                skill_counts,
-                skill_bodies,
                 row_cursor=call_cursor,
             )
         )
@@ -399,23 +383,6 @@ def parse_cursor_store(
     # header naming the model. "default" (Cursor Auto) passes through as-is: it is
     # honest, and pricing already treats it as unpriceable either way.
     session_model = _last_model(messages) or str(header.get("model") or "")
-
-    # same session_signals contract claude_code.py populates, so
-    # skill_distribution reads Cursor sessions the same way it reads
-    # Claude Code ones. No "interrupts" key: build_sidecar_signals treats any
-    # non-empty dict as a real signal (`if sig.get(key)`), so a hardcoded zero
-    # would make every signal-less Cursor session look like it has interrupt
-    # data, creating a sidecar for nothing. This format can't detect interrupts at all - omitting the key,
-    # not zeroing it, is what "no signal source" actually means.
-    signals = {
-        "slash_commands": [],
-        "skills_used": [{"path": p, "count": c} for p, c in skill_counts.most_common()],
-        "skill_definitions": [
-            {"name": p, "body": skill_bodies[p]}
-            for p, _ in skill_counts.most_common()
-            if skill_bodies.get(p)
-        ],
-    }
 
     root_span = SpanData(
         span_id=root_id,
@@ -434,7 +401,6 @@ def parse_cursor_store(
             # Cursor's native session id — the header's `agentId`. The
             # header carries no agent/CLI version, so that attr is absent.
             "harness.agent_session_id": str(header.get("agentId") or ""),
-            "harness.session_signals": json.dumps(signals),
             **_session_billed_usage_attrs(header),
             **_session_context_path_attrs(header),
             # length of the synthesized NDJSON as parsed. Weaker

@@ -40,11 +40,11 @@ that carries them is emitted ephemerally (streamed to attached clients and
 filtered out of ``events.jsonl``). What survives on disk is ``outputTokens``
 per ``assistant.message`` and the per-model ``session.shutdown.modelMetrics``
 aggregate written when the session ends. So turn spans carry real completion
-tokens and zero prompt / cache tokens, and when ``session.shutdown`` is present
-the root span carries the billed session totals as ``session.token_count.*``,
-which consuming aggregators prefer over the turn sums
-(the same override Cursor's billed-usage path uses). A session that has not
-shut down yet is priced from completion tokens only until its next re-index.
+tokens and zero prompt / cache tokens. ``session.shutdown`` billed totals
+are stamped as debug-only ``session.token_count.*`` span attributes (the map
+builder does not read them; it prices from ``llm.token_count.input_fresh`` /
+``cache_write`` / ``cache_read`` / ``completion``). A session that has not shut
+down yet is priced from completion tokens only until its next re-index.
 ``inputTokens`` is the TOTAL input count, inclusive of cache reads and writes.
 This is unlike Anthropic's ``input_tokens`` field despite the similar name:
 fresh input = max(input - cache_read - cache_write, 0). The prompt total must
@@ -74,7 +74,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections import Counter
 from datetime import UTC, datetime
 
 from agentplay._core.ingestion.coding_agent._paths import basename as path_basename
@@ -95,7 +94,6 @@ from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
     creation_output_attributes,
 )
-from agentplay._core.ingestion.coding_agent.skill_names import normalize_skill_name
 from agentplay._core.ingestion.coding_agent.spans import SpanData, TraceData, model_id_or_none
 from agentplay._core.ingestion.coding_agent.tool_taxonomy import aliases_for
 
@@ -108,12 +106,10 @@ _TOOL_ALIASES: dict[str, str] = aliases_for("copilot")
 
 # Raw Copilot name of the skill-invocation tool (``arguments.skill`` names the
 # skill). Compared lower-cased.
-_SKILL_TOOL_RAW = "skill"
-
 # Canonical names for which a tool-telemetry ``filePaths`` entry may stand in
 # for a missing ``file_path`` argument. Deliberately excludes Bash: a shell
-# command that happened to touch files must not start carrying a file_path,
-# exactly as Claude's ``Bash`` never does (see ``file_paths.py``).
+# command that happened to touch files must not start carrying a file_path
+# from telemetry (path extraction for shell commands comes from the command text).
 _FILE_TOOLS: frozenset[str] = frozenset({"Read", "Edit", "Write", "MultiEdit", "NotebookEdit"})
 
 # Event types whose sub-agent variants count toward ``harness.sidechain_count``.
@@ -172,10 +168,6 @@ def parse_copilot(
     premium_requests: float | None = None
     shutdown_metrics: dict | None = None
     shutdown_model = ""
-    interrupts_total = 0
-    interrupts_during_tool = 0
-    slash_counts: Counter[str] = Counter()
-    skill_counts: Counter[str] = Counter()
     seen_ignored_etypes: set[str] = set()
 
     all_timestamps = [t for t in (_event_time(line) for line in lines) if t is not None]
@@ -274,13 +266,11 @@ def parse_copilot(
         if rec is None:
             rec = _new_tool_record(call_id, name, args, ts, offset, turn.span_id, source_hash)
             pending_tools[call_id] = rec
-            _note_skill(rec, skill_counts)
             return
         # A request seen twice (toolRequests then execution_start): fill gaps
         # only, never overwrite the first sighting.
         if not rec["name"] and isinstance(name, str) and name:
             rec["name"] = name
-            _note_skill(rec, skill_counts)
         if rec["args"] is None and args is not None:
             rec["args"] = args
 
@@ -376,11 +366,6 @@ def parse_copilot(
             continue
 
         if etype == "abort":
-            interrupts_total += 1
-            # A cancel with tool calls still awaiting results is an interrupt
-            # DURING tool use, the distinction the Claude Code signals draw.
-            if pending_tools:
-                interrupts_during_tool += 1
             if turn is not None:
                 turn.end_time = ts
             continue
@@ -390,11 +375,6 @@ def parse_copilot(
                 continue  # a sub-agent's prompt is not the developer's
             content = payload.get("content")
             text = content if isinstance(content, str) else ""
-            stripped = text.lstrip()
-            if stripped.startswith("/"):
-                command = stripped.split(None, 1)[0].lstrip("/")
-                if command:
-                    slash_counts[command] += 1
             if payload.get("delivery") == "steering" and turn is not None:
                 # Steering is delivered INTO the running turn, so it extends the
                 # turn's input rather than opening a new one.
@@ -486,16 +466,6 @@ def parse_copilot(
     if not project_name and cwd:
         project_name = path_basename(cwd) or None
 
-    session_signals = {
-        "slash_commands": [{"name": n, "count": c} for n, c in slash_counts.most_common()],
-        # ``path`` carries the canonical skill name, the same contract the
-        # Claude Code signals use (see _jsonl_utils.extract_session_signals).
-        "skills_used": [{"path": p, "count": c} for p, c in skill_counts.most_common()],
-        # Copilot never injects a SKILL.md body into the transcript.
-        "skill_definitions": [],
-        "interrupts": {"total": interrupts_total, "during_tool_use": interrupts_during_tool},
-    }
-
     root_attrs: dict = {
         "user.id": user_id or "",
         "llm.model_name": model_name or shutdown_model,
@@ -511,7 +481,6 @@ def parse_copilot(
         # The surface the session ran on: "cli", "github" (cloud), ...
         "harness.entrypoint": entrypoint,
         "harness.sidechain_count": sidechain_count,
-        "harness.session_signals": json.dumps(session_signals),
         # raw transcript length as read.
         "source.transcript_bytes": transcript_bytes,
         # Copilot-native session facts. Carried so repo attribution and a
@@ -525,9 +494,8 @@ def parse_copilot(
 
     totals = _shutdown_totals(shutdown_metrics, trace_id)
     if totals is not None:
-        # Session-wide billed totals: consumers should prefer these over the
-        # (prompt-less) turn sums when ``session.token_count.prompt`` is
-        # present. ``session.cost_usd`` is deliberately NOT stamped: Copilot
+        # Debug-only session-wide billed totals (map builder does not read
+        # these keys). ``session.cost_usd`` is deliberately NOT stamped: Copilot
         # bills premium requests, and the dollar value is the pricing layer's
         # call, not the parser's.
         root_attrs["session.token_count.prompt"] = totals["prompt"]
@@ -582,20 +550,6 @@ def _new_tool_record(
     }
 
 
-def _note_skill(rec: dict, skill_counts: Counter[str]) -> None:
-    """Count a ``skill`` tool request under its canonical skill name."""
-    if rec["name"].lower() != _SKILL_TOOL_RAW:
-        return
-    args = _coerce_args(rec["args"])
-    if not isinstance(args, dict):
-        return
-    raw = args.get("skill") or args.get("name")
-    if isinstance(raw, str) and raw.strip():
-        canonical = normalize_skill_name(raw.strip())
-        if canonical is not None:
-            skill_counts[canonical] += 1
-
-
 def _build_tool_span(
     trace_id: str,
     rec: dict,
@@ -605,9 +559,9 @@ def _build_tool_span(
     """One request / completion pair -> a tool span.
 
     Tool names are aliased to the canonical vocabulary via ``_TOOL_ALIASES``
-    (unknown names pass through). Args are normalized so the shared
-    ``file_paths.py`` extractor, which only matches a ``file_path`` key, finds
-    the touched file: Copilot's ``view`` / ``edit`` / ``create`` key it as
+    (unknown names pass through). Args are normalized so the map builder's
+    ``json.loads`` of ``input.value``, which looks for ``file_path`` among other
+    keys, finds the touched file: Copilot's ``view`` / ``edit`` / ``create`` key it as
     ``path``. A call is an ERROR when the completion reported
     ``success: false``; a request with no completion (``result`` is None) is a
     zero-length UNSET span.
@@ -698,8 +652,6 @@ def _build_tool_span(
         start_time=start,
         end_time=end if end >= start else start,
         status_code="ERROR" if is_error else "OK" if successful else "UNSET",
-        edit_successful=successful,
-        edit_tool_name=raw_name if raw_name == "apply_patch" else tool_name,
         extra_attributes=attrs,
     )
 

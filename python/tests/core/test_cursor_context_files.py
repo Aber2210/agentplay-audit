@@ -74,6 +74,6 @@ def test_a_malformed_field_does_not_break_the_parse():
 
 
 def test_windows_paths_survive_verbatim():
-    """Normalisation belongs to the consumer (`_paths.match_key`), not here."""
+    """Transcript contextFiles paths are passed through verbatim (no separator rewriting)."""
     paths = [r"C:\Users\Ada\repo\main.py"]
     assert json.loads(_context_files(_transcript(contextFiles=paths))) == paths

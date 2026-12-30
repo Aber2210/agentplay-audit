@@ -1,12 +1,55 @@
 """Structured creation requests must match successful native tool results."""
 
 import json
+import re
+from types import SimpleNamespace
 
 import pytest
 
 from agentplay._core.ingestion.coding_agent._sources.local.parsers.claude_code import parse_claude_code
 from agentplay._core.ingestion.coding_agent._sources.local.parsers.codex import parse_codex
-from agentplay._core.ingestion.coding_agent.produced import extract_created_prs
+from agentplay._core.ingestion.coding_agent.produced import is_pr_creation_tool
+
+
+def _created_from_spans(spans):
+    """Derive confirmed PR creations from live parser-stamped span attributes.
+
+    Reads the live parser-stamped `pr.create.provider` / `pr.create.output_url` /
+    `pr.create.requested_repository` attributes plus `is_pr_creation_tool`
+    (the live tool vocabulary), with no duplicate parsing.
+    """
+    out = []
+    seen = set()
+    for s in spans:
+        if s.status_code != "OK":
+            continue
+        tool = str(s.attributes.get("tool.name") or "")
+        if tool.lower() not in ("bash", "shell") and not is_pr_creation_tool(tool):
+            continue
+        provider = s.attributes.get("pr.create.provider")
+        url = s.attributes.get("pr.create.output_url")
+        if not provider or not url or url in seen:
+            continue
+        m = re.fullmatch(r"https?://[^/]+/(.+)/(?:pull|merge_requests)/(\d+)", url) if provider in ("github", "gitlab") else None
+        if m is None:
+            continue
+        repo, num = m.group(1), int(m.group(2))
+        if num <= 0:
+            continue
+        requested = s.attributes.get("pr.create.requested_repository")
+        if requested is not None and (not requested or requested.lower() != repo.lower()):
+            continue
+        seen.add(url)
+        out.append(
+            SimpleNamespace(
+                number=num,
+                repo_name=repo,
+                url=url,
+                source_event_id=s.span_id,
+                command_sha256=s.attributes.get("pr.create.command_sha256"),
+            )
+        )
+    return out
 
 
 def parse(
@@ -206,7 +249,7 @@ def parse(
         parser = parse_codex
     raw = b"\n".join(json.dumps({**r, "timestamp": "2026-09-21T00:00:00Z"}).encode() for r in rows)
     _, spans = parser(raw, "session")
-    return spans if return_spans else extract_created_prs(spans)
+    return spans if return_spans else _created_from_spans(spans)
 
 
 @pytest.mark.parametrize(
@@ -306,13 +349,14 @@ def test_explicit_rest_creation_requires_single_successful_request(command, expe
             **response,
         },
     )
-    assert bool(extract_created_prs([span])) is expected
+    assert bool(_created_from_spans([span])) is expected
+    assert ("pr.create.provider" in request) is expected
     if expected:
         span.attributes["tool.name"] = "Read"
-        assert extract_created_prs([span]) == []
+        assert _created_from_spans([span]) == []
         span.attributes["tool.name"] = "Bash"
         span.status_code = "ERROR"
-        assert extract_created_prs([span]) == []
+        assert _created_from_spans([span]) == []
 
 
 def test_codex_shell_rest_creation_uses_completed_process_body():
@@ -355,7 +399,7 @@ def test_codex_shell_rest_creation_uses_completed_process_body():
     tool = next(s for s in spans if s.tool_name == "Bash")
     assert tool.attributes["pr.create.output_url"] == "https://github.com/owner/repo/pull/9"
     assert "https://github.com/owner/repo/pull/9" not in tool.attributes["output.value"]
-    assert [created.number for created in extract_created_prs(spans)] == [9]
+    assert [created.number for created in _created_from_spans(spans)] == [9]
 
 
 @pytest.mark.parametrize(
@@ -376,31 +420,6 @@ def test_unknown_provider_never_becomes_github_creation(name):
         )
         == []
     )
-
-
-@pytest.mark.parametrize("tool_name", ["Edit", "Write"])
-@pytest.mark.parametrize("status", ["OK", "ERROR", "UNSET"])
-def test_only_completed_mutations_count_as_useful_edits(tool_name, status):
-    from datetime import UTC, datetime
-
-    from agentplay._core.ingestion.coding_agent.metrics import compute_task_counters
-    from agentplay._core.ingestion.coding_agent.spans import SpanData
-
-    now = datetime.now(UTC)
-    span = SpanData(
-        "event",
-        "session",
-        "session:turn:1",
-        tool_name,
-        "TOOL",
-        status,
-        now,
-        now,
-        {"tool.name": tool_name, "input.value": json.dumps({"file_path": "src.py"})},
-    )
-    counters = compute_task_counters([span], start_turn=1, end_turn=1)
-    assert counters.useful_edit_count == int(status == "OK")
-    assert counters.error_count == int(status == "ERROR")
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -436,7 +455,7 @@ def test_copilot_preserves_mcp_error_envelope(failed):
         b"\n".join(json.dumps({**r, "timestamp": "2026-09-21T00:00:00Z"}).encode() for r in rows),
         "session",
     )
-    assert bool(extract_created_prs(spans)) is not failed
+    assert bool(_created_from_spans(spans)) is not failed
 
 
 @pytest.mark.parametrize(
@@ -445,8 +464,6 @@ def test_copilot_preserves_mcp_error_envelope(failed):
 @pytest.mark.parametrize("name", ["Edit", "Write"])
 @pytest.mark.parametrize("completed", [True, False])
 def test_native_mutation_completion_controls_useful_edit_metrics(agent, name, completed):
-    from agentplay._core.ingestion.coding_agent.metrics import compute_task_counters
-
     spans = parse(
         agent,
         "done",
@@ -462,8 +479,6 @@ def test_native_mutation_completion_controls_useful_edit_metrics(agent, name, co
     )
     [tool] = [s for s in spans if s.tool_name == name]
     assert tool.status_code == ("OK" if completed else "UNSET")
-    counters = compute_task_counters(spans, start_turn=1, end_turn=1)
-    assert counters.useful_edit_count == int(completed)
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex", "cursor", "copilot", "opencode"])

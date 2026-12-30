@@ -13,36 +13,21 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from agentplay._core.claude_edit_evidence import call_edit_evidence, result_patches
 from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
     SOURCE_OFFSET_KEY,
-    extract_session_signals,
     extract_user_content,
-    fold_subagent_skills,
     group_into_turns,
     parse_lines,
     safe_parse_dt,
     source_attrs,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._claude_code_support import (
-    _BLOCK_STR_FIELDS,  # noqa: F401
-    _LINE_STR_FIELDS,  # noqa: F401
-    _MESSAGE_STR_FIELDS,  # noqa: F401
-    _USAGE_COUNTS,  # noqa: F401
     _billed_lines_by_turn,
-    _expand_fallback_requests,
-    _fallback_iterations,  # noqa: F401
     _fallback_tool_request_id,
     _merge_replayed_turns,
     _message_key,
     _sanitize_line,
-    _sanitize_usage,  # noqa: F401
-    _subagent_edit_calls,
     _tool_request_id,
-    _turn_index_for,  # noqa: F401
-)
-from agentplay._core.ingestion.coding_agent._sources.local.parsers.claude_cost_summary import (
-    extract_cost_summary,
 )
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
@@ -73,7 +58,6 @@ def parse_claude_code(
     """
     transcript_bytes = len(data)
     lines = [line for line in parse_lines(data) if _sanitize_line(line)]
-    native_edit_results = result_patches(lines)
     if not lines:
         trace = TraceData(trace_id=trace_id, start_time=_EPOCH, end_time=_EPOCH)
         return trace, []
@@ -468,13 +452,6 @@ def parse_claude_code(
                             tool_output, command_attrs.get("pr.create.provider"),
                             command_attrs.get("pr.create.repository")
                         ),
-                        "code.edit_evidence": call_edit_evidence(
-                            tool_name,
-                            tool_input,
-                            native_edit_results.get(tool_use_id),
-                            has_native=tool_use_id in native_edit_results,
-                            successful=tool_use_id in tool_results and not is_error,
-                        ),
                         "output.value": output_str[:2000],
                         # content-anchored identity. tool_use_id is
                         # Anthropic's own `toolu_…` id — stable across
@@ -504,41 +481,6 @@ def parse_claude_code(
                 )
                 all_spans.append(tool_span)
 
-    # Parent lines drive slash_commands/interrupts: those describe what the
-    # DEVELOPER typed, and a subagent's synthetic "user" turn is the
-    # parent's own tool call, not a developer action. Skills are different —
-    # a subagent invoking one is still work the developer's own dispatch
-    # caused, so those fold in from the sidechain lines too
-    # (`fold_subagent_skills`): otherwise a skill an orchestrator-style
-    # plugin dispatched to a subagent (rather than calling directly) would
-    # never appear in "skills used" at all.
-    #
-    # One shared `seen_skill_tool_ids` set across both calls: a subagent's own Skill call is echoed verbatim into BOTH the
-    # parent transcript (isSidechain: false) and its own file (isSidechain:
-    # true), sharing one tool_use id — two independent fresh sets would each
-    # count it once, and the fold below would then double it.
-    seen_skill_tool_ids: set[str] = set()
-    session_signals = extract_session_signals(main_lines, seen_skill_tool_ids)
-    if sidechain_lines:
-        session_signals = fold_subagent_skills(
-            session_signals,
-            extract_session_signals(sidechain_lines, seen_skill_tool_ids),
-        )
-    # Inline sidechain requests preceding a checkpoint are billing evidence.
-    # Appended child files remain after the parent's checkpoints: their order
-    # cannot establish which cumulative snapshot included those requests.
-    cost_summary = extract_cost_summary(
-        [
-            line
-            for line in lines
-            if line.get("isSidechain") is not True or line.get("type") == "assistant"
-        ],
-        request_expander=_expand_fallback_requests,
-    )
-
-    subagent_edits = _subagent_edit_calls(
-        trace_id, turns, main_lines, sidechain_lines, native_edit_results
-    )
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -563,9 +505,6 @@ def parse_claude_code(
             "harness.subagent_count": len(
                 {line["agentId"] for line in sidechain_lines if isinstance(line.get("agentId"), str) and line["agentId"]}
             ),
-            "harness.session_signals": json.dumps(session_signals),
-            **({"llm.cost_summary": cost_summary} if cost_summary is not None else {}),
-            **({"code.subagent_edit_calls": subagent_edits} if subagent_edits else {}),
             # raw transcript length as read (pre-normalization).
             "source.transcript_bytes": transcript_bytes,
         },

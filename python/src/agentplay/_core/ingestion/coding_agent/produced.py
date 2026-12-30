@@ -6,31 +6,12 @@ import ast
 import json
 import re
 import shlex
-from dataclasses import dataclass, field
 from hashlib import sha256
-
-from agentplay._core.ingestion.coding_agent.spans import SpanData
 
 _GH_PR = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
 _GL_MR = re.compile(
     r"https?://(gitlab[A-Za-z0-9_.-]*\.[a-z]+)/([A-Za-z0-9_./-]+)/-/merge_requests/(\d+)"
 )
-_SHELL_TOOLS = {"bash", "shell"}
-
-
-@dataclass(frozen=True, slots=True)
-class CreatedPR:
-    """A successful create invocation's single output URL and observed turn."""
-
-    provider: str
-    repo_name: str
-    number: int
-    url: str
-    source_event_id: str | None = field(default=None, compare=False)
-    command_sha256: str | None = field(default=None, compare=False)
-    created_in_turn: int | None = None
-
-
 def _command_value(value: object) -> str:
     """Unwrap native shell args or a single literal Codex Desktop tool call."""
     if isinstance(value, str):
@@ -59,11 +40,6 @@ def _command_value(value: object) -> str:
         return ""
     command = args.get("command") or args.get("cmd")
     return command if isinstance(command, str) else ""
-
-
-def command_text(span: SpanData) -> str:
-    """Read the recorded command without coercing arbitrary structured input."""
-    return _command_value(span.input_value)
 
 
 def _ordinary_body_path(value: str) -> bool:
@@ -273,11 +249,6 @@ def _create_invocation(command: str) -> tuple[str, list[str], dict[str, str]] | 
     if tokens[:3] == ["glab", "mr", "create"]:
         return "gitlab", tokens, environment
     return None
-
-
-def _create_provider(command: str) -> str | None:
-    invocation = _create_invocation(command)
-    return invocation[0] if invocation else None
 
 
 def _requested_github_repository(tokens: list[str], environment: dict[str, str]) -> str | None:
@@ -507,64 +478,3 @@ def _structured_creation_url(output: object, repository: str) -> str:
         return url
     except (ValueError, TypeError, KeyError, RecursionError):
         return ""
-
-
-def extract_created_prs(spans: list[SpanData]) -> list[CreatedPR]:
-    """Return only successful direct creates with one unambiguous output URL."""
-    turns = {}
-    for span in spans:
-        match = re.fullmatch(r"Turn (\d+)", span.name)
-        if match:
-            turns[span.span_id] = int(match[1])
-    seen: set[str] = set()
-    result = []
-    for span in spans:
-        if span.status_code != "OK":
-            continue
-        structured = span.attributes.get("pr.create.repository")
-        if (span.tool_name or "").lower() not in _SHELL_TOOLS and not (
-            structured and is_pr_creation_tool(span.tool_name or "")
-        ):
-            continue
-        command = command_text(span)
-        provider = span.attributes.get("pr.create.provider") or _create_provider(command)
-        if provider not in {"github", "gitlab"}:
-            continue
-        output = span.attributes.get("pr.create.output_url", span.output_value)
-        match = _creation_match(output, provider)
-        if match is None:
-            continue
-        if provider == "github":
-            repo, number = match.groups()
-            url = f"https://github.com/{repo}/pull/{number}"
-        else:
-            host, repo, number = match.groups()
-            url = f"https://{host}/{repo}/-/merge_requests/{number}"
-        requested = span.attributes.get("pr.create.requested_repository")
-        if requested is None and provider == "github":
-            invocation = _create_invocation(command)
-            requested = (
-                _requested_github_repository(invocation[1], invocation[2]) if invocation else None
-            )
-        if requested is not None and (not requested or requested.lower() != repo.lower()):
-            continue
-        if url in seen or int(number) <= 0:
-            continue
-        seen.add(url)
-        digest = span.attributes.get("pr.create.command_sha256")
-        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-            # Only the parser saw the complete source command. An unmarked
-            # historical span may contain a valid-looking truncated prefix.
-            digest = None
-        result.append(
-            CreatedPR(
-                provider=provider,
-                repo_name=repo,
-                number=int(number),
-                url=url,
-                source_event_id=span.span_id,
-                command_sha256=digest,
-                created_in_turn=turns.get(span.parent_id),
-            )
-        )
-    return result

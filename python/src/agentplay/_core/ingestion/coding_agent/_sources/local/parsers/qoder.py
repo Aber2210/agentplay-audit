@@ -26,7 +26,6 @@ the INDEXER for cwd/project attribution; the transcript itself carries no cwd.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -193,11 +192,6 @@ def parse_qoder(
 
     _close_turn()
 
-    session_signals = {
-        "slash_commands": [],
-        "skills_used": [],
-        "interrupts": {"total": 0, "during_tool_use": 0},
-    }
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -213,7 +207,6 @@ def parse_qoder(
             "session.id": trace_id,
             "project.name": project_name or "",
             "harness.agent_session_id": trace_id.rsplit(":", 1)[-1],
-            "harness.session_signals": json.dumps(session_signals),
         },
     )
     all_spans.insert(0, root_span)

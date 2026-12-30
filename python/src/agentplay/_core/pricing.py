@@ -536,35 +536,5 @@ __all__ = [
     "VARIANT_TOKENS",
     "canonicalize_family_order",
     "normalize_model_key",
-    "response_speed_multiplier",
     "strip_variant_suffix",
 ]
-
-
-def response_speed_multiplier(model: str, speed: str | None) -> float | None:
-    """Price observed response speed; unsupported premium evidence stays unknown.
-
-    Anthropic fast-mode rates verified 2026-09-11: Opus 5/4.8 use $10/$50
-    versus $5/$25, with the same multiplier on cache rates. Do not infer this
-    from a requested mode: fallback responses explicitly report standard.
-    https://platform.claude.com/docs/en/build-with-claude/fast-mode
-    Opus 5.5 fast mode verified 2026-09-28: $8/$40 versus $4/$20 (also 2x),
-    https://platform.claude.com/docs/en/about-claude/pricing
-    """
-    if speed in (None, "", "standard"):
-        return 1.0
-    key = normalize_model_key(model)
-    for prefix in ("anthropic/", "us.anthropic.", "global.anthropic."):
-        key = key.removeprefix(prefix)
-    key = re.sub(r"-v\d+:\d+$", "", key)
-    key = key.replace("opus-4.8", "opus-4-8").replace("opus-5.5", "opus-5-5")
-    if speed == "fast" and key in {
-        "claude-opus-5-5",
-        "claude-opus-5",
-        "claude-opus-4-8",
-        "opus-5-5",
-        "opus-5",
-        "opus-4-8",
-    }:
-        return 2.0
-    return None

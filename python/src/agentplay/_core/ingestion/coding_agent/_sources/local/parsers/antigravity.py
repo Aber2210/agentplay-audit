@@ -228,11 +228,6 @@ def parse_antigravity(
 
     _close_turn()
 
-    session_signals = {
-        "slash_commands": [],
-        "skills_used": [],
-        "interrupts": {"total": 0, "during_tool_use": 0},
-    }
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -248,7 +243,6 @@ def parse_antigravity(
             "session.id": trace_id,
             "project.name": project_name or "",
             "harness.agent_session_id": trace_id.rsplit(":", 1)[-1],
-            "harness.session_signals": json.dumps(session_signals),
             "session.antigravity.step_count": len(steps),
         },
     )
@@ -291,7 +285,6 @@ def _build_tool_span(trace_id, turn_id, call, step, start, end, seq: int = 0) ->
         end_time=end,
         # A call with no execution step never ran: UNSET, not OK.
         status_code="ERROR" if is_error else "OK" if step else "UNSET",
-        edit_successful=not is_error and bool(step),
         args_for_path=args,
     )
 

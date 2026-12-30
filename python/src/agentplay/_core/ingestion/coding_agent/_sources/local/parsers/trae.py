@@ -166,11 +166,6 @@ def parse_trae(
 
     _close_turn()
 
-    session_signals = {
-        "slash_commands": [],
-        "skills_used": [],
-        "interrupts": {"total": 0, "during_tool_use": 0},
-    }
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -186,7 +181,6 @@ def parse_trae(
             "session.id": trace_id,
             "project.name": project_name or "",
             "harness.agent_session_id": str(header.get("id") or ""),
-            "harness.session_signals": json.dumps(session_signals),
             "session.trae.title": str(header.get("title") or ""),
         },
     )
@@ -225,7 +219,6 @@ def _build_tool_span(trace_id, turn_id, payload, start, event, seq: int = 0):
         start_time=start,
         end_time=start,
         status_code="OK" if done else "UNSET",
-        edit_successful=done,
         args_for_path=args,
     )
 

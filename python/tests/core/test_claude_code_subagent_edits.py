@@ -1,10 +1,8 @@
-"""Claude Code subagent edits reach code-authorship replay without becoming tool calls.
+"""Claude Code sidechain lines never become extra parent tool spans.
 
-Subagent (Agent/Workflow tool) traffic is folded into the parent transcript as
-``isSidechain: true`` lines. Its edits ship on the root span's
-``code.subagent_edit_calls`` (the envelope's separate ``subagent_edit_calls``
-array), never as tool spans, so every span-derived tool metric stays
-parent-only. Fixtures mirror real transcript shapes with synthetic content.
+Subagent (Agent/Workflow tool) traffic folded into the parent transcript as
+``isSidechain: true`` lines contributes billing/time context, never extra
+parent tool spans. Fixtures mirror real transcript shapes with synthetic content.
 """
 
 from __future__ import annotations
@@ -14,7 +12,6 @@ import json
 from agentplay._core.ingestion.coding_agent._sources.local.parsers.claude_code import (
     parse_claude_code,
 )
-from agentplay._core.ingestion.coding_agent.metrics import session_tool_distribution
 
 
 def _line(kind: str, at: str, content: list | str, **extra) -> dict:
@@ -119,55 +116,14 @@ def _tool_spans(spans) -> list[tuple]:
     ]
 
 
-def test_subagent_edits_ship_for_replay_without_changing_tool_spans():
+def test_sidechain_edits_never_become_parent_tool_spans_or_dead_attrs():
     parent_only = _parse(_parent())
     folded = _parse(_parent() + _subagent())
 
-    # Every span-derived tool metric reads `tool.name` spans: unchanged.
     assert _tool_spans(folded) == _tool_spans(parent_only)
-    assert session_tool_distribution(folded) == {"Agent": 1, "Edit": 1}
-    assert "code.subagent_edit_calls" not in parent_only[0].attributes
-
-    calls = folded[0].attributes["code.subagent_edit_calls"]
-    assert [c["native_call_id"] for c in calls] == ["toolu_sub_edit", "toolu_sub_write"]
-    assert {c["subagent_id"] for c in calls} == {"a1"}
-    assert {c["turn_id"] for c in calls} == {"t:turn:1"}
-    assert [[e["operation"] for e in c["edit_evidence"]["edits"]] for c in calls] == [
-        ["replace"],
-        ["write"],
-    ]
-    assert all(c["edit_evidence"]["status"] == "captured" for c in calls)
-    assert all(json.loads(c["input_value"])["file_path"] for c in calls)
-
-
-def test_subagent_edits_keep_their_real_completion_order_around_parent_edits():
-    folded = _parse(_parent() + _subagent())
-    parent_edit = next(s for s in folded if s.attributes.get("tool.name") == "Edit")
-    events = sorted(
-        [(parent_edit.end_time.isoformat(), "parent")]
-        + [
-            (c["completed_at"], c["native_call_id"])
-            for c in folded[0].attributes["code.subagent_edit_calls"]
-        ]
-    )
-    # The background subagent's first edit finished before the parent's edit
-    # and its second after it; its spawning call had returned at :02.
-    assert [name for _, name in events] == ["toolu_sub_edit", "parent", "toolu_sub_write"]
-
-
-def test_echoed_call_whose_result_is_only_in_the_sidechain_still_ships():
-    edit_args, edit_native = _edit("/repo/echo.py")
-    side = {"isSidechain": True, "agentId": "a1"}
-    folded = _parse(
-        _parent()
-        + _subagent()
-        + [
-            # The call is echoed into the parent, its result is not.
-            _line("assistant", "30", _use("toolu_echoed", "Edit", edit_args)),
-            _line("assistant", "30", _use("toolu_echoed", "Edit", edit_args), **side),
-            _line("user", "31", _result("toolu_echoed"), toolUseResult=edit_native, **side),
-        ]
-    )
-    calls = folded[0].attributes["code.subagent_edit_calls"]
-    (echoed,) = (c for c in calls if c["native_call_id"] == "toolu_echoed")
-    assert echoed["edit_evidence"]["status"] == "captured"
+    root = next(s for s in folded if s.parent_id is None)
+    assert "code.subagent_edit_calls" not in root.attributes
+    for span in folded:
+        assert "code.edit_evidence" not in span.attributes
+        assert "harness.session_signals" not in span.attributes
+        assert "llm.cost_summary" not in span.attributes

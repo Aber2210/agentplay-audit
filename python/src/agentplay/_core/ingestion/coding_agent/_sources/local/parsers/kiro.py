@@ -122,8 +122,6 @@ def parse_kiro(
     turn_num = 0
     turn: SpanData | None = None
     turn_output_parts: list[str] = []
-    interrupts_total = 0
-    interrupts_during_tool = 0
     total_credits = 0.0
     seen_unrecognised: set[tuple[str, str]] = set()
 
@@ -196,12 +194,6 @@ def parse_kiro(
             continue
 
         if ptype == "turn_end":
-            if payload.get("stopReason") == "cancelled":
-                interrupts_total += 1
-                # A cancel with tool calls still awaiting results is an
-                # interrupt DURING tool use, counted separately.
-                if pending_calls:
-                    interrupts_during_tool += 1
             if turn is not None:
                 turn.end_time = ts
             continue
@@ -279,14 +271,6 @@ def parse_kiro(
             all_spans.append(tool_span)
     _close_turn()
 
-    session_signals = {
-        # Kiro has no slash commands or skills; the keys stay present so
-        # readers see "none used", not "unknown".
-        "slash_commands": [],
-        "skills_used": [],
-        "interrupts": {"total": interrupts_total, "during_tool_use": interrupts_during_tool},
-    }
-
     root_span = SpanData(
         span_id=root_id,
         trace_id=trace_id,
@@ -304,10 +288,9 @@ def parse_kiro(
             "session.id": trace_id,
             "project.name": project_name or "",
             "harness.agent_session_id": str(header.get("id") or ""),
-            "harness.session_signals": json.dumps(session_signals),
-            # Kiro's billing unit. Carried so a future credit->USD rate can use
-            # it; no consumer reads this yet, and session.cost_usd is
-            # deliberately NOT stamped (we don't know the dollar value).
+            # Debug/observability span attributes (map builder does not read
+            # them). session.cost_usd is deliberately NOT stamped because we
+            # don't know Kiro's dollar value for these credits.
             "session.kiro.total_credits": total_credits,
             "session.kiro.agent_mode": str(header.get("agentMode") or ""),
             "session.kiro.autopilot": bool(header.get("autopilot")),
@@ -336,10 +319,9 @@ def _build_tool_span(
     """One tool_call/tool_result pair -> a tool span.
 
     Tool names are aliased to the canonical vocabulary via `_TOOL_ALIASES`
-    (unknown names pass through). Args are normalized so the shared
-    `file_paths.py` extractor — which only matches a `file_path` key — finds
-    Kiro's touched file, same approach `cursor_store.py` takes for its
-    `path`/`paths` keys.
+    (unknown names pass through). Args are normalized so the builder's
+    `json.loads` of `input.value` sees a `file_path` key for Kiro's touched
+    file, same approach `cursor_store.py` takes for its `path`/`paths` keys.
 
     A call is an ERROR when Kiro marked the call `status: "failed"` or the
     result reported `success: false`.
@@ -375,7 +357,6 @@ def _build_tool_span(
         start_time=start,
         end_time=end,
         status_code="ERROR" if is_error else "OK" if succeeded else "UNSET",
-        edit_successful=succeeded and not is_error,
     )
 
 

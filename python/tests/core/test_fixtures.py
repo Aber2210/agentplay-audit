@@ -66,9 +66,16 @@ def test_zed_fixture_parses():
 
 def test_workbuddy_fixture_yields_a_title():
     """The harness envelope must not swallow the `<user_query>` prompt."""
-    from agentplay.discover import _first_workbuddy_prompt
+    from agentplay.discover import Candidate, local_titles
 
-    title = _first_workbuddy_prompt(str(FIXTURES / "workbuddy/session.jsonl"))
+    path = FIXTURES / "workbuddy/session.jsonl"
+    c = Candidate(
+        session_id="local:workbuddy:fixture",
+        agent="workbuddy",
+        path=str(path),
+        mtime=path.stat().st_mtime,
+    )
+    title, _tasks = local_titles(c, source=None)
     assert title == "修改地图"
 
 

@@ -431,18 +431,6 @@ def _clean_title(text: str, limit: int = _TITLE_MAX) -> str | None:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _first_workbuddy_prompt(path: str) -> str | None:
-    """The first real prompt in a WorkBuddy transcript, read from the raw record.
-
-    The first user record is the harness's own preamble (identity, project
-    layout, memory). It is long enough that a turn's 2000-char `input.value`
-    cuts off the `<user_query>` block that follows, so the span attribute can
-    never yield a title for those sessions — the raw message can.
-    """
-    titles = _workbuddy_turn_titles(path)
-    return next((t for t in titles if t), None) if titles else None
-
-
 def _workbuddy_turn_titles(path: str, limit: int = _TASK_TITLE_MAX) -> list[str | None] | None:
     """One label per user record, in order, read from the raw transcript.
 
@@ -553,7 +541,9 @@ def _title_from_spans(c: Candidate, source: Any | None) -> str | None:
 
 
 def local_title(c: Candidate, source: Any | None = None) -> str | None:
-    """A human title for the local session list: Claude Code's own ``ai-title`` /
+    """Convenience wrapper (not used by agentplay's internal pipeline).
+
+    A human title for the local session list: Claude Code's own ``ai-title`` /
     ``summary`` record when present, else the first real user prompt.
 
     Titles live only in the local index on this machine. They are never written
@@ -563,7 +553,9 @@ def local_title(c: Candidate, source: Any | None = None) -> str | None:
 
 
 def local_task_titles(c: Candidate, source: Any | None = None) -> list[str | None] | None:
-    """One short label per user turn, for the task list, in turn order.
+    """Convenience wrapper (not used by agentplay's internal pipeline).
+
+    One short label per user turn, for the task list, in turn order.
 
     The list is positional: a task is labelled by its ``firstTurn``, which counts
     the ``user`` events the builder emitted. So this walks records with the

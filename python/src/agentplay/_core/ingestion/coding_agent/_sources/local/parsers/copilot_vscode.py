@@ -82,8 +82,7 @@ NOT swallowed into a tool span.
 ``renderedUserMessage``, ``renderedGlobalContext``, ``result.details``'
 free text, and every tool call/result's own content are read here to run the
 same extractors every other parser runs over its transcript text
-(commit/PR/ticket detection via ``produced.py``, edit evidence via
-``code_authorship.py``) -- exactly like Claude Code, Codex, Cursor and
+(commit/PR/ticket detection via ``produced.py``) -- like Claude Code, Codex, Cursor and
 opencode transcripts, which also carry real prompt/tool text into
 ``SpanData.attributes`` internally. NONE of that text is unique to this
 parser's output.
@@ -323,7 +322,6 @@ def _tool_span(
         start_time=turn_start,
         end_time=turn_end,
         status_code="OK" if has_result else "UNSET",
-        edit_successful=has_result,
         span_kind="TOOL",
         extra_attributes={**command_attrs, **output_attrs},
     )

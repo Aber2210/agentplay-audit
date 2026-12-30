@@ -1,6 +1,8 @@
 """Cohort regressions: literal wrappers, process completion and shell bodies."""
 
 import json
+import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,7 +10,7 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers.codex import 
 from agentplay._core.ingestion.coding_agent.native_operations import literal_operations
 from agentplay._core.ingestion.coding_agent.produced import (
     creation_command_attributes,
-    extract_created_prs,
+    is_pr_creation_tool,
 )
 
 
@@ -81,6 +83,47 @@ def test_noncausal_shell_shapes(command):
     assert "pr.create.provider" not in creation_command_attributes(command)
 
 
+def _created_from_spans(spans):
+    """Derive confirmed PR creations from live parser-stamped span attributes.
+
+    Reads the live parser-stamped `pr.create.provider` / `pr.create.output_url` /
+    `pr.create.requested_repository` attributes plus `is_pr_creation_tool`
+    (the live tool vocabulary), with no duplicate parsing.
+    """
+    out = []
+    seen = set()
+    for s in spans:
+        if s.status_code != "OK":
+            continue
+        tool = str(s.attributes.get("tool.name") or "")
+        if tool.lower() not in ("bash", "shell") and not is_pr_creation_tool(tool):
+            continue
+        provider = s.attributes.get("pr.create.provider")
+        url = s.attributes.get("pr.create.output_url")
+        if not provider or not url or url in seen:
+            continue
+        m = re.fullmatch(r"https?://[^/]+/(.+)/(?:pull|merge_requests)/(\d+)", url) if provider in ("github", "gitlab") else None
+        if m is None:
+            continue
+        repo, num = m.group(1), int(m.group(2))
+        if num <= 0:
+            continue
+        requested = s.attributes.get("pr.create.requested_repository")
+        if requested is not None and (not requested or requested.lower() != repo.lower()):
+            continue
+        seen.add(url)
+        out.append(
+            SimpleNamespace(
+                number=num,
+                repo_name=repo,
+                url=url,
+                source_event_id=s.span_id,
+                command_sha256=s.attributes.get("pr.create.command_sha256"),
+            )
+        )
+    return out
+
+
 def _parse(exit_code=0, chars="", launch_output="", final_output=None, host_error=False):
     url = "https://github.com/acme/repo/pull/7"
     rows = [
@@ -139,7 +182,7 @@ def _parse(exit_code=0, chars="", launch_output="", final_output=None, host_erro
     _, spans = parse_codex(
         data="\n".join(json.dumps(r) for r in rows).encode(), trace_id="local:codex:native"
     )
-    return extract_created_prs(spans)
+    return _created_from_spans(spans)
 
 
 def test_async_completion_keeps_launch_identity():
@@ -240,7 +283,7 @@ def test_failed_literal_patch_never_captures_edits(result):
     )
     operation = next(span for span in spans if span.span_id.endswith(":op:0"))
     assert operation.status_code == "ERROR"
-    assert operation.attributes["code.edit_evidence"]["edits"] == []
+    assert "code.edit_evidence" not in operation.attributes
 
 
 def test_nested_arguments_do_not_abort_codex_transcript():
@@ -252,7 +295,7 @@ def test_nested_arguments_do_not_abort_codex_transcript():
     ]
     _, spans = parse_codex("\n".join(json.dumps(row) for row in rows).encode(), trace_id="native")
     assert any(span.span_id.endswith(":tool:nested") for span in spans)
-    assert extract_created_prs(spans) == []
+    assert _created_from_spans(spans) == []
 
 
 _PATCH = "*** Begin Patch\n*** Update File: /repo/app.py\n@@\n-old\n+new\n*** End Patch"
@@ -294,7 +337,7 @@ def test_codex_bound_literal_shapes_that_prove_nothing(code):
     assert literal_operations(code.replace("PATCH", json.dumps(_PATCH))) == []
 
 
-def test_codex_bound_patch_captures_edit_evidence():
+def test_codex_bound_patch_emits_edit_operation():
     code = "const patch = " + json.dumps(_PATCH) + "; text(await tools.apply_patch(patch));"
     records = [
         {"type": "session_meta", "payload": {"id": "native", "cwd": "/repo"}},
@@ -332,6 +375,7 @@ def test_codex_bound_patch_captures_edit_evidence():
     )
     operation = next(span for span in spans if span.span_id.endswith(":op:0"))
     assert operation.attributes["provenance.capture"] == "literal_operation"
-    evidence = operation.attributes["code.edit_evidence"]
-    assert evidence["status"] == "captured"
-    assert [(e["path"], e["operation"]) for e in evidence["edits"]] == [("/repo/app.py", "replace")]
+    assert operation.name == "Edit"
+    assert operation.status_code == "OK"
+    assert operation.attributes["input.value"] == _PATCH
+    assert "code.edit_evidence" not in operation.attributes
