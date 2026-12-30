@@ -88,9 +88,12 @@ def test_codex_apply_patch_map_files_intact_without_dead_line_stamp():
     assert "code.edit_evidence" not in tool.attributes
 
     doc = builder.build_map_from_spans(spans, session_id="local:codex:p", agent_tool="codex", resolver=_RepoResolver())
-    assert doc["totals"]["filesTouched"] >= 1, doc["files"]
-    # Full multi-file patch body is preserved in `patch` for the builder's patch parser.
-    assert inp["patch"].count("File:") == 2
+    assert doc["totals"]["filesTouched"] == 2, doc["files"]
+    assert doc["totals"]["filesCreated"] == 1, doc["totals"]
+    files = {f["path"]: f for f in doc["files"]}
+    assert set(files) == {"src/a.py", "src/new_file.py"}, files
+    assert files["src/a.py"]["op"] == "modify"
+    assert files["src/new_file.py"]["op"] == "create"
 
 
 def test_edit_success_and_failure_map_events_without_edit_evidence():

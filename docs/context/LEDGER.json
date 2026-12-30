@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T02:35:00+08:00",
+  "updated_at": "2026-12-31T02:40:56+08:00",
   "stage": "T11-python-deadcode-shells",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "执行 T11-B2：多文件 apply_patch 修复与金标更新、T2A-25 公共接口与 home 表驱动、B2/T2B-13 卫生门禁",
+  "next_action": "执行 T11-B2b：T2A-25 公共 DTO/表驱动、B2/RUF100 noqa 与 type: ignore 清理、T2B-13 check_clean 跨平台 home 正则",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T02:35:00+08:00",
+    "reviewed_at": "2026-12-31T02:40:56+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-015"
+    "last_checkpoint": "CP-016"
   },
   "tasks": [
     {
@@ -190,8 +190,8 @@
       "priority": "P2",
       "status": "in_progress",
       "title": "Python 死代码/死属性生产者与冗余壳清理（死模块与零读取 span 属性、18 个死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 13 home 名单收敛、public refs 接口）",
-      "notes": "T11-B1 已落地并全量通过（1110 passed, 1 skipped，ruff 全绿，14/14 contentHash 金标 100% 不变）：(1) 移除 source.py 每次解析全文件 _branch_metadata 重扫与只增不清理的 _branch_history、git.branch/git.branches 零读取属性写入、harness.repo_name/harness.claude_cloud_session_ids 写入，以及 _parse_spans 内无消费者的 .metadata.json 读取+sha256 重校验重试负担（保留 discover_sessions 的可选 sidecar mtime 更新并同步注释为真实语义）；(2) 清理 _FileRef.branch 只写 slot/形参及 source.py 两处 branch= 传参、_head_scan.py 的 _branch_metadata/_branch_from_cc_head/_branch_from_copilot_head 死函数（测试相应保留 cwd 晚记录窗口断言并移除 branch 断言）；(3) C5 discover.local_titles 非 WorkBuddy 分支合并为单趟 span 循环、单次 get_spans_by_session 调用（精确保留 title 用 _TITLE_MAX=90、tasks 对 truthy raw input 保留 None 占位、空 input 不占位的旧语义），_title_from_spans 仅留 WorkBuddy 回退调用；(4) T2A-19 _with_claude_code_subagents 改用 16 字节 blake2b 摘要集合做跨文件去重 + 单 bytearray 累积替代 parts/seen 原始行字节全集，逐字节与旧实现等价测试覆盖（含同文件内重复行保留、跨文件去重、无尾换行、related_parents 顺序）；(5) T2A-23 materialize/_common 增加线程安全 _reset_warnings_for_tests() 供测试隔离使用（T12 autouse conftest 统一接入）。",
-      "next_action": "执行 T11-B2：(1) 独立修复 codex 多文件 apply_patch 漏文件（file_ops 解析非空 patch 头），审阅精确 diff 后更新对应 contentHash 金标与测试；(2) T2A-25 公共 SessionRef/iter_session_refs、workbuddy 公共 content_text、13-home 表驱动收敛；(3) B2 非启用 noqa 清理并启用 RUF100、清理 src/tests type: ignore、T2B-13 check_clean Windows/Linux 个人目录正则与测试"
+      "notes": "T11 的 codex 多文件 apply_patch 漏文件修复已独立提交（D-014）：根因是 codex _apply_patch_input 为已删除的死正则消费者 file_paths.py 生成重复 file_path 键的 JSON 包装，而 builder 用 json.loads（只保留最后一个 file_path），且 apply_patch 在 codex parser 中工具别名是 Edit，不命中 classify/file_ops 的 tool == 'apply_patch' 分支。修复在 _builder_rules.classify 与 file_ops 中统一识别含 '*** (Update|Add|Delete) File:' 头的 patch/input 文本并解析全部去重文件路径与 create/modify/delete/rename-to op（无补丁头时仍走原 file_path 回退，完全兼容）。精确 diff 审查确认 14 个金标中仅 synthetic:codex 按预期变化：targets 补回 src/a.py 与 src/new_file.py、new_file op 由错误 modify 修正为 create、filesTouched 2->3、filesCreated 0->1，t/seq/其余计数不变；金标已更新并加测固化。全量 pytest 1109 项通过（唯一失败即待更新的该金标本身，更新后定向 6/6 通过）。",
+      "next_action": "执行 T11-B2b 结构与卫生收尾：(1) T2A-25 公共 SessionRef/LocalSource.iter_session_refs、workbuddy 公共 content_text、13-home 表驱动消除 9 处平行名单；(2) B2 清理非启用 noqa 并把 RUF100 加入 pyproject select 永久护栏，删除残留 type: ignore；(3) T2B-13 scripts/check_clean.py 补 Windows C:\\Users 与 Linux /home 个人目录正则与测试并全仓 --strict 验证"
     },
     {
       "id": "T12",
@@ -484,6 +484,16 @@
       "at": "2026-12-31T02:34:59+08:00",
       "command": "cd python && ./.venv/Scripts/python.exe -m pytest tests/test_map_contenthash_baseline.py -q",
       "result": "2 passed：14/14 map contentHash 不变"
+    },
+    {
+      "at": "2026-12-31T02:40:56+08:00",
+      "command": "全量 pytest（更新金标前同一产品代码状态）",
+      "result": "1109 passed, 1 failed (唯一失败为旧 synthetic:codex 金标值) -> 更新后 tests/test_map_contenthash_baseline.py + test_remediation_deadcode_cleanup.py 6 passed"
+    },
+    {
+      "at": "2026-12-31T02:40:56+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
     }
   ],
   "checkpoints": [
@@ -630,6 +640,15 @@
       "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：T11-B1 延续纯清理零 map 变化原则，14/14 contentHash 金标与全量 1110 测试均绿。T2A-19 测试编写中再次体会到“参考实现逐字节对照（got == legacy）比手写零散计数断言更可靠”——手写 count 断言因排序首文件不同误判而失败，参考实现断言一次通过并证明了同文件内重复行保留语义的精确性。patch 模板字符串一律用 r''' 防止 b\"\\n\" 被预解析换行（已在 T11-B1 提前规避）。下一步 T11-B2 处理唯一的 map 行为修复（codex 多文件补丁漏文件），会先用精确 JSON diff 审查新增文件确实只是被漏掉的 src/a.py 再更新金标，保持审阅透明可回溯。",
       "git_head": "2d473861bc77e645d753edaf433161dda248dbb3",
       "next_action": "执行 T11-B2：多文件 apply_patch 修复与金标更新、T2A-25 公共接口与 home 表驱动、B2/T2B-13 卫生门禁"
+    },
+    {
+      "id": "CP-016",
+      "at": "2026-12-31T02:40:56+08:00",
+      "stage": "T11-python-deadcode-shells",
+      "title": "T11 fix: multi-file apply_patch maps all header files with correct ops",
+      "strategy_review": "策略回顾：多文件 apply_patch 修复严格按“行为修复独立于死代码删除”执行——先精确 diff 审查每个 map 字段变化（files/targets/totals 全部可解释，无意外副作用），再改单条金标，随后全量 pytest 证明其余 1109 项零回归。这个分离策略避免了把行为修复偷偷混进“contentHash 不变”声明，保证了 D-007 安全网的可信度。剩余 T11 工作已全部写入 next_action（T2A-25、B2/RUF100、T2B-13），即使上下文压缩也能无缝从磁盘恢复继续。",
+      "git_head": "2810e63ecd70c50548263beca45f8da599568a24",
+      "next_action": "执行 T11-B2b：T2A-25 公共 DTO/表驱动、B2/RUF100 noqa 与 type: ignore 清理、T2B-13 check_clean 跨平台 home 正则"
     }
   ]
 }

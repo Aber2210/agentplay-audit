@@ -365,12 +365,22 @@ def classify(
         p = p if isinstance(p, str) else ""
         return "read", [_abs(p)] if p else [], "read", None
     if tool in EDIT_TOOLS:
+        patch = inp.get("input") or inp.get("patch") or ""
+        # Some producers alias apply_patch to `Edit` and prefix `file_path` in a JSON
+        # wrapper: a patch body with file headers still names every touched file.
+        has_patch_headers = isinstance(patch, str) and bool(
+            re.search(r"^\*\*\* (?:Update|Add|Delete) File: .+$", patch, re.M)
+        )
+        if isinstance(patch, str) and patch and (tool == "apply_patch" or has_patch_headers):
+            paths = list(
+                dict.fromkeys(
+                    x.strip() for x in re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch, re.M) if x.strip()
+                )
+            )
+            if paths:
+                return "edit", [_abs(x) for x in paths][:8], "edit", None
         p = inp.get("file_path") or inp.get("notebook_path") or ""
         p = p if isinstance(p, str) else ""
-        if tool == "apply_patch" and not p:
-            patch = inp.get("input") or inp.get("patch") or ""
-            paths = re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", str(patch), re.M)
-            return "edit", [_abs(x.strip()) for x in paths][:8], "edit", None
         return "edit", [_abs(p)] if p else [], "edit", None
     if tool in SEARCH_TOOLS:
         p = inp.get("path") or ""
@@ -703,8 +713,11 @@ def file_ops(tool: str, inp: dict[str, Any], cwd: str | None) -> dict[str, str]:
         return os.path.normpath(p if _isabs(p) or not cwd else os.path.join(cwd, p))
 
     ops: dict[str, str] = {}
-    if tool == "apply_patch":
-        patch = str(inp.get("input") or inp.get("patch") or "")
+    patch = inp.get("input") or inp.get("patch") or ""
+    if tool == "apply_patch" or (
+        isinstance(patch, str) and re.search(r"^\*\*\* (?:Update|Add|Delete) File: .+$", patch, re.M)
+    ):
+        patch = str(patch)
         for kind, path in re.findall(r"^\*\*\* (Add|Delete|Update) File: (.+)$", patch, re.M):
             ops[_abs(path.strip())] = {"Add": "create", "Delete": "delete", "Update": "modify"}[
                 kind

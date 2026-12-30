@@ -40,7 +40,7 @@ EXPECTED_HASHES: dict[str, str] = {'fixture:antigravity': '9fdd76b19ce02ba1d8438
  'fixture:zed': 'ef470293fe2e8ea904b2f6bc8cf156ad2232ac98e7569fd2b15e274f7e5cf1d3',
  'synthetic:claude_direct': '1c39ba111fe908869b7d3d2b6576bbb689ce15afefea249d192895e28bd27a92',
  'synthetic:claude_spans': 'ef3fa6f89c6f7609266a08f086dad619e9956b4ceed1c7a16bcf22d2568a3886',
- 'synthetic:codex': 'c269606697b366f74befdea060bb336b5d97e4e222b8ab4b3a96b36124ced75f',
+ 'synthetic:codex': 'd78e171f1892090e4000ac324022de5a6239b00dd01fd008a13bd61a2ca53ae8',
  'synthetic:copilot': 'b45976a818f3ee74d1493a1eefaba962ac354368f4404caca71f1c05b8a209a7',
  'synthetic:cursor_agent_transcript': 'b78550647ee406108f9b7802da66d868fa00d920f618f672e7a6b1f4037e72c0',
  'synthetic:cursor_store': '4d352e95d85e501034733824f3b28abdeeebb503df1e64daf5496deb7f6c555a',
