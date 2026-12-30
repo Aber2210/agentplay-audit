@@ -80,6 +80,8 @@ class _Turn(NamedTuple):
     turn: int
     line: int  # 0-based line index in the transcript
     images: tuple[_Image, ...]
+    uid: str | None = None
+    stamp: str | None = None
 
 
 def _sniff(data: bytes) -> str | None:
@@ -160,7 +162,9 @@ def _scan(path: str, mtime_ns: int, size: int) -> tuple[_Turn, ...]:
                     available=source is not None and _matches_media_type(source),
                 )
             )
-        turns.append(_Turn(turn=n, line=line_no, images=tuple(images)))
+        uid = rec.get("uuid") if isinstance(rec.get("uuid"), str) else None
+        stamp = rec.get("timestamp") if isinstance(rec.get("timestamp"), str) else None
+        turns.append(_Turn(turn=n, line=line_no, images=tuple(images), uid=uid, stamp=stamp))
     return tuple(turns)
 
 
@@ -224,7 +228,13 @@ def read_image(path: str, turn: int, index: int) -> tuple[str, bytes]:
     except ValueError:
         raise _not_found() from None
     # The file may have changed since the scan; trust nothing the cached line says.
-    if user_turn_text(rec) is None:
+    if not isinstance(rec, dict) or user_turn_text(rec) is None:
+        raise _not_found()
+    # Identity check: line number hits after compaction/rewrite must belong to the
+    # same record, never silently serve another prompt's image.
+    if entry.uid is not None and rec.get("uuid") != entry.uid:
+        raise _not_found()
+    if entry.stamp is not None and rec.get("timestamp") != entry.stamp:
         raise _not_found()
     blocks = _image_blocks(rec)
     if index >= len(blocks):

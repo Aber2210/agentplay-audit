@@ -24,6 +24,7 @@ the machine is an email the user typed into the signup card.
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import ipaddress
 import json
@@ -31,7 +32,9 @@ import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
+from collections import OrderedDict
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -249,6 +252,13 @@ class _Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def handle_error(self, request, client_address):  # noqa: ANN001, ANN201 - socketserver hook
+        exc = sys.exc_info()[1]
+        if isinstance(exc, ConnectionError):
+            # Browser refresh/navigation closes sockets mid-response; not a bug.
+            return
+        super().handle_error(request, client_address)
 
 
 def _transfer_codings(header: str | None) -> set[str]:
@@ -530,11 +540,14 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/"):
                 return self._error(404, "not_found", "Unknown endpoint.")
             return self._static(url.path)
-        except BrokenPipeError:
+        except ConnectionError:
             return None
         except Exception:  # noqa: BLE001 - never leak a traceback to the page
             logger.exception("unhandled error handling GET %s", url.path)
-            return self._error(500, "internal_error", "Something went wrong reading your local sessions.")
+            try:
+                return self._error(500, "internal_error", "Something went wrong reading your local sessions.")
+            except OSError:
+                return None
 
     def do_OPTIONS(self) -> None:  # noqa: N802 - http.server naming
         """CORS preflight for the viewer's documented cross-origin ?server= mode."""
@@ -595,11 +608,14 @@ class _Handler(BaseHTTPRequestHandler):
                 except (OSError, ValueError):
                     return self._error(502, "unreachable", "We couldn't reach Entelligence. Check your connection and try again.")
             return self._error(400, "invalid_input", "Unknown action.")
-        except BrokenPipeError:
+        except ConnectionError:
             return None
         except Exception:  # noqa: BLE001 - never leak a traceback to the page
             logger.exception("unhandled error handling POST %s", url.path)
-            return self._error(500, "internal_error", "Something went wrong saving that.")
+            try:
+                return self._error(500, "internal_error", "Something went wrong saving that.")
+            except OSError:
+                return None
 
     def _rows(self) -> list[dict[str, Any]]:
         with self.lock:
@@ -668,13 +684,60 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _map_doc(self, q: dict[str, list[str]]) -> None:
         sid = (q.get("id") or [""])[0]
-        doc = self.store.get(sid)
-        if doc is None:
+        row = self.store.index.get(sid)
+        if row is None:
             return self._error(404, "not_found", "We couldn't find that session.")
-        # Task labels are prompt text and never stored in the map; merge them for
-        # the local viewer only (do_GET's gate above already rejected other peers).
-        doc = _with_task_titles(doc, self.store.index.get(sid) or {})
-        self._json(doc)
+        mstamp = None
+        rkey = row.get("key")
+        if isinstance(rkey, str):
+            try:
+                mstat = (self.store.maps_dir / f"{rkey}.json").stat()
+                mstamp = (mstat.st_mtime_ns, mstat.st_size)
+            except OSError:
+                mstamp = None
+        tt = row.get("taskTitles")
+        ckey = (
+            sid, row.get("contentHash"), rkey, row.get("sessionTitle"),
+            tuple(tt) if isinstance(tt, list) else None, mstamp,
+        )
+        with self.lock:
+            cache = getattr(type(self), "_map_doc_cache", None)
+            cached = cache.get(ckey) if cache is not None else None
+            if cached is not None and cache is not None:
+                cache.move_to_end(ckey)
+        if cached is None:
+            doc = self.store.get(sid)
+            if doc is None:
+                return self._error(404, "not_found", "We couldn't find that session.")
+            # Task labels are prompt text and never stored in the map; merge them for
+            # the local viewer only (do_GET's gate above already rejected other peers).
+            doc = _with_task_titles(doc, row)
+            data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+            etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
+            with self.lock:
+                cache = getattr(type(self), "_map_doc_cache", None)
+                if cache is None:
+                    cache = type(self)._map_doc_cache = OrderedDict()
+                cache[ckey] = (etag, data)
+                while len(cache) > 32:
+                    cache.popitem(last=False)
+        else:
+            etag, data = cached
+        tags = {tag.strip() for tag in (self.headers.get("If-None-Match") or "").split(",")}
+        not_modified = etag in tags
+        self.send_response(304 if not_modified else 200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", "0" if not_modified else str(len(data)))
+        self.send_header("ETag", etag)
+        # Client caches still get no-store (sensitive local content); the bounded
+        # server-side memo above avoids repeat disk reads and serialization.
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self._send_cors_headers()
+        self.end_headers()
+        if not not_modified:
+            self.wfile.write(data)
 
     def _image_source(self, sid: str) -> str | None:
         """Transcript path for a session whose transcript extras may be read, else None after replying.
@@ -749,10 +812,12 @@ def serve(port: int = 7317, *, store: Store | None = None, host: str = "127.0.0.
     handler = type("Handler", (_Handler,), {"store": store or Store(), "static": viewer_root()})
     try:
         return _Server((host, port), handler)
-    except OSError:
-        if port == 0:
+    except OSError as exc:
+        # Only a genuinely busy port falls back to a free port; EACCES and other
+        # socket errors must surface to the caller instead of silently rebinding.
+        if port == 0 or getattr(exc, "errno", None) != errno.EADDRINUSE:
             raise
-        return _Server((host, 0), handler)  # port taken: pick a free one
+        return _Server((host, 0), handler)
 
 
 __all__ = ["serve", "viewer_root"]

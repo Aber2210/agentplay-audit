@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-30T23:31:10+08:00",
-  "stage": "T04-cli-server-boundaries",
+  "updated_at": "2026-12-30T23:44:05+08:00",
+  "stage": "T05-materialize-wal-atomic",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改",
+  "next_action": "实施 T05：读取 materialize 各子模块并修复 OpenCode WAL 读取、Trae stamp、mkstemp 原子写、composer toolCallId 唯一与流式写、_warned 治理，跑测试后 checkpoint + commit",
   "context_strategy": {
-    "reviewed_at": "2026-12-30T23:31:10+08:00",
+    "reviewed_at": "2026-12-30T23:44:05+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-005"
+    "last_checkpoint": "CP-006"
   },
   "tasks": [
     {
@@ -76,18 +76,23 @@
     {
       "id": "T04",
       "priority": "P1",
-      "status": "in_progress",
+      "status": "done",
       "title": "CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1）",
-      "notes": "开始 T04：cli.py / server.py / account.py / prompt_images.py 边界与导入导出簇",
-      "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改"
+      "notes": "已收口 cli.py / server.py / account.py / prompt_images.py 边界簇：--since 溢出与参数错误统一 exit 2 无 Traceback、--port 0-65535 校验、serve 仅 EADDRINUSE 回退、list 非数值护栏、import events 元素 kind/t 校验与 totals 缺项补 0 兼容 format.md additive 契约、截断 gzip EOFError 捕获、UTF-8 编码预检防 lone surrogate、save_index OSError 受保护、reindex 写失败 exit 1、account.send 总 deadline 小块读与 disconnect 先本地落盘、server ConnectionError 与 handle_error 静默断开、map-doc 服务端有界缓存(32)与 ETag/304 且保留 Cache-Control: no-store、prompt_images 复读校验 uuid/timestamp 与 dict 类型。",
+      "evidence": [
+        "修改 python/src/agentplay/{cli,server,account,prompt_images}.py；新增 python/tests/test_remediation_cli_server.py（23 个测试，含最小 totals map schema 校验、截断 gzip 后前序成功项落索引、lone surrogate 无孤儿、EADDRINUSE/EACCES 分支、account 慢滴流总超时、map-doc 缓存只读盘一次、uuid 改写拒绝 404）。"
+      ],
+      "verification": [
+        "python/.venv 内 ruff check src tests 全过；scripts/check_clean.py --strict 输出 clean；全量 pytest 1179 passed, 1 skipped（123.39s）。"
+      ]
     },
     {
       "id": "T05",
       "priority": "P1",
-      "status": "pending",
+      "status": "in_progress",
       "title": "materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理）",
-      "notes": "对应 T2A-01、T2A-02、T2A-20 + code-audit L1:3ce1d8:97c749、L1:1cfa52:c51990、T2A-18、T2A-23",
-      "next_action": "T04 完成后修改 materialize/_common.py 与各 DB materializer，跑 test_materialize_* 与并发写测试"
+      "notes": "开始 T05：materialize WAL 读取与并发原子写簇（T2A-01、T2A-02、T2A-18、T2A-20、T2A-23、L1:3ce1d8:97c749、L1:1cfa52:c51990）。",
+      "next_action": "读取 materialize/_common.py、_opencode.py、_trae.py、_cursor_composer.py、_cursor_store.py、_kiro.py 与 test_materialize_* 契约，写测试并实施修复"
     },
     {
       "id": "T06",
@@ -220,6 +225,18 @@
       "at": "2026-12-30T23:31:10+08:00",
       "decision": "索引三方合并按字段级比对 base 行处理增改删，并用 _scan_only 标记孤儿扫描产生的行壳只补缺不覆盖，reindex 显式 merge=False 在锁内原子替换。",
       "rationale": "dict 展开会丢掉 pop 键删除导致 builtWith 无法清除；区分行壳与显式写入同时解决行壳覆盖完整行与漏掉真实 put 两种方向竞态。"
+    },
+    {
+      "id": "D-005",
+      "at": "2026-12-30T23:43:48+08:00",
+      "decision": "map-doc 服务端缓存同时保留 Cache-Control: no-store 响应头，并提供可选 ETag/304 与有界 32 项服务端缓存；import totals 子键缺失或 null 补 0 以满足 format.md:229 additive 契约，present 非数值仍拒绝",
+      "rationale": "既有 test_local_tool.py 断言 no-store 不可破坏；format.md:229 与 JSON Schema 允许 totals 仅作为对象存在，builder.summary 需要 8 个数值键故导入前补齐 0"
+    },
+    {
+      "id": "D-005",
+      "at": "2026-12-30T23:44:04+08:00",
+      "decision": "map-doc 服务端缓存同时保留 Cache-Control: no-store 响应头，并提供可选 ETag/304 与有界 32 项服务端缓存；import totals 子键缺失或 null 补 0 以满足 format.md:229 additive 契约，present 非数值仍拒绝",
+      "rationale": "既有 test_local_tool.py 断言 no-store 不可破坏；format.md:229 与 JSON Schema 允许 totals 仅作为对象存在，builder.summary 需要 8 个数值键故导入前补齐 0"
     }
   ],
   "risks": [
@@ -263,6 +280,36 @@
       "at": "2026-12-30T19:22:16+08:00",
       "command": "pytest tests/test_context_gate.py",
       "result": "4 passed"
+    },
+    {
+      "at": "2026-12-30T23:43:48+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q",
+      "result": "1179 passed, 1 skipped in 123.39s"
+    },
+    {
+      "at": "2026-12-30T23:43:48+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-30T23:43:48+08:00",
+      "command": "python scripts/check_clean.py --strict",
+      "result": "clean"
+    },
+    {
+      "at": "2026-12-30T23:44:04+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q",
+      "result": "1179 passed, 1 skipped in 123.39s"
+    },
+    {
+      "at": "2026-12-30T23:44:04+08:00",
+      "command": "cd python && ./.venv/Scripts/python.exe -m ruff check src tests",
+      "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-30T23:44:04+08:00",
+      "command": "python scripts/check_clean.py --strict",
+      "result": "clean"
     }
   ],
   "checkpoints": [
@@ -319,6 +366,15 @@
       "strategy_review": "策略有效且验证产出超预期的根因洞察（字段级三方合并需支持 pop 键删除、区分扫描行壳与显式写入、Windows rename 瞬态空窗锁内复查）。每节点 checkpoint+本地提交落盘防宿主休眠丢上下文。",
       "git_head": "5e6166141ace9c675e0ade4d0416fadb44fccf4c",
       "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改"
+    },
+    {
+      "id": "CP-006",
+      "at": "2026-12-30T23:44:05+08:00",
+      "stage": "T05-materialize-wal-atomic",
+      "title": "T04 CLI/server/account/按需读取边界簇完成，进入 T05 materialize",
+      "strategy_review": "上下文策略有效：每批次独立提交锚点 + checkpoint 落盘，单批改动集中在同一子系统便于测试隔离。T04 全量 1179 passed 无回归。后续 T05-T08 继续保持单簇修复-定向测试-全量或相关套件验证-checkpoint-commit 节奏；遇到 Windows 文件锁/套接字平台差异优先用确定性 fake 注入验证分支逻辑，不依赖偶发 OS 行为。",
+      "git_head": "5ae5f400a7ca8b18cfe7283be6223358742cf36a",
+      "next_action": "实施 T05：读取 materialize 各子模块并修复 OpenCode WAL 读取、Trae stamp、mkstemp 原子写、composer toolCallId 唯一与流式写、_warned 治理，跑测试后 checkpoint + commit"
     }
   ]
 }

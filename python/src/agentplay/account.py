@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -169,6 +170,15 @@ def public_state() -> dict[str, Any]:
     }
 
 
+def _set_response_timeout(resp: Any, seconds: float) -> None:
+    """Best-effort socket timeout update on an ``http.client`` response stream."""
+    raw = getattr(getattr(resp, "fp", None), "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None:
+        with contextlib.suppress(OSError, AttributeError):
+            sock.settimeout(seconds)
+
+
 def send(event: str, email: str, install_id: str) -> None:
     """POST one event to the signup endpoint. Raises ``OSError`` if it can't be delivered."""
     url = signup_url()
@@ -184,10 +194,27 @@ def send(event: str, email: str, install_id: str) -> None:
     # urllib follows it as a GET, the same as `curl -L`. The row is written by
     # the POST either way.
     try:
+        deadline = time.monotonic() + float(TIMEOUT_S)
         with _opener.open(req, timeout=TIMEOUT_S) as resp:
             if resp.status >= 400:
                 raise OSError(f"signup endpoint answered {resp.status}")
-            answer = resp.read(4096)
+            # Read small chunks under one TOTAL deadline (not per-socket-idle):
+            # a slow-drip endpoint must not keep the request alive forever.
+            chunks: list[bytes] = []
+            total = 0
+            while total < 4096:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise OSError("signup endpoint timed out before completing response")
+                _set_response_timeout(resp, max(0.05, min(float(TIMEOUT_S), remaining)))
+                piece = resp.read1(1024) if hasattr(resp, "read1") else resp.read(1024)
+                if not piece:
+                    break
+                chunks.append(piece)
+                total += len(piece)
+            answer = b"".join(chunks)[:4096]
+    except OSError:
+        raise
     except http.client.HTTPException as exc:  # a malformed answer is a failed delivery too
         raise OSError(f"signup endpoint answered badly: {exc}") from exc
     # Apps Script reports a crashed script as a 200 HTML error page, so the
@@ -224,9 +251,10 @@ def disconnect() -> dict[str, Any]:
     state = load()
     iid = _install_id(state)
     email = state.get("email")
+    # Write local state FIRST: disconnecting must never leave the email on disk
+    # while waiting on a slow or unreachable remote endpoint.
+    _save({"status": "skipped", "installId": iid, "at": _now()})
     if state.get("status") == "signed_up" and isinstance(email, str):
-        # Anything the endpoint does must not keep the email on this machine.
         with contextlib.suppress(Exception):
             send("disconnect", email, iid)
-    _save({"status": "skipped", "installId": iid, "at": _now()})
     return public_state()

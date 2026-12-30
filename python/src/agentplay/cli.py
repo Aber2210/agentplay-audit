@@ -9,6 +9,7 @@ import argparse
 import gzip
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -17,7 +18,7 @@ import warnings
 import webbrowser
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 if TYPE_CHECKING:
     from collections import Counter
@@ -36,29 +37,47 @@ def _dim(s: str) -> str:
     return f"\033[2m{s}\033[0m" if _TTY else s
 
 
+def _bad_arg(message: str) -> Any:
+    print(f"agentplay: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _since(value: str | None) -> datetime | None:
-    """Parse ``30d`` / ``12h`` / ``2026-09-01``."""
+    """Parse ``30d`` / ``12h`` / ``2026-09-01`` (bad or overflowing values exit 2 cleanly)."""
     if not value:
         return None
     m = re.fullmatch(r"(\d+)([dhw])", value.strip())
     if m:
         n, unit = int(m.group(1)), m.group(2)
-        delta = {"d": timedelta(days=n), "h": timedelta(hours=n), "w": timedelta(weeks=n)}[unit]
-        return datetime.now(UTC) - delta
+        try:
+            delta = {"d": timedelta(days=n), "h": timedelta(hours=n), "w": timedelta(weeks=n)}[unit]
+            return datetime.now(UTC) - delta
+        except (OverflowError, ValueError):
+            _bad_arg(f"--since {value!r} is out of range; use 30d, 12h, 2w or YYYY-MM-DD")
     try:
         dt = datetime.fromisoformat(value)
         return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
-        raise SystemExit(f"agentplay: can't read --since {value!r}; use 30d, 12h, 2w or YYYY-MM-DD") from None
+        _bad_arg(f"can't read --since {value!r}; use 30d, 12h, 2w or YYYY-MM-DD")
 
 
 def _positive_int(value: str) -> int:
     try:
         n = int(value)
     except ValueError:
-        raise SystemExit(f"agentplay: expected a positive integer, got {value!r}") from None
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}") from None
     if n < 1:
-        raise SystemExit(f"agentplay: expected a positive integer, got {value!r}")
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
+    return n
+
+
+def _port_number(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"port must be an integer 0-65535, got {value!r}") from None
+    if not 0 <= n <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be between 0 and 65535, got {n}")
     return n
 
 
@@ -68,8 +87,18 @@ def _agents(value: str | None) -> set[str] | None:
     wanted = {a.strip() for a in value.split(",") if a.strip()}
     unknown = wanted - set(discover.AGENTS)
     if unknown:
-        raise SystemExit(f"agentplay: unknown agent(s) {sorted(unknown)}; choose from {', '.join(discover.AGENTS)}")
+        _bad_arg(f"unknown agent(s) {sorted(unknown)}; choose from {', '.join(discover.AGENTS)}")
     return wanted
+
+
+def _safe_float(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) else 0.0
+
+
+def _safe_int(value: Any) -> int:
+    return max(0, int(_safe_float(value)))
 
 
 # --------------------------------------------------------------------------- build
@@ -282,12 +311,14 @@ def cmd_list(args: argparse.Namespace) -> int:
         print("No maps yet. Run `agentplay build`.")
         return 0
     for r in rows:
-        cost = f"${r.get('costUsd') or 0:.2f}"
-        mins = (r.get("durationMs") or 0) / 60000
-        title = (r.get("sessionTitle") or "")[:60]
-        print(f"{(r.get('startedAt') or '')[:16].replace('T', ' ')}  {r.get('agentTool', ''):<14} "
-              f"{cost:>8} {mins:6.0f}m {r.get('calls', 0):5} calls  {r.get('errors', 0):3} err  {title}")
-        print("  " + _dim(r["sessionId"]))
+        cost = f"${_safe_float(r.get('costUsd')):.2f}"
+        mins = _safe_float(r.get("durationMs")) / 60000
+        title = str(r.get("sessionTitle") or "")[:60]
+        started = str(r.get("startedAt") or "")[:16].replace("T", " ")
+        tool_name = str(r.get("agentTool") or "")[:14]
+        print(f"{started}  {tool_name:<14} "
+              f"{cost:>8} {mins:6.0f}m {_safe_int(r.get('calls')):5} calls  {_safe_int(r.get('errors')):3} err  {title}")
+        print("  " + _dim(str(r.get("sessionId") or "")))
     return 0
 
 
@@ -298,6 +329,9 @@ def cmd_reindex(args: argparse.Namespace) -> int:
         count, skipped, dropped = Store().reindex(force=bool(getattr(args, "force", False)))
     except ReindexRefused as exc:
         print(f"agentplay: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"agentplay: could not write rebuilt index: {exc}", file=sys.stderr)
         return 1
     note = f"; {skipped} map file(s) unreadable" if skipped else ""
     if dropped:
@@ -353,7 +387,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         path = Path(raw)
         try:
             doc = _read_imported_map(path)
-        except (OSError, ValueError, RecursionError) as exc:
+        except (OSError, EOFError, ValueError, RecursionError) as exc:
             print(f"agentplay: can't read {path}: {exc}", file=sys.stderr)
             failed = True
             break
@@ -466,8 +500,13 @@ def cmd_import(args: argparse.Namespace) -> int:
             break
         n += 1
     # Persist before reporting an error: a mid-loop failure must not leave maps
-    # already written this run as orphans outside the index.
-    st.save_index()
+    # already written this run as orphans outside the index. If saving itself fails,
+    # report it cleanly (never claim success) without discarding the error message.
+    try:
+        st.save_index()
+    except OSError as exc:
+        print(f"agentplay: could not save index after import: {exc}", file=sys.stderr)
+        failed = True
     if failed:
         if n:
             print(f"agentplay: imported {n} map(s) before the error", file=sys.stderr)
@@ -503,6 +542,13 @@ def _read_imported_map(path: Path) -> object:
     return json.loads(data)
 
 
+_TOTAL_NUMERIC_KEYS = ("calls", "requests", "subagents", "errors", "filesTouched", "costUsd", "tokens", "userTurns")
+
+
+def _num_field(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _import_shape_problem(doc: dict) -> str | None:
     """Why this document cannot be imported, or None when it can.
 
@@ -523,15 +569,40 @@ def _import_shape_problem(doc: dict) -> str | None:
     if not isinstance(doc.get("totals"), dict):
         return "has no totals object"
     totals = doc["totals"]
-    missing = [
+    # Reject non-finite floats and lone surrogates up front: `inf`/`nan` would poison
+    # index.json, and `ensure_ascii=False` + UTF-8 encoding proves the document can
+    # actually be written to disk. `UnicodeEncodeError` subclasses `ValueError`, so it
+    # must be caught first to keep its own message accurate.
+    try:
+        json.dumps(doc, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return "contains characters that cannot be encoded as UTF-8"
+    except ValueError:
+        return "contains a non-finite number"
+    except RecursionError:
+        return "is nested too deeply"
+    # `totals` subkeys are additive (docs/format.md): missing (or null) subkeys default
+    # to 0 for the index summary, while present non-numeric values are rejected.
+    bad_totals = [
         key
-        for key in ("calls", "requests", "subagents", "errors", "filesTouched", "costUsd", "tokens", "userTurns")
-        if not isinstance(totals.get(key), int | float) or isinstance(totals.get(key), bool)
+        for key in _TOTAL_NUMERIC_KEYS
+        if key in totals and totals[key] is not None and not _num_field(totals[key])
     ]
-    if missing:
-        return f"has totals without numeric {', '.join(missing)}"
+    if bad_totals:
+        return f"has totals without numeric {', '.join(bad_totals)}"
+    for key in _TOTAL_NUMERIC_KEYS:
+        if totals.get(key) is None:
+            totals[key] = 0
     if not isinstance(doc.get("events"), list):
         return "has no events array"
+    for ev in doc["events"]:
+        if (
+            not isinstance(ev, dict)
+            or not isinstance(ev.get("kind"), str)
+            or not ev["kind"]
+            or not _num_field(ev.get("t"))
+        ):
+            return "has malformed events entries (each event needs a string kind and numeric t)"
     repos = doc.get("repos", [])
     prs = doc.get("prs", [])
     if not isinstance(repos, list) or not isinstance(prs, list):
@@ -540,10 +611,6 @@ def _import_shape_problem(doc: dict) -> str | None:
         return "has malformed repos entries"
     if not all(isinstance(pr, dict) for pr in prs):
         return "has malformed prs entries"
-    try:
-        json.dumps(doc, allow_nan=False)
-    except ValueError:
-        return "contains a non-finite number"
     return None
 
 
@@ -583,7 +650,7 @@ def parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("view", parents=[common], help="build maps and open the viewer (default)")
     _build_flags(v)
-    v.add_argument("--port", type=int, default=7317)
+    v.add_argument("--port", type=_port_number, default=7317)
     v.add_argument("--no-open", action="store_true", help="don't open a browser")
     v.add_argument("--no-build", action="store_true", help="serve what's already built")
     v.set_defaults(fn=cmd_view)
@@ -660,6 +727,10 @@ def main(argv: list[str] | None = None) -> int:
         rv = args.fn(args)
     except KeyboardInterrupt:
         return 130
+    except OSError as exc:
+        # Disk/bind failures surface as one stderr line and exit 1, never a traceback.
+        print(f"agentplay: {exc}", file=sys.stderr)
+        return 1
     return 0 if rv is None or isinstance(rv, pipeline.BuildReport) else int(rv)
 
 
