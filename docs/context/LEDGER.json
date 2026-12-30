@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-30T20:09:25+08:00",
-  "stage": "T03-store-concurrency",
+  "updated_at": "2026-12-30T23:31:10+08:00",
+  "stage": "T04-cli-server-boundaries",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError",
+  "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改",
   "context_strategy": {
-    "reviewed_at": "2026-12-30T20:09:25+08:00",
+    "reviewed_at": "2026-12-30T23:31:10+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-004"
+    "last_checkpoint": "CP-005"
   },
   "tasks": [
     {
@@ -56,18 +56,30 @@
     {
       "id": "T03",
       "priority": "P1",
-      "status": "in_progress",
+      "status": "done",
       "title": "Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛）",
       "notes": "开始 T03：Store 持久化与 Windows 并发一致性簇",
-      "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError"
+      "evidence": [
+        "python/src/agentplay/store.py：引入 _base_snapshot 与 _scan_only，save_index(merge=True) 在跨进程锁内做字段级三方合并（显式写入覆盖/删除本地变更字段，扫描行壳仅补缺绝不覆盖他人提交）",
+        "store.py 新增 _read_text（Windows CreateFileW 带 FILE_SHARE_DELETE 共享句柄读取 + _retry_on_permission 退避）用于 index/map/scan 读；_exclusive_index_lock 的 open 移入重试；_atomic_write 的 os.replace 加重试",
+        "index 首次加载对 FileNotFoundError 在跨进程写锁内复查（消除 Windows os.replace 瞬态空窗误重建）；真 ValueError 才走损坏备份重建，瞬时 PermissionError 不再误改名 .corrupt",
+        "_reconcile_orphans 的 stale/known 按 index 字典键 sid 校验修复错位行返回他人 map（R1-A-03），且不在锁外刷新 _index_stamp/写盘",
+        "store.reindex 直接 save_index(merge=False) 失败抛 OSError 不再假成功；pipeline.build_all 捕获 save_index OSError 记入 report.failed/errors 并 warning",
+        "python/tests/test_remediation_store_concurrency.py 8 个并发/屏障/故障注入/自然多进程测试"
+      ],
+      "verification": [
+        "20 轮 16 进程×10 写无注入自然并发压测（共 3200 次写入）全部 pass=True：每轮 index_rows=160/160、corrupt_aside=0、worker_errors=[]、fields_ok=True",
+        "全量 pytest 跑至 1155 passed（仅 1 例因字段级 pop 合并暴露后已修），修复后相关 4 文件套件 164 passed（1 既有 Windows symlink 权限 skip）",
+        "ruff check store.py/pipeline.py/新测试 -> All checks passed!；check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T04",
       "priority": "P1",
-      "status": "pending",
+      "status": "in_progress",
       "title": "CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1）",
-      "notes": "对应 R1-B-01、R1-B-02、R1-C-03、T2B-04、T2B-05 CLI 侧、T2B-06、T2B-07、T2B-08、T2B-09、T2B-10、T2B-11、T2B-12、T2B-14",
-      "next_action": "T03 完成后修改 cli.py、server.py、account.py、prompt_images.py 并补边界与异常注入测试"
+      "notes": "开始 T04：cli.py / server.py / account.py / prompt_images.py 边界与导入导出簇",
+      "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改"
     },
     {
       "id": "T05",
@@ -202,6 +214,12 @@
       "at": "2026-12-30T20:09:25+08:00",
       "decision": "vcs.action 采用白名单/形态校验而非黑名单，compaction.trigger 仅 auto/manual，srcUuid 限标准 UUID 格式；contentHash 实现保持不变留待 T08 同步文档。",
       "rationale": "白名单才能挡住无空格 token 形状的泄露字符串（_safe_label 单独无法挡住纯字母数字 token），D-004 已说明 provenance 公式稳定性原因。"
+    },
+    {
+      "id": "D-011",
+      "at": "2026-12-30T23:31:10+08:00",
+      "decision": "索引三方合并按字段级比对 base 行处理增改删，并用 _scan_only 标记孤儿扫描产生的行壳只补缺不覆盖，reindex 显式 merge=False 在锁内原子替换。",
+      "rationale": "dict 展开会丢掉 pop 键删除导致 builtWith 无法清除；区分行壳与显式写入同时解决行壳覆盖完整行与漏掉真实 put 两种方向竞态。"
     }
   ],
   "risks": [
@@ -292,6 +310,15 @@
       "strategy_review": "策略仍然有效：按文件内聚批次推进，T02 测试 257 过且 benchmark 未退化；checkpoint 绑定 commit 并立即本地提交保持工作树干净。T03 锁顺序维持 self._lock -> _PROCESS_INDEX_LOCK -> _exclusive_index_lock，避免死锁。",
       "git_head": "19b5bd72392e209c7e81d139cc213516f45b7433",
       "next_action": "读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError"
+    },
+    {
+      "id": "CP-005",
+      "at": "2026-12-30T23:31:10+08:00",
+      "stage": "T04-cli-server-boundaries",
+      "title": "T03 完成：持久化并发一致性簇修复并通过 20 轮自然压测；进入 T04",
+      "strategy_review": "策略有效且验证产出超预期的根因洞察（字段级三方合并需支持 pop 键删除、区分扫描行壳与显式写入、Windows rename 瞬态空窗锁内复查）。每节点 checkpoint+本地提交落盘防宿主休眠丢上下文。",
+      "git_head": "5e6166141ace9c675e0ade4d0416fadb44fccf4c",
+      "next_action": "读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改"
     }
   ]
 }

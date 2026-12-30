@@ -1,14 +1,14 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-30T20:09:25+08:00`
-- 当前阶段：`T03-store-concurrency`
+- 更新时间：`2026-12-30T23:31:10+08:00`
+- 当前阶段：`T04-cli-server-boundaries`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-004`
-- 全局下一步：`读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError`
+- 最新 checkpoint：`CP-005`
+- 全局下一步：`读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-30T20:09:25+08:00`
+- 上次回顾时间：`2026-12-30T23:31:10+08:00`
 - 策略结论：策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。
 - 压缩纪律：每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。
 
@@ -18,8 +18,8 @@
 | --- | --- | --- | --- | --- | --- |
 | T01 | P0 | done | 确认上轮完全核查 + 建立并优化无限上下文强制门禁 + Python 3.11 CI 下限 job | - scripts/context_gate.py（新增 init、in_progress/deferred 强制 next_action、checkpoint 记录 git_head、JSON 与 LEDGER.md 渲染同步检查）<br>- AGENTS.md、docs/context/STRATEGY.md 优化重写并落盘强制节点/压缩前 checkpoint 规则<br>- Makefile check 接入 context_gate --final 并恢复 context-check，.github/workflows/ci.yml 双平台接入门禁并新增 python-3-11-floor job，docs/layout.md 同步，.gitignore 忽略 .remediation-work/<br>- python/tests/test_context_gate.py 4 个契约测试 | - pytest tests/test_context_gate.py -> 4 passed (exit 0)<br>- ruff check --config python/pyproject.toml scripts/context_gate.py tests/test_context_gate.py -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean (exit 0)<br>- 覆盖核对脚本：70/70 python/src 与 70/70 viewer 非测试 TS/TSX 全部落入审查域；补做 37 个 .tsx 严格未用扫描（非测试 0 违规）与危险模式扫描（0 命中），确认无遗漏代码盲区 |
 | T02 | P0 | done | 脱敏红线收口：trigger/srcUuid/stop、default_model、vcs.action 与统一出口标识护栏 | - python/src/agentplay/_builder_claude.py：compaction.trigger 白名单（auto/manual）、attachment srcUuid 必须 UUID 格式、stop_reason 走封闭枚举<br>- python/src/agentplay/_builder_rules.py：新增 clean_compaction_trigger/clean_stop_reason/clean_uuid_label/clean_vcs_action 与 GH_VALUE_OPTS/GIT_VALUE_OPTS；vcs_action 跳带值选项且 action 严格小写形态；_parse_ts naive 按 UTC 兜底（顺带完成 T1-A4 与 _builder_rules docstring 修正）<br>- python/src/agentplay/_builder_outputs.py：output_intents 共用 cli_positional_args 跳过 -R/--repo 值，修复 gh -R pr merge 漏识别<br>- python/src/agentplay/_util.py：新增 cli_positional_args 纯函数<br>- python/src/agentplay/builder.py：MapBuilder.add 统一调用 _clean_event_for_map 兜底清洗 model/stop/trigger/srcUuid/vcs.action，default_model 经 _safe_label<br>- python/tests/test_remediation_redaction.py：投毒 canary、双 schema/zod 兼容、default_model 与 gh -R 参数测试 | - ruff check 相关 5 个源文件与新测试 -> All checks passed!<br>- pytest test_remediation_redaction.py + test_builder*.py + test_local_tool.py + test_import_validation.py -> 257 passed<br>- python scripts/benchmark.py --check -> claude 0.173s<=3.6s, codex 0.131s<=4.5s ok<br>- python scripts/check_clean.py --strict -> clean |
-| T03 | P1 | in_progress | Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛） | 开始 T03：Store 持久化与 Windows 并发一致性簇 | 下一步：读 store.py 剩余段落，实施锁内读-合并-写（脏行集合）、锁文件 open 入重试、os.replace 瞬态 PermissionError 退避、PermissionError 不误判 corrupt、Store.get 绑定字典键 sid、reindex 写失败抛 OSError；说明：开始 T03：Store 持久化与 Windows 并发一致性簇 |
-| T04 | P1 | pending | CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1） | 对应 R1-B-01、R1-B-02、R1-C-03、T2B-04、T2B-05 CLI 侧、T2B-06、T2B-07、T2B-08、T2B-09、T2B-10、T2B-11、T2B-12、T2B-14 | 下一步：T03 完成后修改 cli.py、server.py、account.py、prompt_images.py 并补边界与异常注入测试；说明：对应 R1-B-01、R1-B-02、R1-C-03、T2B-04、T2B-05 CLI 侧、T2B-06、T2B-07、T2B-08、T2B-09、T2B-10、T2B-11、T2B-12、T2B-14 |
+| T03 | P1 | done | Store 持久化与 Windows 并发一致性簇（锁内三方合并、open/replace 重试、PermissionError 不误判损坏、reindex 失败上抛） | - python/src/agentplay/store.py：引入 _base_snapshot 与 _scan_only，save_index(merge=True) 在跨进程锁内做字段级三方合并（显式写入覆盖/删除本地变更字段，扫描行壳仅补缺绝不覆盖他人提交）<br>- store.py 新增 _read_text（Windows CreateFileW 带 FILE_SHARE_DELETE 共享句柄读取 + _retry_on_permission 退避）用于 index/map/scan 读；_exclusive_index_lock 的 open 移入重试；_atomic_write 的 os.replace 加重试<br>- index 首次加载对 FileNotFoundError 在跨进程写锁内复查（消除 Windows os.replace 瞬态空窗误重建）；真 ValueError 才走损坏备份重建，瞬时 PermissionError 不再误改名 .corrupt<br>- _reconcile_orphans 的 stale/known 按 index 字典键 sid 校验修复错位行返回他人 map（R1-A-03），且不在锁外刷新 _index_stamp/写盘<br>- store.reindex 直接 save_index(merge=False) 失败抛 OSError 不再假成功；pipeline.build_all 捕获 save_index OSError 记入 report.failed/errors 并 warning<br>- python/tests/test_remediation_store_concurrency.py 8 个并发/屏障/故障注入/自然多进程测试 | - 20 轮 16 进程×10 写无注入自然并发压测（共 3200 次写入）全部 pass=True：每轮 index_rows=160/160、corrupt_aside=0、worker_errors=[]、fields_ok=True<br>- 全量 pytest 跑至 1155 passed（仅 1 例因字段级 pop 合并暴露后已修），修复后相关 4 文件套件 164 passed（1 既有 Windows symlink 权限 skip）<br>- ruff check store.py/pipeline.py/新测试 -> All checks passed!；check_clean.py --strict -> clean |
+| T04 | P1 | in_progress | CLI/server/account/按需读取边界簇（import 形状/EOFError/surrogate/保存原子性、--since/--port/list/退出码、CSRF/连接异常、account 总超时、图片 uuid 核对、reindex exit 1） | 开始 T04：cli.py / server.py / account.py / prompt_images.py 边界与导入导出簇 | 下一步：读取 cli.py 参数/导入/list/reindex 段、server.py do_GET/do_POST/map-doc/serve、account.py 全文与 prompt_images.py 缓存段并实施修改；说明：开始 T04：cli.py / server.py / account.py / prompt_images.py 边界与导入导出簇 |
 | T05 | P1 | pending | materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理） | 对应 T2A-01、T2A-02、T2A-20 + code-audit L1:3ce1d8:97c749、L1:1cfa52:c51990、T2A-18、T2A-23 | 下一步：T04 完成后修改 materialize/_common.py 与各 DB materializer，跑 test_materialize_* 与并发写测试；说明：对应 T2A-01、T2A-02、T2A-20 + code-audit L1:3ce1d8:97c749、L1:1cfa52:c51990、T2A-18、T2A-23 |
 | T06 | P1 | pending | 解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC） | 对应 T1-A5、T2A-10、T2A-08、code-audit agentId、T2A-09、T2A-07、T2A-14、T2A-12、T2A-13、T2A-15、T1-A4 | 下一步：T05 完成后在 _jsonl_utils 加共享 finite_int/UTC helper 并替换各 parser 私有拷贝，补畸形类型参数化测试；说明：对应 T1-A5、T2A-10、T2A-08、code-audit agentId、T2A-09、T2A-07、T2A-14、T2A-12、T2A-13、T2A-15、T1-A4 |
 | T07 | P1 | pending | 解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释） | 对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释 | 下一步：T06 完成后处理 codex.py、source.py、builder 文件映射与 qoder/zed 重复骨架，补测试；说明：对应 T2A-05、code-audit L1:d149b7:a5fcd7、T2A-04、T2A-11、L1:79824f:c875d4、T2A-21 qoder/zed 共享 parts_text/source_attrs/type 收敛、T2A-24 注释 |
@@ -42,6 +42,7 @@
 - `D-008` (2026-12-30T19:22:16+08:00) **文件长度本身不作为重构目标；SidePanels 等组件只做原语共用和职责外依赖消除，不做纯行数机械拆分。** — 符合仓库既有架构原则（高内聚/职责边界而非行数）；减少无行为收益的大规模文件搬移风险。
 - `D-009` (2026-12-30T19:22:16+08:00) **每个可验证批次测试通过后允许本地 git commit 但不 push；临时脚本/日志/pytest basetemp 一律放仓库内 .remediation-work/ 以兼容开启的沙箱。** — 本地 commit 给 checkpoint 的 git_head 提供精确恢复锚点；沙箱开启时写仓库外临时目录可能被拒绝。
 - `D-010` (2026-12-30T20:09:25+08:00) **vcs.action 采用白名单/形态校验而非黑名单，compaction.trigger 仅 auto/manual，srcUuid 限标准 UUID 格式；contentHash 实现保持不变留待 T08 同步文档。** — 白名单才能挡住无空格 token 形状的泄露字符串（_safe_label 单独无法挡住纯字母数字 token），D-004 已说明 provenance 公式稳定性原因。
+- `D-011` (2026-12-30T23:31:10+08:00) **索引三方合并按字段级比对 base 行处理增改删，并用 _scan_only 标记孤儿扫描产生的行壳只补缺不覆盖，reindex 显式 merge=False 在锁内原子替换。** — dict 展开会丢掉 pop 键删除导致 builtWith 无法清除；区分行壳与显式写入同时解决行壳覆盖完整行与漏掉真实 put 两种方向竞态。
 
 ## 风险与待确认
 
@@ -82,3 +83,8 @@
 
 - 阶段：`T03-store-concurrency` · git `19b5bd72392e`
 - 上下文策略回顾：策略仍然有效：按文件内聚批次推进，T02 测试 257 过且 benchmark 未退化；checkpoint 绑定 commit 并立即本地提交保持工作树干净。T03 锁顺序维持 self._lock -> _PROCESS_INDEX_LOCK -> _exclusive_index_lock，避免死锁。
+
+### CP-005 · 2026-12-30T23:31:10+08:00 · T03 完成：持久化并发一致性簇修复并通过 20 轮自然压测；进入 T04
+
+- 阶段：`T04-cli-server-boundaries` · git `5e6166141ace`
+- 上下文策略回顾：策略有效且验证产出超预期的根因洞察（字段级三方合并需支持 pop 键删除、区分扫描行壳与显式写入、Windows rename 瞬态空窗锁内复查）。每节点 checkpoint+本地提交落盘防宿主休眠丢上下文。

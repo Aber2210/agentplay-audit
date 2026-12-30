@@ -14,6 +14,7 @@ changed since the stored build (or ``--rebuild`` is passed).
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -38,6 +39,71 @@ def root() -> Path:
 # other processes.
 _PROCESS_INDEX_LOCK = threading.RLock()
 _LOCK_TIMEOUT_S = 10.0
+_IO_RETRY_TIMEOUT_S = 2.0
+
+
+def _retry_on_permission(fn: Any, timeout: float = _IO_RETRY_TIMEOUT_S) -> Any:
+    """Retry a file operation on transient PermissionError (sharing collisions)."""
+    deadline = time.monotonic() + timeout
+    delay = 0.02
+    while True:
+        try:
+            return fn()
+        except PermissionError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 1.5, 0.2)
+
+
+def _read_text(path: Path) -> str:
+    """Read UTF-8 text allowing concurrent ``os.replace`` writers on Windows.
+
+    Python's builtin ``open`` omits ``FILE_SHARE_DELETE`` on Windows, so a reader
+    holding a handle open causes concurrent atomic replaces of that path to fail
+    with ``PermissionError``. Open with delete-sharing on Windows and retry
+    transient sharing violations on all platforms.
+    """
+    def _once() -> str:
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateFileW.restype = wintypes.HANDLE
+            kernel32.CreateFileW.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.LPVOID,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.HANDLE,
+            ]
+            handle = kernel32.CreateFileW(
+                str(path),
+                0x80000000,  # GENERIC_READ
+                0x1 | 0x2 | 0x4,  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+                None,
+                3,  # OPEN_EXISTING
+                0x80,  # FILE_ATTRIBUTE_NORMAL
+                None,
+            )
+            invalid = wintypes.HANDLE(-1).value
+            if handle is None or handle == invalid:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                fd = msvcrt.open_osfhandle(int(handle), os.O_RDONLY)
+            except BaseException:
+                kernel32.CloseHandle(handle)
+                raise
+            with os.fdopen(fd, "r", encoding="utf-8") as fh:
+                return fh.read()
+        return path.read_text(encoding="utf-8")
+
+    return _retry_on_permission(_once)
 
 
 def _try_lock(fh: Any) -> None:
@@ -73,7 +139,7 @@ def _exclusive_index_lock(base: Path, timeout: float = _LOCK_TIMEOUT_S):
     """
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock_path = base / "index.lock"
-    fh = open(lock_path, "a+b")  # noqa: SIM115 - held across the yield
+    fh = _retry_on_permission(lambda: open(lock_path, 'a+b'), timeout=timeout)
     locked = False
     try:
         deadline = time.monotonic() + timeout
@@ -101,7 +167,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-        os.replace(tmp, path)
+        _retry_on_permission(lambda: os.replace(tmp, path))
     except BaseException:
         try:
             os.unlink(tmp)
@@ -145,6 +211,12 @@ class Store:
         self.index_path = self.base / "index.json"
         self._index: dict[str, dict[str, Any]] | None = None
         self._index_stamp: tuple[int, int] | None = None
+        # Deep copy of the rows this instance last read from or saved to disk:
+        # the merge base for three-way merges under the write lock.
+        self._base_snapshot: dict[str, dict[str, Any]] | None = None
+        # Rows in _index that came from a map scan rather than an explicit local
+        # write: on save they only fill missing sids and never replace a commit.
+        self._scan_only: set[str] = set()
         # Guards this instance's lazy load / rebuild / row updates.
         self._lock = threading.RLock()
         # Set when the index file was unusable and the rows came from maps/.
@@ -158,16 +230,36 @@ class Store:
     @property
     def index(self) -> dict[str, dict[str, Any]]:
         with self._lock:
-            index = self._index
-            if index is None:
-                repaired = False
-                # Capture the disk stamp before reading: a concurrent writer can
-                # create/replace index.json between our read and a later stat, and
-                # recording that new stamp with the old in-memory index would make
-                # the next save skip its merge and drop the other writer's rows.
+            if self._index is None:
+                # Capture disk stamp BEFORE reading: recording a newer stamp with an
+                # older in-memory snapshot would make save_index skip its merge.
                 read_stamp = self._disk_stamp()
+                text: str | None = None
+                for attempt in range(2):
+                    try:
+                        text = _read_text(self.index_path)
+                        break
+                    except FileNotFoundError:
+                        if attempt == 1:
+                            break
+                        # On Windows a concurrent os.replace can briefly make the
+                        # destination name disappear; re-check under the writer lock
+                        # so we do not mistake a rename window for a missing index.
+                        try:
+                            with _PROCESS_INDEX_LOCK, _exclusive_index_lock(self.base, timeout=2.0):
+                                text = _read_text(self.index_path)
+                            break
+                        except OSError:
+                            continue
+                if text is None:
+                    recovered = self._recover_missing_index()
+                    if self._index is None:
+                        self._index = recovered
+                        self._base_snapshot = {}
+                        self._index_stamp = read_stamp
+                    return self._index
                 try:
-                    raw = json.loads(self.index_path.read_text(encoding="utf-8"))
+                    raw = json.loads(text)
                     version = raw.get("version") if isinstance(raw, dict) else None
                     if version != INDEX_VERSION:
                         # Unknown version is not "no sessions"; treat it as damage, or
@@ -176,21 +268,29 @@ class Store:
                     sessions = raw.get("sessions", {})
                     if not isinstance(sessions, dict):
                         raise ValueError("index 'sessions' is not an object")
-                    index, repaired = self._drop_bad_rows(sessions)
-                    index, merged = self._drop_alias_rows(index)
-                    repaired = repaired or merged
-                except FileNotFoundError:
-                    index = self._recover_missing_index()
-                except (OSError, ValueError, AttributeError) as exc:
+                except ValueError as exc:
+                    # Genuine parse/shape corruption only (never transient OSError).
                     index = self._rebuild_index(exc)
-                else:
-                    index = self._reconcile_orphans(index)
+                    return self._index if self._index is not None else index
+
+                # Keep the pre-repair disk rows as our merge baseline: rows we
+                # intentionally drop (bad/alias/duplicate) are then deletions in the
+                # three-way merge, while concurrent writers' additions survive.
+                self._base_snapshot = copy.deepcopy(sessions)
+                index, repaired = self._drop_bad_rows(sessions)
+                index, merged = self._drop_alias_rows(index)
+                repaired = repaired or merged
+                before = copy.deepcopy(index)
+                index = self._reconcile_orphans(index)
+                self._scan_only.update(set(index) - set(before))
+                changed = repaired or (index != before)
                 self._index = index
-                self._index_stamp = self._disk_stamp() if (repaired or self.index_recovered) else read_stamp
-                if repaired:
-                    # Persist once, or a hand-edited row warns on every single run.
-                    self._save_rebuilt()
-            return index
+                self._index_stamp = read_stamp
+                if changed:
+                    # Persist the repair under the cross-process lock via merge so a
+                    # concurrent writer between read and save is never clobbered.
+                    self.save_index(merge=True)
+            return self._index
 
     def _drop_bad_rows(self, sessions: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], bool]:
         """Drop index rows that are not objects instead of crashing on them.
@@ -256,20 +356,20 @@ class Store:
         stale = any(
             isinstance(row, dict)
             and isinstance(row.get("key"), str)
-            and row["key"] != map_key(str(row.get("sessionId") or ""))
-            for row in index.values()
+            and row["key"] != map_key(str(sid))
+            for sid, row in index.items()
         )
         if len(files) <= len(index) and not stale:
             return index
-        # A row may only mask a file when its own id derives that file name. Otherwise a
-        # hand-edited or foreign row whose `key` points at someone else's map hides a real
-        # orphan from the scan, and the map never becomes visible again (NC-3).
+        # A row may only mask a file when its index id derives that file name. Otherwise
+        # a hand-edited or foreign row whose `key` points at someone else's map hides a
+        # real orphan from the scan, and the map never becomes visible again (NC-3).
         known = {
             row["key"]
-            for row in index.values()
+            for sid, row in index.items()
             if isinstance(row, dict)
             and isinstance(row.get("key"), str)
-            and row.get("key") == map_key(str(row.get("sessionId") or ""))
+            and row.get("key") == map_key(str(sid))
         }
         candidates = [path for path in files if path.stem not in known]
         if not candidates:
@@ -296,11 +396,6 @@ class Store:
                     )
         index.update(added)
         print(f"agentplay: re-added {len(added)} map(s) that had no index row", file=sys.stderr)
-        self._index = index
-        # The file we read is the baseline: nothing was merged into it by another
-        # writer, so this repair save must replace it rather than merge old rows.
-        self._index_stamp = self._disk_stamp()
-        self._save_rebuilt()
         return index
 
     def _map_files(self) -> list[Path]:
@@ -334,9 +429,11 @@ class Store:
         rebuilt, skipped = self._scan_maps()
         self.index_recovered = True
         self.index_files_skipped = skipped
-        self._index = rebuilt  # so save_index() persists exactly what we derived
-        self._index_stamp = self._disk_stamp()
-        saved = self._save_rebuilt()
+        self._index = rebuilt  # so save_index() persists what we derived
+        self._scan_only = set(rebuilt)
+        # Merge the rebuilt rows into whatever valid index a concurrent writer may
+        # have created while we were scanning maps/; never clobber new commits.
+        saved = self._save_rebuilt(merge=True)
         what = f"{self.index_path.name} is missing" if missing else f"index unreadable ({exc})"
         where = f"; damaged file kept as {backup.name}" if backup else ""
         note = f"; {skipped} map file(s) unreadable" if skipped else ""
@@ -396,7 +493,7 @@ class Store:
         self._index = rebuilt
         self.index_recovered = True
         self.index_files_skipped = skipped
-        self._save_rebuilt(merge=False)
+        self.save_index(merge=False)
         dropped = [sid for sid in previous if sid not in rebuilt]
         return len(rebuilt), skipped, len(dropped)
 
@@ -410,8 +507,8 @@ class Store:
     def _read_disk_rows(self) -> dict[str, dict[str, Any]]:
         """Rows currently in ``index.json``, or ``{}`` when absent/unreadable/wrong version."""
         try:
-            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, AttributeError):
+            raw = json.loads(_read_text(self.index_path))
+        except (FileNotFoundError, ValueError):
             return {}
         if not isinstance(raw, dict) or raw.get("version") != INDEX_VERSION:
             return {}
@@ -432,7 +529,7 @@ class Store:
         skipped = 0
         for path in self._map_files() if paths is None else paths:
             try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
+                doc = json.loads(_read_text(path))
                 session = doc.get("session") if isinstance(doc, dict) else None
                 sid = str((session or {}).get("id") or "")
                 # A stem `get()` would refuse is not worth an index row: the row
@@ -488,25 +585,50 @@ class Store:
             return True
 
     def save_index(self, *, merge: bool = True) -> None:
-        """Persist the index under a thread and cross-process lock.
+        """Persist the index under thread and cross-process locks.
 
-        ``merge`` keeps rows another process wrote since this store loaded: a
-        background scan and a concurrent ``agentplay build`` must not erase each
-        other's sessions. Rows are merged only when the file on disk actually
-        changed since this store last read/saved it — otherwise a repair that
-        deliberately dropped bad or alias rows would read them straight back in.
-        ``reindex`` passes ``merge=False`` because replacing the index is its purpose.
+        With ``merge=True`` a three-way merge against the rows this instance last
+        read from or saved to disk is applied to the latest on-disk rows *inside*
+        the cross-process lock: concurrent writers' additions and updates survive,
+        and rows we added, updated (including in-place edits) or removed are applied.
         """
+        if self._index is None:
+            _ = self.index
         with self._lock, _PROCESS_INDEX_LOCK, _exclusive_index_lock(self.base):
-            index = self.index
-            if merge and self._index_stamp != self._disk_stamp():
+            index = self._index or {}
+            if merge:
                 disk = self._read_disk_rows()
-                added = {sid: row for sid, row in disk.items() if sid not in index}
-                if added:
-                    index.update(added)
-                    self._index = index
+                base = self._base_snapshot or {}
+                result = dict(disk)
+                for sid in base.keys() - index.keys():
+                    result.pop(sid, None)
+                for sid, row in index.items():
+                    if sid in base and row == base[sid]:
+                        continue
+                    if sid in self._scan_only:
+                        # Scan-derived shell rows only fill gaps; they never replace
+                        # a row another writer committed.
+                        if sid not in result:
+                            result[sid] = row
+                        continue
+                    prev_disk = result.get(sid)
+                    base_row = base.get(sid)
+                    if isinstance(prev_disk, dict) and isinstance(base_row, dict):
+                        merged = dict(prev_disk)
+                        for k in base_row.keys() - row.keys():
+                            merged.pop(k, None)
+                        for k, v in row.items():
+                            if k not in base_row or base_row[k] != v:
+                                merged[k] = v
+                        result[sid] = merged
+                    else:
+                        result[sid] = row
+                index = result
+                self._index = index
             body = json.dumps({"version": INDEX_VERSION, "sessions": index}, separators=(",", ":"))
             _atomic_write(self.index_path, body.encode("utf-8"))
+            self._base_snapshot = copy.deepcopy(index)
+            self._scan_only.clear()
             self._index_stamp = self._disk_stamp()
 
     def is_fresh(
@@ -565,6 +687,7 @@ class Store:
         """
         with self._lock:
             self.index[session_id] = {**row, "key": map_key(session_id)}
+            self._scan_only.discard(session_id)
 
     def put(self, doc: dict[str, Any], row: dict[str, Any]) -> None:
         """Store one map document and its index row."""
@@ -579,6 +702,7 @@ class Store:
             index = self.index
             _atomic_write(self.maps_dir / f"{key}.json", _canonical(doc))
             index[sid] = {**row, "key": key}
+            self._scan_only.discard(sid)
 
     def get(self, session_id: str) -> dict[str, Any] | None:
         row = self.index.get(session_id)
@@ -590,7 +714,7 @@ class Store:
             target = (maps / f"{key}.json").resolve()
             if not target.is_relative_to(maps):  # e.g. a symlink planted in maps/
                 return None
-            doc = json.loads(target.read_text(encoding="utf-8"))
+            doc = json.loads(_read_text(target))
             return doc if isinstance(doc, dict) else None
         except (OSError, ValueError):
             return None

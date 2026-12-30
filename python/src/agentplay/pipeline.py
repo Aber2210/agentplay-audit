@@ -225,7 +225,12 @@ def build_all(
         store.put(doc, _row(doc, c, title, task_titles))
         report.built += 1
         report.by_agent[c.agent] += 1
-    store.save_index()
+    try:
+        store.save_index()
+    except OSError as exc:
+        report.failed += 1
+        report.errors.append(f"index save failed: {exc}")
+        logger.warning("could not save session index: %s", exc)
     if progress:
         progress(len(cands), len(cands), "")
     report.seconds = round(time.monotonic() - t0, 2)
