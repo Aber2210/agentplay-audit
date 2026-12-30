@@ -63,11 +63,15 @@ jobs:
         working-directory: viewer
         run: pnpm run test:coverage
 
+      - name: Viewer E2E helper unit tests
+        working-directory: viewer
+        env:
+          REQUIRE_E2E_BROWSER: '1'
+        run: pnpm run test:node-helpers
+
       - name: Build viewer and bundle into the python package
         run: |
-          (cd viewer && pnpm run build)
-          rm -rf python/src/agentplay/viewer
-          cp -r viewer/dist python/src/agentplay/viewer
+          (cd viewer && pnpm run build:bundled)
           diff -r viewer/dist python/src/agentplay/viewer
 
       - name: Install E2E browser

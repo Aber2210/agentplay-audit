@@ -49,10 +49,12 @@ for the session-map contract see [format.md](format.md).
     ├── public/
     │   ├── entelligence-logo.svg
     │   └── demo/                   # deterministic synthetic demo sessions (make-demo.mjs)
-    ├── e2e/smoke.mjs               # real-browser smoke: server + static hosting
+    ├── e2e/smoke.mjs               # real-browser smoke: server, static hosting + cross-origin (byte-sync preflight)
+    ├── e2e/smokeHelpers.mjs        # smoke helpers (visibility, process lifecycle) with node:test suites
     ├── scripts/
     │   ├── make-demo.mjs           # regenerate public/demo
-    │   └── screenshots.mjs         # regenerate docs/images/explorer-*.png after a build
+    │   ├── screenshots.mjs         # regenerate docs/images/explorer-*.png after a build
+    │   └── sync-bundled-viewer.mjs  # cross-platform sync of dist/ into python/src/agentplay/viewer
     └── src/                        # React app (see below)
 ```
 
@@ -161,7 +163,7 @@ Useful flags: `--since 30d`, `--agents claude-code,codex`, `--rebuild`,
 make setup        # python/.venv + viewer/node_modules
 make test         # pytest + vitest
 make check        # ruff, tsc, tests, strict hygiene guard
-make viewer       # build viewer/dist and copy it to python/src/agentplay/viewer
+make viewer       # build viewer/dist (with licenses) and sync cross-platform to python/src/agentplay/viewer
 make run          # run the CLI from the checkout
 make clean        # remove venv, node_modules, build outputs and test caches
 ```
@@ -186,7 +188,10 @@ corepack pnpm test                    # vitest
 corepack pnpm run test:coverage       # 92/80/90/93 coverage floors in CI
 corepack pnpm run typecheck           # tsc -b --noEmit
 corepack pnpm run build               # tsc -b && vite build -> dist/
-corepack pnpm e2e                     # headless Chromium smoke (needs a build + python/.venv)
+corepack pnpm run build:bundled        # cross-platform build + sync into python/src/agentplay/viewer
+corepack pnpm run test:node-helpers    # node --test E2E helper and bundle-sync unit tests
+corepack pnpm e2e                     # headless Chromium smoke (requires bundle byte-identical to dist/ + python/.venv)
+corepack pnpm run e2e:full             # one clean-checkout command: build:bundled + e2e
 ```
 
 For live data in the dev server, run `AGENTPLAY_DEV_ORIGINS=http://localhost:5173
@@ -203,7 +208,7 @@ page. Use the dev server or serve the built `viewer/dist/` over HTTP
 |---|---|
 | `python/.venv/`, `viewer/node_modules/` | Local dependencies (recreate with `make setup`). |
 | `viewer/dist/` | Built viewer (`base: './'`), writes `THIRD_PARTY_LICENSES.txt`. |
-| `python/src/agentplay/viewer/` | Copy of `viewer/dist/` bundled into the Python package; CI checks `diff -r`. `make viewer` refreshes it. |
+| `python/src/agentplay/viewer/` | Copy of `viewer/dist/` bundled into the Python package; CI checks `diff -r` and `smoke.mjs` preflight checks byte parity. `make viewer` or `pnpm run build:bundled` refreshes it via cross-platform `viewer/scripts/sync-bundled-viewer.mjs`. |
 | `viewer/coverage/`, `python/.coverage`, `.pytest_cache/`, `.ruff_cache/`, `__pycache__/` | Test and lint caches (safe to delete). |
 | `python/dist/`, `*.egg-info/` | Packaging output. |
 | `.workbuddy/` | Local workspace notes; not part of the project. |

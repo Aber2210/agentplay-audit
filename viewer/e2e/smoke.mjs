@@ -17,14 +17,21 @@
  *     AGENTPLAY_DEV_ORIGINS), exercising CORS GET plus an OPTIONS-preflighted
  *     JSON POST.
  *
- * Fails on any console error/warning, page error, failed request or HTTP >= 400
- * (favicon excepted). Run after building the viewer:
+ * Fails on any non-exempt console error/warning, page error, failed request or
+ * HTTP >= 400 (favicon excepted); any ad-blocker injection console exemption is
+ * counted and reported explicitly. Run with one cross-platform command:
  *
- *   pnpm run build && pnpm run e2e
+ *   pnpm run e2e:full                # clean build + sync bundle + smoke
+ *   # or, after a build:
+ *   pnpm run build:bundled && pnpm run e2e
+ *
+ * Preflight refuses to run when `python/src/agentplay/viewer` differs
+ * byte-for-byte from `viewer/dist` (never tests a stale bundle).
  *
  * Needs Python with agentplay installed in `python/.venv` (override with
  * AGENTPLAY_PYTHON). The browser comes from CHROMIUM_PATH when set, otherwise
  * from Playwright's installed Chromium (`pnpm exec playwright-core install chromium`).
+ * Temporary E2E home defaults to OS temp or `AGENTPLAY_E2E_TMP` and is always removed.
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,10 +41,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { assertBundlesInSync } from '../scripts/sync-bundled-viewer.mjs';
+import {
+  cleanupTempHome,
+  closeServer,
+  hasVisibleText,
+  matchesSampleReviewUrl,
+  stopChildProcess,
+  waitForServerUrl,
+  waitForVisibleText,
+} from './smokeHelpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
 const DIST = path.join(ROOT, 'viewer/dist');
+const BUNDLED = path.join(ROOT, 'python/src/agentplay/viewer');
 const DEMO_DIR = path.join(ROOT, 'viewer/public/demo');
 const PYTHON =
   process.env.AGENTPLAY_PYTHON ??
@@ -48,6 +66,8 @@ const PYTHON =
   );
 const SAMPLE_ID = 'local:claude-code:5f2c9a1e-7b44-4d0e-9c1a-demo00000001';
 const SECOND_ID = 'local:codex:0199a3b2-demo-4f0c-8e55-000000000002';
+
+const exemptionStats = { adguardConsole: 0 };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -61,8 +81,11 @@ const MIME = {
 };
 
 function preflight() {
-  assert.ok(fs.existsSync(path.join(DIST, 'index.html')), 'viewer/dist is missing — run `pnpm run build` first');
-  assert.ok(fs.existsSync(path.join(ROOT, 'python/src/agentplay/viewer/index.html')), 'bundled viewer is missing — copy viewer/dist into python/src/agentplay/viewer first');
+  assert.ok(
+    fs.existsSync(path.join(DIST, 'index.html')),
+    'viewer/dist is missing — run `pnpm run e2e:full` or `pnpm run build:bundled` first'
+  );
+  assertBundlesInSync(DIST, BUNDLED);
   assert.ok(fs.existsSync(PYTHON), `python interpreter not found: ${PYTHON} (set AGENTPLAY_PYTHON)`);
 }
 
@@ -79,35 +102,21 @@ function importDemoMaps(home) {
   }
 }
 
-function startAgentplayView(home, extraEnv = {}) {
+async function startAgentplayView(home, extraEnv = {}, spawnedRegistry = null) {
   const child = spawn(PYTHON, ['-m', 'agentplay', 'view', '--no-open', '--no-build', '--port', '0'], {
     cwd: ROOT,
     env: { ...process.env, AGENTPLAY_HOME: home, NO_COLOR: '1', AGENTPLAY_NO_NETWORK: '1', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let output = '';
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn(value);
-    };
-    const timer = setTimeout(
-      () => finish(reject, new Error(`agentplay view did not print a URL within 30s:\n${output}`)),
-      30_000
-    );
-    const onData = (chunk) => {
-      output += chunk.toString();
-      const match = /http:\/\/127\.0\.0\.1:\d+\//.exec(output);
-      if (match) finish(resolve, { child, url: match[0], output: () => output });
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    child.on('error', (err) => finish(reject, err));
-    child.on('exit', (code) => finish(reject, new Error(`agentplay view exited (${code}):\n${output}`)));
-  });
+  if (spawnedRegistry) spawnedRegistry.push(child);
+  try {
+    const info = await waitForServerUrl(child, { timeoutMs: 30_000, label: 'agentplay view' });
+    return { child, url: info.url, output: info.output };
+  } catch (err) {
+    // Even if the caller's `server` binding never gets assigned, never leak this process.
+    await stopChildProcess(child, { timeoutMs: 5_000 });
+    throw err;
+  }
 }
 
 function startStaticServer() {
@@ -161,26 +170,34 @@ function newCheckedPage(browser) {
   return browser
     .newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' })
     .then(async (context) => {
-    const page = await context.newPage();
-    const problems = [];
-    page.on('console', (m) => {
-      // A local network filter can inject its own script into the page; the
-      // app's CSP blocks it and the resulting console error is not ours.
-      if (m.type() === 'error' || m.type() === 'warning') {
-        if (!m.text().includes('local.adguard.org')) problems.push(`console.${m.type()}: ${m.text()}`);
-      }
+      const page = await context.newPage();
+      const problems = [];
+      const exempted = [];
+      page.on('console', (m) => {
+        // A local network filter can inject its own script into the page; the
+        // app's CSP blocks it. Narrow to the exact domain and count/report it.
+        const locUrl = m.location()?.url ?? '';
+        const isFilterInjection =
+          locUrl.includes('local.adguard.org') || m.text().includes('local.adguard.org');
+        if (m.type() === 'error' || m.type() === 'warning') {
+          if (isFilterInjection) {
+            exempted.push(`console.${m.type()}: ${m.text()}`);
+            exemptionStats.adguardConsole += 1;
+          } else {
+            problems.push(`console.${m.type()}: ${m.text()}`);
+          }
+        }
+      });
+      page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+      page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ''}`));
+      page.on('response', (r) => {
+        if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) problems.push(`HTTP ${r.status()} ${r.url()}`);
+      });
+      return { context, page, problems, exempted };
     });
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ''}`));
-    page.on('response', (r) => {
-      if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) problems.push(`HTTP ${r.status()} ${r.url()}`);
-    });
-    return { context, page, problems };
-  });
 }
 
 const headerText = (page) => page.locator('header').first().innerText();
-const headingText = (page) => page.locator('h2').first().innerText();
 const readoutText = (page) => page.locator('section[aria-label="Timeline"] span.tabular-nums').first().innerText();
 const search = (page) => new URL(page.url()).search;
 
@@ -197,12 +214,9 @@ async function waitHeading(page, text) {
   }
 }
 
+/** Visibility-aware body text check (rejects aria-hidden / blurred / low-opacity preview text). */
 async function waitBodyText(page, text) {
-  await page.waitForFunction(
-    (expected) => document.body.innerText.includes(expected),
-    text,
-    { timeout: 20_000 }
-  );
+  await waitForVisibleText(page, text, 20_000);
 }
 
 async function waitHeader(page, text) {
@@ -287,20 +301,39 @@ async function serverScenario(browser, url) {
     // server list, so the view returns to that same session's row.
     await waitHeading(page, 'Demo: Update empty-cart copy');
 
-    // Sample round trip: banner opens the demo sample on the Review tab, Hide
-    // sample re-locks it, and the banner exits back to the local server.
+    // Sample round trip: banner opens the demo sample on the Review tab (URL
+    // panel=review AND active Review tab), revealed comments are genuinely
+    // visible, Hide sample re-blurs the preview (preview text no longer counts
+    // as visible), and the banner exits back to the local server.
     await page.locator('button', { hasText: 'See it on a sample PR' }).click();
-    await waitFor(() => {
-      const q = new URLSearchParams(search(page));
-      return q.get('demo') === '1' && q.get('sample') === '1' && q.get('session') === SAMPLE_ID;
-    }, 'sample query');
+    await waitFor(() => matchesSampleReviewUrl(page.url(), SAMPLE_ID), 'sample query including panel=review');
     await waitHeader(page, 'Demo sessions · 3 maps');
     await waitBodyText(page, 'Demo sessions. Run');
+    const reviewTab = page.locator('[role="tablist"][aria-label="Session details"] [role="tab"]', {
+      hasText: 'Review',
+    });
+    await waitFor(
+      async () => (await reviewTab.getAttribute('aria-selected')) === 'true',
+      'Review details tab active (aria-selected=true)'
+    );
     await page.waitForSelector('button:has-text("Hide sample")', { timeout: 20_000 });
+    await page.locator('button', { hasText: 'Hide sample' }).first().waitFor({ state: 'visible', timeout: 10_000 });
     await waitBodyText(page, '3 review comments on acme/api #142');
+    assert.equal(
+      await hasVisibleText(page, '3 review comments on acme/api #142'),
+      true,
+      'sample review comments must be genuinely visible when unlocked'
+    );
+
     await page.locator('button', { hasText: 'Hide sample' }).click();
     await page.waitForSelector('button:has-text("See sample")', { timeout: 10_000 });
+    await page.locator('button', { hasText: 'See sample' }).first().waitFor({ state: 'visible', timeout: 10_000 });
     await waitFor(() => !new URLSearchParams(search(page)).has('sample'), 'sample param cleared');
+    await waitFor(
+      async () => !(await hasVisibleText(page, '3 review comments on acme/api #142')),
+      'blurred aria-hidden preview must NOT count as visible text after Hide sample'
+    );
+
     await page
       .getByRole('note', { name: 'About agentplay' })
       .getByRole('button', { name: 'Back to your sessions' })
@@ -389,14 +422,15 @@ async function main() {
   const tmpRoot = process.env.AGENTPLAY_E2E_TMP ?? os.tmpdir();
   fs.mkdirSync(tmpRoot, { recursive: true });
   const home = fs.mkdtempSync(path.join(tmpRoot, 'agentplay-e2e-'));
-  let server;
+  const spawned = [];
   let staticHost;
   let browser;
+  let scenarioFailed = false;
   try {
     importDemoMaps(home);
     staticHost = await startStaticServer();
     const staticOrigin = new URL(staticHost.url).origin;
-    server = await startAgentplayView(home, { AGENTPLAY_DEV_ORIGINS: staticOrigin });
+    const server = await startAgentplayView(home, { AGENTPLAY_DEV_ORIGINS: staticOrigin }, spawned);
     const serverOrigin = new URL(server.url).origin;
     browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
@@ -413,12 +447,24 @@ async function main() {
     console.log(`E2E cross-origin mode: viewer ${staticOrigin} -> server ${serverOrigin}`);
     await crossOriginScenario(browser, staticHost.url, serverOrigin);
 
-    console.log('E2E smoke passed (server + static + cross-origin, zero console/page/network errors)');
+    if (exemptionStats.adguardConsole > 0) {
+      console.warn(`WARNING: ${exemptionStats.adguardConsole} console error/warning(s) from local.adguard.org filter injection were exempted`);
+      console.log('E2E smoke passed (server + static + cross-origin, zero non-exempt console/page/network errors)');
+    } else {
+      console.log('E2E smoke passed (server + static + cross-origin, zero console/page/network errors)');
+    }
+  } catch (err) {
+    scenarioFailed = true;
+    throw err;
   } finally {
     await browser?.close().catch(() => {});
-    staticHost?.server.close();
-    server?.child.kill();
-    fs.rmSync(home, { recursive: true, force: true });
+    if (staticHost?.server) await closeServer(staticHost.server, { timeoutMs: 5_000 });
+    // Await every spawned child process's exit BEFORE deleting temp home (Windows lock safety).
+    await Promise.all(spawned.map((c) => stopChildProcess(c, { timeoutMs: 5_000 })));
+    cleanupTempHome(home);
+    if (fs.existsSync(home) && !scenarioFailed) {
+      throw new Error(`E2E temp home directory was not cleaned up: ${home}`);
+    }
   }
 }
 

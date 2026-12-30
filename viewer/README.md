@@ -22,15 +22,20 @@ AGENTPLAY_SERVER=http://127.0.0.1:7317 pnpm dev   # proxy /api to `agentplay vie
                     # (start that with AGENTPLAY_DEV_ORIGINS=http://localhost:5173 so the signup card can post)
 pnpm test            # vitest: model, data-layer and component tests
 pnpm run test:coverage  # same, with the CI coverage thresholds (92/80/90/93)
+pnpm run test:node-helpers  # node --test suites for E2E helpers and bundle sync script
 pnpm typecheck
-pnpm e2e             # real Chromium smoke: server + static hosting (needs a build + python/.venv)
-pnpm build           # tsc -b && vite build -> dist/
+pnpm e2e             # real Chromium smoke: server + static hosting + cross-origin (preflight rejects a bundle out of sync with dist/; needs python/.venv)
+pnpm build           # tsc -b && vite build -> dist/ (with THIRD_PARTY_LICENSES.txt)
+pnpm run build:bundled  # cross-platform build + sync dist/ into python/src/agentplay/viewer (Node script, works on Windows)
+pnpm run e2e:full       # single clean-checkout command: build:bundled + e2e
 node scripts/make-demo.mjs      # regenerate public/demo (deterministic)
 node scripts/screenshots.mjs    # after a build: ../docs/images/explorer-{light,dark}.png
 ```
 
-`dist/` uses relative asset paths (`base: './'`), so it can be served from any
-path. The Python package ships it and serves it next to its API.
+`dist/` uses relative asset paths (`base: './'`), so it can be served from a
+directory URL ending in `/` (trailing-slash directory contract; runtime `demo/`
+and logo URLs normalize `document.baseURI` to end in `/`). The Python package
+ships `dist/` copied to `python/src/agentplay/viewer/` and serves it next to its API.
 
 ## Data sources
 

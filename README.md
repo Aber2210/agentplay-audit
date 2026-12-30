@@ -197,9 +197,12 @@ agentplay reindex     rebuild the index from maps/ (use when list looks wrong)
 | `--limit N` | build, view, list | newest N sessions |
 | `--no-titles` | build, view | don't keep local titles, and clear any already stored |
 | `--title "from a teammate"` | import | label an imported session in `list` |
-| `--force` | import | replace a session that already exists (different content, or a map with no index row) |
-| `--port 7317`, `--no-open`, `--no-build` | view | server options |
+| `--force` | import, reindex | `import`: replace a session that already exists (different content, or a map with no index row); `reindex`: rebuild even when `maps/` is empty and the index is not |
+| `-o`, `--output PATH` | export | write the exported map to a specific path (`.json` or `.json.gz`; default `<session-id>.json.gz`) |
+| `--port 7317`, `--no-open`, `--no-build` | view | server options (default port `7317`) |
 | `--json` | build, list | machine-readable output |
+| `-v`, `--verbose` | top-level or any subcommand | debug logging on stderr and failed-session details in `build` |
+| `--version` | top-level | print the `agentplay` version and exit |
 
 ### Importing a map
 
@@ -323,7 +326,7 @@ Requirements: Python 3.11+, and Node 22+ with pnpm for the viewer.
 ```bash
 make setup      # python/.venv with dev deps, viewer/node_modules
 make test       # python tests (pytest) + viewer tests (vitest)
-make check      # ruff, tsc, tests, and the hygiene guard
+make check      # ruff, tsc, tests, hygiene guard, and the final context-ledger gate (when all ledger tasks are done)
 make viewer     # build viewer/dist and copy it to python/src/agentplay/viewer
 make run        # run the CLI from the checkout
 ```
@@ -332,10 +335,11 @@ For the viewer's dev server, run `AGENTPLAY_DEV_ORIGINS=http://localhost:5173 ag
 
 Test suites and gates:
 
-- **Python** (`python/tests`): over 1,150 tests. They cover the parsers for every agent, the builder's redaction and shape, task labels, and the local tool end to end (build, store, server, export, import, schema validation). CI enforces a 77% line-coverage floor with `coverage run -m pytest`.
-- **Viewer** (`viewer/src`): about 480 tests covering the pure model, the schema, the data sources, the demo data and the React components. `pnpm run test:coverage` enforces 92% statements, 80% branches, 90% functions and 93% lines.
+- **Python** (`python/tests`): over 1,100 tests. They cover the parsers for every agent, the builder's redaction and shape, task labels, and the local tool end to end (build, store, server, export, import, schema validation). CI enforces a 77% line-coverage floor with `coverage run -m pytest`.
+- **Viewer** (`viewer/src`): about 570 tests (including the cross-language JSON Schema differential cases in `schema/differential-cases.json`) covering the pure model, the schema, the data sources, the demo data and the React components. `pnpm run test:coverage` enforces 92% statements, 80% branches, 90% functions and 93% lines.
 - **Performance**: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline is `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
-- **Browser smoke**: `cd viewer && pnpm e2e` drives the built viewer in headless Chromium in server and static-hosting modes. It needs `make viewer` and `python/.venv` first.
+- **E2E helper unit tests**: `cd viewer && pnpm run test:node-helpers` runs Node's built-in `node --test` suites for smoke visibility/process-lifecycle helpers and the cross-platform bundle sync script.
+- **Browser smoke**: `cd viewer && pnpm run e2e:full` is the single cross-platform command (Windows/macOS/Linux) that builds `dist`, syncs it into `python/src/agentplay/viewer` via `scripts/sync-bundled-viewer.mjs` and runs headless Chromium smoke (server, static hosting and cross-origin `?server=` modes; needs `python/.venv`). If you already built with `make viewer` or `pnpm run build:bundled`, `pnpm e2e` reruns just the smoke — its preflight byte-compares the bundled copy against `viewer/dist` and refuses to run a stale bundle, and assertions check genuine visibility (never blurred `aria-hidden` preview text) plus `panel=review` and the active Review tab.
 
 CI runs ruff, both coverage gates, the benchmark, the viewer typecheck/build, the E2E smoke and the hygiene guard on Ubuntu, plus ruff and pytest on Windows.
 

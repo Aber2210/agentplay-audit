@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { actWaitFor } from '@/testUtils';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NuqsAdapter } from 'nuqs/adapters/react';
@@ -89,13 +90,7 @@ function mount() {
 }
 
 async function waitFor(check: () => boolean, label = 'condition', timeout = 3000) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}`);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  }
+  return actWaitFor(check, label, timeout);
 }
 
 beforeEach(() => {

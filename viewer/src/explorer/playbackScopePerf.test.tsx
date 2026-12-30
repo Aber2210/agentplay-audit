@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { actWaitFor } from '@/testUtils';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NuqsAdapter } from 'nuqs/adapters/react';
@@ -165,13 +166,12 @@ async function mountScope() {
 }
 
 async function waitFor(check: () => boolean, label: string, timeout = 3000) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}: scope=${JSON.stringify(scopeCurrent?.scope)} url=${window.location.search}`);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 5));
-    });
-  }
+  return actWaitFor(
+    check,
+    label,
+    timeout,
+    () => `scope=${JSON.stringify(scopeCurrent?.scope)} url=${window.location.search}`,
+  );
 }
 
 describe('useExplorerScope functional setScope queueing (T2C-22 / C4)', () => {

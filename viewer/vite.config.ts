@@ -38,7 +38,7 @@ export default defineConfig({
       // wiped before each run.
       clean: false,
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/**/*.d.ts', 'src/testUtils.ts'],
       // Floors sit a few points under the measured baseline (~95.6% statements,
       // 85.2% branches, 94.6% functions, 96.9% lines) so ordinary churn does not
       // fail CI while a real coverage regression does.

@@ -64,11 +64,12 @@ interface Props {
 /**
  * The list's scroll offset, kept outside React on purpose.
  *
- * The sidebar renders inside `MapPlayerBody`, which `MapPlayer` keys on the
- * scope so playback re-initialises for the new session -- so picking a
- * session unmounts this list and mounts a fresh one, scrolled to the top,
- * taking the row that was just clicked off screen with it. Component state
- * cannot survive that; a module-level value can.
+ * `SessionList` is rendered by `ExplorerBody` via `listSidebar` OUTSIDE
+ * `MapPlayer`/`MapPlayerBody`, so selecting a session normally keeps this list
+ * mounted (the list only unmounts on full view switches such as list <->
+ * session-card mode, or a filter/search replacing the subtree). Keeping the
+ * scroll offset outside React at module level preserves it across those
+ * remounts instead of snapping back to the top.
  *
  * Tagged with the filter it was taken under, so an offset from one list is
  * never restored onto a different one.
@@ -111,8 +112,8 @@ export function SessionList({
     if (!box) return;
     if (savedScroll && savedScroll.tag === tag) box.scrollTop = savedScroll.top;
     // The offset is restored first so the list looks untouched; this only
-    // moves anything when it could not do its job -- a deep link, a
-    // filter change, or a row that has shifted out of view since.
+    // moves anything when the selected row is still outside the viewport at
+    // mount time (e.g. a deep link or a freshly opened session).
     const row = selectedRef.current;
     if (!row) return;
     const r = row.getBoundingClientRect();
@@ -120,8 +121,8 @@ export function SessionList({
     if (r.top < b.top || r.bottom > b.bottom) {
       row.scrollIntoView({ block: 'nearest' });
     }
-    // Mount only: this restores a position across the remount that picking a
-    // session causes, and must not fight the user's own scrolling after.
+    // Mount only: restore once on mount so filter/search edits that do not
+    // unmount the list never override the user's live scrolling mid-typing.
   }, []);
 
   return (

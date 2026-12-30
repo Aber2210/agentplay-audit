@@ -1,7 +1,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTheme } from './theme';
+import { applyThemePreference, clearThemeParamFromUrl, useTheme } from './theme';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -107,5 +107,40 @@ describe('useTheme', () => {
     document.documentElement.classList.remove('dark');
     await flush();
     expect(view.theme()).toBe('light');
+  });
+
+  it('toggles to the right theme with dataset.theme sync even when __agentplayApplyTheme is absent', async () => {
+    delete window.__agentplayApplyTheme;
+    window.history.replaceState(null, '', '/?theme=light&keep=1');
+    const view = mount();
+    expect(view.theme()).toBe('light');
+    view.click();
+    await flush();
+    expect(view.theme()).toBe('dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem('agentplay.theme')).toBe('dark');
+    expect(window.location.search).toBe('?keep=1');
+  });
+});
+
+describe('theme pure module helpers (T2C-34)', () => {
+  it('applyThemePreference sets class and dataset.theme without global bridge', () => {
+    delete window.__agentplayApplyTheme;
+    applyThemePreference('dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    applyThemePreference('light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  it('clearThemeParamFromUrl removes only theme param and preserves others/hash', () => {
+    const u = new URL(clearThemeParamFromUrl('http://localhost:5173/?theme=dark&keep=yes#top'));
+    expect(u.searchParams.get('theme')).toBeNull();
+    expect(u.searchParams.get('keep')).toBe('yes');
+    expect(u.hash).toBe('#top');
+    const same = 'http://localhost:5173/?keep=yes';
+    expect(clearThemeParamFromUrl(same)).toBe(same);
   });
 });

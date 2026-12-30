@@ -67,7 +67,6 @@ import {
   lastPicked,
   mapChipSelection,
   magnitude,
-  matchesAnyCategory,
   mapFocus,
   pathFocus,
   narrowsView,

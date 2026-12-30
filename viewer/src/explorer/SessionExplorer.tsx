@@ -94,12 +94,11 @@ interface Props {
 }
 
 /** A cache-busting key that changes at EITHER the viewer's local midnight
- * or UTC midnight, whichever comes first (not a real ISO date). Two
- * different fields of `sessionWindowRange`'s result roll over on two
- * different clocks: `daysThisMonth` derives MTD's `from` from local
- * `getDate()`, but `to` (every window) is `toISOString().slice(0, 10)`,
- * a UTC date. A key on only one clock stays stale across the other
- * boundary for up to the viewer's UTC offset. */
+ * or UTC midnight, whichever comes first (not a real ISO date). Both `from`
+ * and `to` of `sessionWindowRange` are computed on UTC (`daysThisMonth` uses
+ * `getUTCDate()` and `to` is `toISOString().slice(0, 10)`), so the UTC clock is
+ * the one the range rolls over on; including the local date too also refreshes
+ * at local midnight, so this key is never stale on either boundary. */
 const dateBoundaryKey = (d: Date) =>
   `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.toISOString().slice(0, 10)}`;
 
@@ -108,9 +107,9 @@ function useWindowRange(windowKey: WindowKey) {
   // `sessionWindowRange` is keyed off `new Date()` at call time, but a memo
   // keyed only on `windowKey` never re-runs that call once the tab has been
   // open a while - the range (mtd's start, and every window's `to`) goes
-  // stale after a real calendar day rolls over while the page stays mounted
-  //. A cheap poll refreshes it within a minute of that,
-  // keyed by both clocks it can roll over on (see `dateBoundaryKey`).
+  // stale after a calendar day rolls over while the page stays mounted.
+  // A cheap poll refreshes it within a minute of that, keyed by the boundary
+  // key above (see `dateBoundaryKey`).
   const [today, setToday] = useState(() => dateBoundaryKey(new Date()));
   useEffect(() => {
     const id = setInterval(() => {

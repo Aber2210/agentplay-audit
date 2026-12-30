@@ -32,7 +32,7 @@ Python code lives in `python/src/agentplay`, and its tests are in `python/tests`
 
 Performance baselines run in CI and locally: `python3 scripts/benchmark.py --check` times synthetic 600-turn Claude Code and Codex sessions; the viewer's 3000-event model/layout baseline lives in `viewer/src/core/perf.test.ts` and runs with `pnpm test`.
 
-Coverage gates run in CI: `coverage run -m pytest` in `python/` (77% line floor) and `pnpm run test:coverage` in `viewer/` (92/80/90/93 floors). The real-browser smoke test is `pnpm e2e` in `viewer/` and needs a prior `make viewer` plus `python/.venv`.
+Coverage gates run in CI: `coverage run -m pytest` in `python/` (77% line floor) and `pnpm run test:coverage` in `viewer/` (92/80/90/93 floors). The real-browser smoke test is `pnpm e2e` in `viewer/` and needs a synced bundle (`pnpm run build:bundled`, `make viewer`, or the one-shot `pnpm run e2e:full` from a clean checkout) plus `python/.venv`. Smoke preflight refuses to run when the bundled copy differs from `viewer/dist`.
 
 ## Adding an agent
 

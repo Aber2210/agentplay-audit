@@ -8,11 +8,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node ../scripts/collect_viewer_licenses.mjs",
+    "build:bundled": "tsc -b && vite build && node ../scripts/collect_viewer_licenses.mjs && node scripts/sync-bundled-viewer.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:node-helpers": "node --test e2e/smokeHelpers.test.mjs scripts/sync-bundled-viewer.test.mjs",
     "e2e": "node e2e/smoke.mjs",
+    "e2e:full": "tsc -b && vite build && node ../scripts/collect_viewer_licenses.mjs && node scripts/sync-bundled-viewer.mjs && node e2e/smoke.mjs",
     "demo": "node scripts/make-demo.mjs",
     "screenshots": "node scripts/screenshots.mjs"
   },

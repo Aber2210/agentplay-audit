@@ -8,10 +8,13 @@ import { z } from 'zod';
  * `entelligence.session-map/v1` name is the same document shape and is
  * accepted too), fetched from whatever URL the data source's `map` batch hands back.
  *
- * The map schema is validated loosely: every object is `passthrough` and
- * optional fields default, so a CLI that adds a field never breaks the page.
- * Only the `schema` discriminator is strict, because a v2 map is not something
- * this renderer can draw.
+ * The map schema is lenient on additive growth but strict on core identity
+ * and structural fields: unknown keys pass through (`passthrough`) and many
+ * additive fields default (with JSON Schema `null` normalized to the same
+ * defaults), while `schema` (v1 and its legacy literal), `session.id`,
+ * `session.startedAt`, `events` (required array) and `events[].kind` /
+ * `targets[].touch` stay required and strictly typed so malformed maps fail
+ * cleanly at the boundary instead of rendering broken state.
  */
 
 export const SESSION_MAP_SCHEMA_V1 = 'agentplay/v1';
@@ -370,6 +373,7 @@ export const sessionMapSchema = z
         startedAt: z.string(),
         durationMs: numDefault(0),
         models: z.array(z.string()).default([]),
+        // Open string (like outcome): unknown pathMode labels degrade instead of failing.
         pathMode: optStr,
         truncated: boolDefault(false),
         skippedLines: nonNegInt.nullable().optional(),
@@ -466,6 +470,7 @@ export const sessionMapSchema = z
           .object({
             id: z.string(),
             parent: z.string().nullable().default(null),
+            // Open string: unrecognized agent kinds degrade to their own label instead of failing.
             kind: strDefault('main'),
             subagentType: optStr,
             launchSeq: optInt,

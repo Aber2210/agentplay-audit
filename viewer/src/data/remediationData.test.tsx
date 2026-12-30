@@ -1,4 +1,5 @@
 import { act, type ReactNode } from 'react';
+import { actWaitFor } from '@/testUtils';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,13 +50,7 @@ afterEach(() => {
 });
 
 async function waitFor(check: () => boolean, label: string, timeout = 3000) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${label}`);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 5));
-    });
-  }
+  return actWaitFor(check, label, timeout);
 }
 
 const metaFor = (id: string, hash = `h-${id}`): SessionExplorerMapMeta => ({

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryStates } from 'nuqs';
 import type { SessionMap } from '@/core/schema';
 import { agentLabel, deriveLensDoc, subagentOrdinal } from '@/core/sessionMapModel';
-import { sessionTasks as sessionTasksFn } from '@/core/sessionScope';
 import { orderedSubagents, taskSummaries } from '@/core/sessionLayout';
 import { CLEAR_SCOPE_PARAMS, SCOPE_PARAMS } from './urlParams';
 import {

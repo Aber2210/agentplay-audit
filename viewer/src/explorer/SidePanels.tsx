@@ -31,7 +31,6 @@ import {
 import {
   detailRows,
   signalsAt,
-  type DetailRow,
   type SessionSignals,
 } from '@/core/sessionSignals';
 import {

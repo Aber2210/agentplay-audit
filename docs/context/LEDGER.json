@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T03:11:57+08:00",
-  "stage": "T12-testability-e2e-docs-guards",
+  "updated_at": "2026-12-31T03:45:48+08:00",
+  "stage": "T13-final-verification-stress-ledger",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "执行 T12 Viewer/TS/E2E/文档剩余护栏（T2C-28/32/33/34、T1-B3 tsconfig、zod↔JSON Schema 差分、README 参数表与测试时序核查）",
+  "next_action": "执行 T13：全量 coverage/pytest/vitest/benchmark/E2E 门禁、16 进程多轮并发压测、双检台账同步核实与 check --final",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T03:11:57+08:00",
+    "reviewed_at": "2026-12-31T03:45:48+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-018"
+    "last_checkpoint": "CP-019"
   },
   "tasks": [
     {
@@ -207,18 +207,32 @@
     {
       "id": "T12",
       "priority": "P2",
-      "status": "in_progress",
+      "status": "done",
       "title": "可测试性、E2E 与文档护栏（autouse conftest 隔离、并发测试 barrier 化、symlink 用例拆分、zod/schema 自动差分、Tailwind 类存在性测试、build:bundled 跨平台同步、smoke 可见性与子进程回收、tsconfig 未用检查、README 参数表与文档同步）",
-      "notes": "T12 范围 (a)(b)(c)(d) 已完成并全量通过（1136 passed, 1 skipped，ruff 含 RUF100 全绿）：(a) 新增 python/tests/conftest.py autouse 隔离：每测试独立 tmp HOME/USERPROFILE/AGENTPLAY_HOME、AGENTPLAY_NO_NETWORK=1、清理 14 个宿主 AGENTPLAY_*_HOMES/COPILOT_HOME 环境变量（显式 test/fixture monkeypatch 仍后置覆盖），前后调用 T11 建的 _reset_warnings_for_tests()（覆盖 T2A-23 跨测试告警污染与 conftest 全局兜底），全量 1136 项在该隔离下零冲突通过；(b) test_store_processes.py 全量重写：文件标记 ready_<role> + 父进程统一放行 go 的真屏障替代固定 sleep(0.05)，子进程 traceback 写文件并捕获 stderr 纳入父进程断言消息，断言行 contentHash/sessionTitle 与 map 文件内容一致；新增 T2B-01 跨进程同 sid 更新+异 sid 插入保双、同 sid 线程更新+插入（threading.Barrier）、T2B-02 在 reader._scan_maps 内用 threading.Event 确定性暂停的调和窗口内并发 put+save_index 合并保三行（s_base/s_concurrent/s_orphan 全在）、T2B-03 index.lock open 前两次 PermissionError 重试成功与持续拒绝 timeout=0.2s 有界抛错（<3s）。test_store_processes.py 连续跑 20 轮每轮 6 passed 零 flake（20/20 PASS，日志 .remediation-work/store_stress_20x.log）；(c) test_robustness.py symlink 越界断言拆成独立 test_store_never_reads_symlink_outside_maps（无特权才 skip），非 symlink 路径越界断言拆为独立用例在所有平台必跑（本机全量仍 1 skip 仅为 symlink 特权本身，非 symlink 断言已实跑）；(d) 新增 tests/test_remediation_coverage_paths.py（12+ 用例）：Codex token_usage_record 正常原生台账且忽略冲突 legacy token_count、完全相同回放去重与冲突 response_id 拒绝、累计缺口拒绝回退 legacy token_count 且根 span 标 llm.usage_complete=False/usage_state=unknown_components、7+ 参数化校验异常分支；Claude MAX_EVENTS 截断下 truncated(err=False) 与 no_result(err=True) 区分、totals.errors 不膨胀及用深拷贝对照证明模拟 err=True 会翻倍 errors 并把 outcome 翻成 unresolved_errors。实测 coverage（--branch）：_codex_usage.py 行 101/101=100%、分支 54/54=100%；_builder_claude.py 425-455 行区间可执行行覆盖 91.67%（≥90% 目标达成），截断 445-454 分支 100% 覆盖；claude_cost_summary.py 已于 T11-A 删除按报告方案消除 0 覆盖。T12 剩余：(e)-(k) TS 未用 import 与 tsconfig 严格未用检查、zod↔JSON Schema 差分、T2C-34 store reset/工厂与 theme 纯函数、T2C-28 注释与 UTC 边界测试、T2C-32 bundle 同步脚本、T2C-33 smoke.mjs 可见性/Review/子进程回收、README 参数表同步与 Viewer 测试时序盲等核查。",
-      "next_action": "执行 T12 剩余 Viewer/TS/文档批次：先核对 track2c 的 T2C-28/32/33/34、Viewer 时序脆弱与 testability 清单原文及当前文件状态、Playwright 可用性、README 参数表与 cli.py 参数差异，再分批实现并跑 vitest coverage、tsc、pytest、E2E（浏览器可用时）与全量门禁"
+      "notes": "T12 全部范围 (a)-(k) 完成并分两部分本地提交（part 1 commit cb6dc6c；part 2 本批提交）：(a) conftest.py autouse 环境隔离 + _warned 重置；(b) test_store_processes 真文件屏障、同 sid 更新/插入、调和窗口并发写、锁 PermissionError 重试，20/20 轮压测零 flake；(c) symlink 断言拆分（非 symlink 必跑，仅剩 symlink 特权用例自身 skip）；(d) Codex token_usage_record 与 Claude 截断覆盖（_codex_usage 行/分支 100%，_builder_claude 425-455 区间行 91.67%）；(e) 清除全部 5 处 TS6133（报告 3 处 + T10 残留的 DetailRow/sessionTasksFn 2 处），tsconfig.app.json 与 tsconfig.node.json 永久启用 noUnusedLocals/noUnusedParameters，严格命令 exit 0；Tailwind 类存在性测试 T10 已交付并复核全绿；(f) 新增跨语言共享差分用例 schema/differential-cases.json（195 例：134 个 JSON Schema 允许 null 的全部位置 100% 双过 0 分歧 + 61 个禁止/边界/词表/正例），Python jsonschema 测试 test_schema_differential.py 与 Vitest schemaDifferential.test.ts 双侧强制 expectZod==jsonSchemaValid 除非附 note 说明（11 个有明确代码/format.md 依据的刻意兼容带 note，并断言 nullable 用例绝不允许带 note 豁免），两侧测试均通过；(g) T2C-34 storageStores.ts 重构为 createPreferenceStore 工厂（实例间内存快照与监听器隔离）+ resetPreferenceStoresForTests() 测试 reset 钩子（4 个新单测覆盖直接 localStorage 预置、跨实例隔离、persist=false 与跨标签 storage 事件）；theme.ts 收敛为模块级 applyThemePreference 与 clearThemeParamFromUrl 纯函数，无 __agentplayApplyTheme 全局也可正确应用 class 与 data-theme（同时保留可选桥接调用兼容既有测试），新单测覆盖；(h) T2C-28 修正剩余 3 处注释矛盾（SessionExplorer daysThisMonth 实走 getUTCDate 而 dateBoundaryKey 双时钟并集说明与 //. 残片、schema.ts 严格性描述、SessionList 列表在 ExplorerBody 外层持久挂载而非选会话即重挂载），第 4 处 account.ts 已在 T09 修正；新增 sessionWindow.test.ts 在 TZ=America/Los_Angeles 下用 2026-03-01T02:30Z 与 2026-04-01T00:30Z 两例证明 UTC getUTCDate() 而非本地 getDate()；(i) T2C-32 新增跨平台 scripts/sync-bundled-viewer.mjs（fs.rmSync 重试 + fs.cpSync + assertBundlesInSync 字节级校验）与 package.json build:bundled、e2e:full、test:node-helpers 脚本，Makefile viewer/test-viewer 与 CI 接入，smoke preflight 字节级比较拒绝陈旧 bundle（负测篡改用 exit 1 拦下），从完全没有 bundled 目录的状态单命令 e2e:full 构建+license(52 包)+同步(21 文件)+真实 Chromium 冒烟一次通过；(j) T2C-33 smoke.mjs 全部文本断言改为基于可见文本节点的 hasVisibleText（TreeWalker 只收自身及祖先可见的文本节点，排除 aria-hidden/opacity<0.5/blur/display:none 且杜绝父元素 textContent 替隐藏子节点背书），E2E 同时验证解锁后评论可见、Hide sample 后模糊预览不可见、panel=review URL 与 Review tab aria-selected=true；startAgentplayView 启动超时杀子进程并 await exit 且内部 catch 兜底回收、main 持有 spawned 注册表统一 stopChildProcess、closeServer 带 closeAllConnections 有界等待、cleanupTempHome maxRetries=10 retryDelay=200 后 await 完所有子进程再删目录并校验无残留、adguard 豁免单独计数显式告警并改文案 zero non-exempt；在 Windows 用本机 Chromium 实跑通过并连续跑 3 次全过、临时 home 0 残留、PowerShell CIM 确认 NO_AGENTPLAY_VIEW_PROCESSES_RUNNING，node:test 9/9 全过（REQUIRE_E2E_BROWSER=1 下 0 skip）；(k) README 参数表补齐 --output/--verbose/--version 与 reindex --force 含义（AST 核对全部 add_argument 长参数在 README 覆盖率 100%、AGENTPLAY_ 环境变量 0 缺失），测试计数同步（Python over 1,100 / Viewer about 570），make check/context_gate 说明、viewer/README.md、docs/layout.md、CONTRIBUTING.md 全部同步；Viewer 时序脆弱治理将 11 个文件中复制粘贴的 11 份 Date.now() 自定义 waitFor 轮询统一收敛到共享 src/testUtils.ts 的单调时钟 actWaitFor（已包 act、立即满足零 tick、playbackScopePerf 的额外诊断上下文惰性保留），配 3 个单测并加 coverage 排除，全量 vitest 63 文件 568 测试通过（coverage 95.34/86.53/94.79/96.61 高于门槛）。环境说明：本机无 make 二进制、PATH 无 pnpm，通过 corepack 本地离线缓存的 pnpm@10.33.0（node <pnpm.cjs>）执行了真实 pnpm scripts（build:bundled、test:node-helpers、e2e），全程零联网。",
+      "evidence": [
+        "python/tests/conftest.py, python/tests/test_store_processes.py, python/tests/test_robustness.py, python/tests/test_remediation_coverage_paths.py, python/tests/test_schema_differential.py",
+        "schema/differential-cases.json, viewer/src/core/schemaDifferential.test.ts, viewer/src/core/sessionWindow.test.ts",
+        "viewer/tsconfig.app.json, viewer/tsconfig.node.json, viewer/src/lib/storageStores.ts, viewer/src/lib/storageStores.test.ts, viewer/src/app/theme.ts, viewer/src/app/theme.test.tsx, viewer/src/testUtils.ts, viewer/src/testUtils.test.ts",
+        "viewer/scripts/sync-bundled-viewer.mjs, viewer/scripts/sync-bundled-viewer.test.mjs, viewer/e2e/smokeHelpers.mjs, viewer/e2e/smokeHelpers.test.mjs, viewer/e2e/smoke.mjs, viewer/package.json, Makefile, .github/workflows/ci.yml, README.md, viewer/README.md, docs/layout.md, CONTRIBUTING.md"
+      ],
+      "verification": [
+        "cd python && ruff check src tests -> All checks passed!（含 RUF100）",
+        "cd python && pytest -p no:cacheprovider -> 1138 passed, 1 skipped（仅 symlink 特权 skip）in 160.07s",
+        "cd viewer && tsc -b --noEmit -> exit 0；tsc -p tsconfig.app.json --noEmit --incremental false --noUnusedLocals --noUnusedParameters -> exit 0",
+        "vitest run --coverage -> Test Files 63 passed (63), Tests 568 passed (568); coverage Statements 95.34% / Branches 86.53% / Functions 94.79% / Lines 96.61% (门槛 92/80/90/93)",
+        "pnpm run test:node-helpers (CHROMIUM_PATH + REQUIRE_E2E_BROWSER=1) -> 9/9 passed, 0 skipped",
+        "真实 Chromium E2E：stale bundle preflight exit 1 拒绝；无 bundled 目录下 pnpm run e2e:full 单命令全过；连续 3 次 pnpm smoke.mjs 全过，agentplay-e2e-* 残留目录 0，孤儿 agentplay view 进程 0",
+        "python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T13",
       "priority": "P0",
-      "status": "pending",
+      "status": "in_progress",
       "title": "全量终检、并发压测与双检回归（make check 等价全门禁、coverage 门槛、benchmark、E2E、16 进程并发压测多轮、check_clean、context_gate --final、审查台账同步核实）",
-      "notes": "确认所有任务 done 或带理由与触发条件的 deferred 后再运行 check --final 并做最终本地 commit",
-      "next_action": "T12 完成后执行完整回归套件与压力测试并收尾台账"
+      "notes": "开始 T13：全量终检、并发压测与审查台账同步核实（本地所有任务除 T13 外已全部 done，无 deferred）。明确执行清单：(1) 全门禁等价重跑（本机无 make 二进制、PATH 无 pnpm，按 Makefile/CI 各配方逐条直接执行并如实记录：Python ruff check src tests、coverage run -m pytest -q + coverage report（77% 行门槛）、scripts/benchmark.py --check、viewer tsc -b --noEmit、vitest run --coverage（92/80/90/93 门槛）、node --test helper 单测（CHROMIUM_PATH 下 REQUIRE_E2E_BROWSER=1 0 skip）、build:bundled + smoke E2E、check_clean.py --strict、context_gate.py check 以及所有任务置 done 后的 check --final）；Python 3.11 语法下限静态核验（ast.parse feature_version=(3,11) 全 src）与已安装 3.11 解释器探测（仅离线已安装才跑，不下载）；(2) 16 进程并发压测多轮（复用/核查 T03 stress 脚本 .remediation-work/stress_t03.py，在最终代码上跑 16 进程多轮索引/map 落盘完整性，并连同新 test_store_processes.py 交叉验证）；(3) 双检回归：针对审查发现簇重跑定向行为回归（redaction canary、并发合并、CLI/server 边界、schema null 与 zod 差分、时序/rAF、Tailwind CSS 生成）并做 code-audit × TPIR 双台账一致性核实：核查 .audit/findings.jsonl、state.json、status.jsonl 格式与 code-audit 台账规则，把已修复并经测试证明的条目按 code-audit 规范标记/同步状态（out_of_scope 与有意保留项注明 D-xxx 决策理由），确认无孤儿无矛盾；(4) risks R01-R04 与 decisions 收尾核对（风险状态据实更新：R01/R02 已由压测与覆盖率验证可标 closed/mitigated，R03/R04 属外部环境固有约束保留 mitigated/open 并写明本机证据）；(5) 最后一个本地 commit 前所有任务 done 且 context_gate.py check --repo . 与 check --final 均 PASS，绝不 git push。",
+      "next_action": "执行 T13 第 1 步：读取 pyproject coverage 配置与 .remediation-work/stress_t03.py 及 .audit 台账格式，并行规划全量回归（Python coverage 全量 + viewer pnpm coverage）与 16 进程压测"
     }
   ],
   "decisions": [
@@ -323,26 +337,26 @@
     {
       "id": "R01",
       "risk": "修改 Store 锁与合并逻辑可能引入死锁或降低并发吞吐。",
-      "mitigation": "保持锁顺序固定 self._lock -> _PROCESS_INDEX_LOCK -> _exclusive_index_lock；锁内只做内存合并与原子写，不在持锁时做网络/子进程；跑多轮 16 进程压测与现有跨进程测试。",
-      "status": "open"
+      "mitigation": "锁顺序固定且锁内三方合并已由 T03/T12 测试与 20/20 轮进程压测验证；T13 继续跑 16 进程多轮压测做终检。",
+      "status": "mitigated"
     },
     {
       "id": "R02",
       "risk": "删除死模块与死属性写入时同步修改专属测试可能降低 coverage 行覆盖率。",
-      "mitigation": "删前以 map content_hash 不变性保护 map 输出；新增修复回归测试覆盖大量新分支；每批或关键批跑 coverage report 确认 ≥77%，若接近阈值则补活代码测试而非保留死代码。",
-      "status": "open"
+      "mitigation": "死代码删除已用 14 个 contentHash 金标保护 map 不变量并补活路径测试；T12 全量 coverage 待 T13 以 pyproject 门槛复核实测 ≥77% 后关闭。",
+      "status": "mitigated"
     },
     {
       "id": "R03",
       "risk": "环境受限边界无法在本机实测：真实外部 Apps Script/Sheet、macOS/Linux 原生行为、Windows symlink 特权分支与 POSIX 权限位。",
-      "mitigation": "用 127.0.0.1 本机假端点、SQLite WAL 副本、CI ubuntu/windows 工作流（含 3.11 job）覆盖；测试拆出非 symlink 部分使其在 Windows 本机必跑。",
-      "status": "open"
+      "mitigation": "本机已实测 Windows symlink 拆分（非 symlink 断言 0 skip 必跑）、Windows 原生 Chromium E2E 连续 3 次全过无孤儿进程、127.0.0.1 本地假端点覆盖网络边界；外部 Apps Script/macOS 原生行为仍靠 CI Ubuntu 工作流，本机不可测边界保持如实记录。",
+      "status": "mitigated"
     },
     {
       "id": "R04",
       "risk": "外部环境 PreToolUse hook 3s 超时偶发阻断工具调用。",
-      "mitigation": "控制每轮并行调用 ≤3 个，遇超时单发重试；关键进度及时落盘 LEDGER.json 并 checkpoint（上一阶段已验证此纪律有效）。",
-      "status": "open"
+      "mitigation": "PreToolUse hook 3s 超时在本轮仍偶发出现，已通过门禁先行确认 + 不盲目重发 + 单命令重试 + 每节点 CP 落盘控制，全部批次无丢失完成。",
+      "status": "mitigated"
     }
   ],
   "verification": [
@@ -535,6 +549,21 @@
       "at": "2026-12-31T03:11:57+08:00",
       "command": "pytest tests/test_robustness.py",
       "result": "非 symlink 越界断言不再 skip，仅 symlink 专属用例在无特权 Windows skip"
+    },
+    {
+      "at": "2026-12-31T03:45:47+08:00",
+      "command": "T12 全量 Python pytest",
+      "result": "1138 passed, 1 skipped"
+    },
+    {
+      "at": "2026-12-31T03:45:47+08:00",
+      "command": "T12 全量 Vitest + coverage",
+      "result": "63 files / 568 tests passed; coverage 95.34/86.53/94.79/96.61"
+    },
+    {
+      "at": "2026-12-31T03:45:47+08:00",
+      "command": "真实 Chromium E2E 与 helper node:test",
+      "result": "3 连续 smoke 全过 + 单命令 e2e:full 干净状态全过 + stale 拒绝 + 9/9 helper 测试通过"
     }
   ],
   "checkpoints": [
@@ -708,6 +737,15 @@
       "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：T12-a/b/c/d 完成，CP-018 落盘。本阶段验证了几条重要工程纪律：(1) 全局 autouse 隔离 fixture 采用先跑全量 1136 测试实证而非假设，结果一次全绿；(2) T2B-16 新测试初跑时 s_orphan 未出现，没有贸然改产品代码，而是分阶段打印 reader._index / 磁盘 index.json / _scan_maps 返回值定位到测试夹具自身是缺少 totals 的极简 doc 导致 builder.summary 抛 KeyError 被 _scan_maps 按契约跳过（skipped+1）——实证排障避免了对健康代码的误改；(3) 覆盖率断言基于先实测 classify_outcome 规则（trailing_errors>=2 才 unresolved_errors）再写精确非污染对照断言，杜绝 `or True` 弱断言；20 轮后台并发压测与前台独立文件编写并行推进节省墙钟时间且严格不触碰后台正在加载的文件。下一步 T12 剩余项已全部列在 notes (e)-(k)，从磁盘可直接恢复逐项实施。",
       "git_head": "a3fd2997eca8b3f5a673076024371621e6acec62",
       "next_action": "执行 T12 Viewer/TS/E2E/文档剩余护栏（T2C-28/32/33/34、T1-B3 tsconfig、zod↔JSON Schema 差分、README 参数表与测试时序核查）"
+    },
+    {
+      "id": "CP-019",
+      "at": "2026-12-31T03:45:48+08:00",
+      "stage": "T13-final-verification-stress-ledger",
+      "title": "T12 done: testability/E2E/docs guards complete; start T13 final gates, stress and ledger sync",
+      "strategy_review": "策略回顾（无限上下文门禁强制节点回顾）：T12 完成并落盘 CP-019，done=12 / in_progress=1 (T13)。本阶段核心经验：(1) 真正的跨层验证必须实跑而不能只静态推断——真实 Chromium E2E 先抓出了我们自己可见性 helper 里 el.textContent 让可见父元素替 aria-hidden 模糊子元素背书的漏洞，修成 TreeWalker 可见文本节点采集后才真正拦住了模糊预览误判；此后离线 Chromium node:test 还验证了 JSX 插值拆开的文本节点需用无分隔拼接再折叠空白（不能用空格 join）。(2) pnpm 不在 PATH 不等于不可用——找到 corepack 离线缓存 pnpm@10.33.0（与 packageManager 精确同版）并用 node <pnpm.cjs> 执行，完整跑通了真实 pnpm scripts、license 收集与 build:bundled，没有触碰网络也没有伪造产物。(3) 本机 wmic.exe 被沙箱黑名单策略拦截的提示不影响 Chromium 启动和场景执行；不触碰该黑名单程序。(4) 所有测试时序问题先实证——发现现有 sleep/waitFor 均已包 act，故只做真正消除 11 份重复 Date.now() 轮询的共享单调时钟 helper 收敛，不动必要的 debounce 窗口等待，全量 568 测试一次全绿。下一步 T13 按 notes 清单完成全门禁、coverage、16 进程压测、审查台账同步核实与 --final 门禁。",
+      "git_head": "cb6dc6cb84f6555b323a5baf25e0964d4b441f2d",
+      "next_action": "执行 T13：全量 coverage/pytest/vitest/benchmark/E2E 门禁、16 进程多轮并发压测、双检台账同步核实与 check --final"
     }
   ]
 }

@@ -1,4 +1,5 @@
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
+import { actWaitFor } from '@/testUtils';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NuqsAdapter } from 'nuqs/adapters/react';
@@ -49,13 +50,7 @@ function mount(sample: SampleMode) {
 }
 
 async function waitFor(check: () => boolean, timeout = 2000) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeout) throw new Error('timed out');
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  }
+  return actWaitFor(check, 'condition', timeout);
 }
 
 beforeEach(() => {

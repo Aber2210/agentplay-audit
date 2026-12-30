@@ -23,6 +23,7 @@ test-python:
 
 test-viewer:
 	cd viewer && pnpm test
+	cd viewer && pnpm run test:node-helpers
 
 lint:
 	cd python && ../$(VPY) -m ruff check src tests
@@ -35,12 +36,10 @@ check: lint test
 context-check:
 	$(PY) scripts/context_gate.py check --repo .
 
-# Build the web viewer (this also writes dist/THIRD_PARTY_LICENSES.txt) and copy it into the Python package
-# so `agentplay view` serves it.
+# Build the web viewer (writes dist/THIRD_PARTY_LICENSES.txt) and sync it cross-platform
+# into the Python package so `agentplay view` serves it (`node scripts/sync-bundled-viewer.mjs`).
 viewer:
-	cd viewer && pnpm run build
-	rm -rf python/src/agentplay/viewer
-	cp -r viewer/dist python/src/agentplay/viewer
+	cd viewer && pnpm run build:bundled
 
 run:
 	cd python && ../$(VPY) -m agentplay

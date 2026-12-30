@@ -1,0 +1,2100 @@
+{
+  "description": "Differential cases shared by Python jsonschema (python/tests/test_schema_differential.py) and viewer zod (viewer/src/core/schemaDifferential.test.ts). `op` applies to deepcopy(base) via RFC6901 JSON Pointer. expectZod == jsonSchemaValid unless `note` documents an intentional contract tolerance.",
+  "base": {
+    "schema": "agentplay/v1",
+    "session": {
+      "id": "sample",
+      "agentTool": "sample",
+      "cliVersion": "sample",
+      "startedAt": "2026-01-01T00:00:00Z",
+      "durationMs": 0.0,
+      "models": [
+        "sample",
+        "sample"
+      ],
+      "pathMode": "relative",
+      "truncated": true,
+      "skippedLines": 0,
+      "outcome": "sample",
+      "role": "sample",
+      "parentSessionId": "sample"
+    },
+    "totals": {
+      "calls": 0.0,
+      "requests": 0.0,
+      "userTurns": 0.0,
+      "subagents": 0.0,
+      "errors": 0.0,
+      "tokens": 0.0,
+      "costUsd": 0.0,
+      "filesTouched": 0.0,
+      "retries": 0.0,
+      "delays": 0.0,
+      "delayMs": 0.0,
+      "maxContext": 0.0,
+      "compactions": 0.0,
+      "llmLatencyP50": 0.0,
+      "llmLatencyP95": 0.0,
+      "outputTokens": 0.0,
+      "prsCreated": 0.0,
+      "filesCreated": 0.0,
+      "filesDeleted": 0.0,
+      "tasks": 0.0,
+      "commits": 0.0,
+      "prsMerged": 0.0,
+      "prsClosed": 0.0,
+      "prComments": 0.0,
+      "ticketsCreated": 0.0,
+      "ticketsUpdated": 0.0,
+      "artifacts": 0.0,
+      "skillsCreated": 0.0,
+      "skillsUpdated": 0.0,
+      "modelSwitches": 0.0,
+      "promptChars": 0.0,
+      "promptImages": 0.0,
+      "promptUrls": 0.0,
+      "errorsBySource": {},
+      "errorsByClass": {}
+    },
+    "repos": [
+      {
+        "id": "sample",
+        "name": "sample",
+        "remote": "sample"
+      },
+      {
+        "id": "sample",
+        "name": "sample",
+        "remote": "sample"
+      }
+    ],
+    "files": [
+      {
+        "id": 0,
+        "repo": "sample",
+        "path": "sample",
+        "reads": 0.0,
+        "edits": 0.0,
+        "hits": 0.0,
+        "first": 0.0,
+        "op": "create"
+      },
+      {
+        "id": 0,
+        "repo": "sample",
+        "path": "sample",
+        "reads": 0.0,
+        "edits": 0.0,
+        "hits": 0.0,
+        "first": 0.0,
+        "op": "create"
+      }
+    ],
+    "prs": [
+      {
+        "provider": "sample",
+        "repo": "sample",
+        "number": 0.0,
+        "url": "sample",
+        "seq": 0,
+        "state": "sample"
+      },
+      {
+        "provider": "sample",
+        "repo": "sample",
+        "number": 0.0,
+        "url": "sample",
+        "seq": 0,
+        "state": "sample"
+      }
+    ],
+    "agents": [
+      {
+        "id": "sample",
+        "parent": "sample",
+        "kind": "main",
+        "subagentType": "sample",
+        "launchSeq": 0,
+        "start": 0.0,
+        "end": 0.0,
+        "calls": 0.0,
+        "requests": 0.0,
+        "tokens": 0.0,
+        "cost": 0.0,
+        "outcome": "sample"
+      },
+      {
+        "id": "sample",
+        "parent": "sample",
+        "kind": "main",
+        "subagentType": "sample",
+        "launchSeq": 0,
+        "start": 0.0,
+        "end": 0.0,
+        "calls": 0.0,
+        "requests": 0.0,
+        "tokens": 0.0,
+        "cost": 0.0,
+        "outcome": "sample"
+      }
+    ],
+    "tasks": [
+      {
+        "n": 0,
+        "id": "sample",
+        "name": "sample",
+        "source": "segments",
+        "startSeq": 0,
+        "endSeq": 0,
+        "startT": 0.0,
+        "endT": 0.0,
+        "firstTurn": 0.0,
+        "lastTurn": 0.0
+      },
+      {
+        "n": 0,
+        "id": "sample",
+        "name": "sample",
+        "source": "segments",
+        "startSeq": 0,
+        "endSeq": 0,
+        "startT": 0.0,
+        "endT": 0.0,
+        "firstTurn": 0.0,
+        "lastTurn": 0.0
+      }
+    ],
+    "events": [
+      {
+        "seq": 0,
+        "t": 0.0,
+        "kind": "sample",
+        "agent": "sample",
+        "err": true,
+        "tool": "sample",
+        "verb": "sample",
+        "targets": [
+          {
+            "file": 0,
+            "scope": "outside",
+            "label": "sample",
+            "touch": "hit",
+            "op": "create"
+          },
+          {
+            "file": 0,
+            "scope": "outside",
+            "label": "sample",
+            "touch": "hit",
+            "op": "create"
+          }
+        ],
+        "vcs": {
+          "provider": "sample",
+          "action": "sample",
+          "repo": "sample",
+          "number": 0.0
+        },
+        "cat": "file",
+        "outBytes": 0.0,
+        "dur": 0.0,
+        "server": "sample",
+        "skill": "sample",
+        "subagentType": "sample",
+        "model": "sample",
+        "child": "sample",
+        "host": "sample",
+        "in": 0.0,
+        "cw": 0.0,
+        "cr": 0.0,
+        "out": 0.0,
+        "cost": 0.0,
+        "chars": 0.0,
+        "errClass": "sample",
+        "exitCode": 0.0,
+        "retryOf": 0,
+        "attempt": 0,
+        "latency": 0.0,
+        "stop": "sample",
+        "thinking": true,
+        "toolCalls": 0.0,
+        "textChars": 0.0,
+        "source": "llm",
+        "hook": "sample",
+        "hookEvent": "sample",
+        "srcUuid": "sample",
+        "retry": true,
+        "cause": "tool",
+        "ms": 0.0,
+        "ref": 0,
+        "trigger": "sample",
+        "preTokens": 0.0,
+        "postTokens": 0.0,
+        "task": 0,
+        "images": 0.0,
+        "urls": 0.0,
+        "repo": "sample",
+        "sha": "sample",
+        "files": 0.0,
+        "ins": 0.0,
+        "del": 0.0,
+        "number": 0.0,
+        "url": "sample",
+        "tracker": "sample",
+        "action": "sample",
+        "id": "sample",
+        "title": "sample",
+        "bytes": 0.0,
+        "version": 0.0,
+        "name": "sample",
+        "from": "sample",
+        "to": "sample"
+      },
+      {
+        "seq": 0,
+        "t": 0.0,
+        "kind": "sample",
+        "agent": "sample",
+        "err": true,
+        "tool": "sample",
+        "verb": "sample",
+        "targets": [
+          {
+            "file": 0,
+            "scope": "outside",
+            "label": "sample",
+            "touch": "hit",
+            "op": "create"
+          },
+          {
+            "file": 0,
+            "scope": "outside",
+            "label": "sample",
+            "touch": "hit",
+            "op": "create"
+          }
+        ],
+        "vcs": {
+          "provider": "sample",
+          "action": "sample",
+          "repo": "sample",
+          "number": 0.0
+        },
+        "cat": "file",
+        "outBytes": 0.0,
+        "dur": 0.0,
+        "server": "sample",
+        "skill": "sample",
+        "subagentType": "sample",
+        "model": "sample",
+        "child": "sample",
+        "host": "sample",
+        "in": 0.0,
+        "cw": 0.0,
+        "cr": 0.0,
+        "out": 0.0,
+        "cost": 0.0,
+        "chars": 0.0,
+        "errClass": "sample",
+        "exitCode": 0.0,
+        "retryOf": 0,
+        "attempt": 0,
+        "latency": 0.0,
+        "stop": "sample",
+        "thinking": true,
+        "toolCalls": 0.0,
+        "textChars": 0.0,
+        "source": "llm",
+        "hook": "sample",
+        "hookEvent": "sample",
+        "srcUuid": "sample",
+        "retry": true,
+        "cause": "tool",
+        "ms": 0.0,
+        "ref": 0,
+        "trigger": "sample",
+        "preTokens": 0.0,
+        "postTokens": 0.0,
+        "task": 0,
+        "images": 0.0,
+        "urls": 0.0,
+        "repo": "sample",
+        "sha": "sample",
+        "files": 0.0,
+        "ins": 0.0,
+        "del": 0.0,
+        "number": 0.0,
+        "url": "sample",
+        "tracker": "sample",
+        "action": "sample",
+        "id": "sample",
+        "title": "sample",
+        "bytes": 0.0,
+        "version": 0.0,
+        "name": "sample",
+        "from": "sample",
+        "to": "sample"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "null:.session.agentTool",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/agentTool",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.cliVersion",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/cliVersion",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.durationMs",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/durationMs",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.pathMode",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/pathMode",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.truncated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/truncated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.skippedLines",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/skippedLines",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.outcome",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/outcome",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.role",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/role",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.session.parentSessionId",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/session/parentSessionId",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.calls",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/calls",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.requests",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/requests",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.userTurns",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/userTurns",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.subagents",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/subagents",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.errors",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/errors",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.tokens",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/tokens",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.costUsd",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/costUsd",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.filesTouched",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/filesTouched",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.retries",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/retries",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.delays",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/delays",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.delayMs",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/delayMs",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.maxContext",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/maxContext",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.compactions",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/compactions",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.llmLatencyP50",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/llmLatencyP50",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.llmLatencyP95",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/llmLatencyP95",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.outputTokens",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/outputTokens",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.prsCreated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/prsCreated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.filesCreated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/filesCreated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.filesDeleted",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/filesDeleted",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.tasks",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/tasks",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.commits",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/commits",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.prsMerged",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/prsMerged",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.prsClosed",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/prsClosed",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.prComments",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/prComments",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.ticketsCreated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/ticketsCreated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.ticketsUpdated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/ticketsUpdated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.artifacts",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/artifacts",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.skillsCreated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/skillsCreated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.skillsUpdated",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/skillsUpdated",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.modelSwitches",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/modelSwitches",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.promptChars",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/promptChars",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.promptImages",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/promptImages",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.totals.promptUrls",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/totals/promptUrls",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.repos[].remote",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/repos/0/remote",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.files[].reads",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/files/0/reads",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.files[].edits",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/files/0/edits",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.files[].hits",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/files/0/hits",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.files[].first",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/files/0/first",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.files[].op",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/files/0/op",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.prs[].repo",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/prs/0/repo",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.prs[].state",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/prs/0/state",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].parent",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/parent",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].kind",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/kind",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].subagentType",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/subagentType",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].launchSeq",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/launchSeq",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].start",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/start",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].end",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/end",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].calls",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/calls",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].requests",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/requests",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].tokens",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/tokens",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].cost",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/cost",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.agents[].outcome",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/agents/0/outcome",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].id",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/id",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].name",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/name",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].source",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/source",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].startSeq",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/startSeq",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].endSeq",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/endSeq",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].startT",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/startT",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].endT",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/endT",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].firstTurn",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/firstTurn",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.tasks[].lastTurn",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/tasks/0/lastTurn",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].seq",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/seq",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].agent",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/agent",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].err",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/err",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].tool",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/tool",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].verb",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/verb",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].targets[].file",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/targets/0/file",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].targets[].label",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/targets/0/label",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].targets[].op",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/targets/0/op",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].vcs.repo",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/vcs/repo",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].vcs.number",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/vcs/number",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].cat",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/cat",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].outBytes",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/outBytes",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].dur",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/dur",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].server",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/server",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].skill",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/skill",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].subagentType",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/subagentType",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].model",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/model",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].child",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/child",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].host",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/host",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].in",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/in",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].cw",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/cw",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].cr",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/cr",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].out",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/out",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].cost",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/cost",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].chars",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/chars",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].errClass",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/errClass",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].exitCode",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/exitCode",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].retryOf",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/retryOf",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].attempt",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/attempt",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].latency",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/latency",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].stop",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/stop",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].thinking",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/thinking",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].toolCalls",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/toolCalls",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].textChars",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/textChars",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].source",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/source",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].hook",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/hook",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].hookEvent",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/hookEvent",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].srcUuid",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/srcUuid",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].retry",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/retry",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].cause",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/cause",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].ms",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/ms",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].ref",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/ref",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].trigger",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/trigger",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].preTokens",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/preTokens",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].postTokens",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/postTokens",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].task",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/task",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].images",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/images",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].urls",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/urls",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].repo",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/repo",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].sha",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/sha",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].files",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/files",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].ins",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/ins",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].del",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/del",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].number",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/number",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].url",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/url",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].tracker",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/tracker",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].action",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/action",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].id",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/id",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].title",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/title",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].bytes",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/bytes",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].version",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/version",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].name",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/name",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].from",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/from",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "null:.events[].to",
+      "group": "nullable",
+      "op": "replace",
+      "path": "/events/0/to",
+      "value": null,
+      "jsonSchemaValid": true,
+      "expectZod": true
+    },
+    {
+      "name": "top:extra_passthrough",
+      "group": "positive",
+      "op": "replace",
+      "path": "/extraKey",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": {
+        "nested": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "top:legacy_schema_literal",
+      "group": "boundary",
+      "op": "replace",
+      "path": "/schema",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": "entelligence.session-map/v1"
+    },
+    {
+      "name": "top:schema_v2",
+      "group": "negative",
+      "op": "replace",
+      "path": "/schema",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "agentplay/v2"
+    },
+    {
+      "name": "top:schema_wrong_type",
+      "group": "negative",
+      "op": "replace",
+      "path": "/schema",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": 123
+    },
+    {
+      "name": "top:remove_schema",
+      "group": "negative",
+      "op": "remove",
+      "path": "/schema",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "top:remove_session",
+      "group": "negative",
+      "op": "remove",
+      "path": "/session",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "top:session_null",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "top:remove_totals",
+      "group": "negative",
+      "op": "remove",
+      "path": "/totals",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "top:remove_events",
+      "group": "negative",
+      "op": "remove",
+      "path": "/events",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "top:events_null",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "top:events_object",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": {}
+    },
+    {
+      "name": "top:events_empty_array",
+      "group": "boundary",
+      "op": "replace",
+      "path": "/events",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": []
+    },
+    {
+      "name": "session:remove_id",
+      "group": "negative",
+      "op": "remove",
+      "path": "/session/id",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "session:id_null",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/id",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "session:id_number",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/id",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": 42
+    },
+    {
+      "name": "session:remove_startedAt",
+      "group": "negative",
+      "op": "remove",
+      "path": "/session/startedAt",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "session:startedAt_null",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/startedAt",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "session:pathMode_custom_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/session/pathMode",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "custom_mode",
+      "note": "schema.ts uses open string (optStr) for session.pathMode so future pathMode values degrade instead of failing; JSON Schema enum lists current producer values."
+    },
+    {
+      "name": "session:pathMode_dirs_only_ok",
+      "group": "positive",
+      "op": "replace",
+      "path": "/session/pathMode",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": "dirs_only"
+    },
+    {
+      "name": "session:truncated_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/truncated",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "yes"
+    },
+    {
+      "name": "session:skippedLines_negative",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/skippedLines",
+      "jsonSchemaValid": true,
+      "expectZod": false,
+      "value": -1,
+      "note": "schema.ts guards session.skippedLines with nonNegInt (skipped line count cannot be negative); JSON Schema types it integer|null without a minimum."
+    },
+    {
+      "name": "session:durationMs_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/session/durationMs",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "long"
+    },
+    {
+      "name": "session:durationMs_negative",
+      "group": "boundary",
+      "op": "replace",
+      "path": "/session/durationMs",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": -1
+    },
+    {
+      "name": "totals:errorsByClass_null",
+      "group": "nullable_extra",
+      "op": "replace",
+      "path": "/totals/errorsByClass",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "totals:errorsBySource_null",
+      "group": "nullable_extra",
+      "op": "replace",
+      "path": "/totals/errorsBySource",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "totals:calls_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/totals/calls",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "five"
+    },
+    {
+      "name": "totals:calls_negative",
+      "group": "boundary",
+      "op": "replace",
+      "path": "/totals/calls",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": -5
+    },
+    {
+      "name": "files:remove_id",
+      "group": "negative",
+      "op": "remove",
+      "path": "/files/0/id",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "files:id_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/files/0/id",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "zero"
+    },
+    {
+      "name": "files:id_negative",
+      "group": "negative",
+      "op": "replace",
+      "path": "/files/0/id",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": -1
+    },
+    {
+      "name": "files:remove_path",
+      "group": "negative",
+      "op": "remove",
+      "path": "/files/0/path",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "files:op_unknown_vocab",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/files/0/op",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "teleport",
+      "note": "fileOpSchema in schema.ts drops unknown op neutrally to undefined via .catch(undefined) rather than rewriting to a real op or failing the file."
+    },
+    {
+      "name": "files:op_delete_ok",
+      "group": "positive",
+      "op": "replace",
+      "path": "/files/0/op",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": "delete"
+    },
+    {
+      "name": "event:remove_kind",
+      "group": "negative",
+      "op": "remove",
+      "path": "/events/0/kind",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "event:kind_number",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/kind",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": 123
+    },
+    {
+      "name": "event:remove_t",
+      "group": "negative",
+      "op": "remove",
+      "path": "/events/0/t",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "note": "schema.ts gives events[].t a default of 0 for hand-authored/legacy docs; the producer always writes t and JSON Schema requires it."
+    },
+    {
+      "name": "event:t_null",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/t",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": null
+    },
+    {
+      "name": "event:t_negative",
+      "group": "boundary",
+      "op": "replace",
+      "path": "/events/0/t",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": -5
+    },
+    {
+      "name": "event:t_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/t",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "now"
+    },
+    {
+      "name": "event:seq_negative",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/seq",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": -1
+    },
+    {
+      "name": "event:seq_float",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/seq",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": 1.5
+    },
+    {
+      "name": "event:seq_null_ok",
+      "group": "nullable_extra",
+      "op": "replace",
+      "path": "/events/0/seq",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": null
+    },
+    {
+      "name": "event:target_touch_bad",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/targets/0/touch",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "write"
+    },
+    {
+      "name": "event:target_touch_upper",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/targets/0/touch",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "HIT"
+    },
+    {
+      "name": "event:target_remove_touch",
+      "group": "negative",
+      "op": "remove",
+      "path": "/events/0/targets/0/touch",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "event:target_touch_read_ok",
+      "group": "positive",
+      "op": "replace",
+      "path": "/events/0/targets/0/touch",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": "read"
+    },
+    {
+      "name": "event:target_scope_inside",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/targets/0/scope",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "inside"
+    },
+    {
+      "name": "event:target_file_negative",
+      "group": "negative",
+      "op": "replace",
+      "path": "/events/0/targets/0/file",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": -2
+    },
+    {
+      "name": "event:target_op_unknown_catch",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/events/0/targets/0/op",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "fly-away",
+      "note": "fileOpSchema in schema.ts drops unknown op neutrally to undefined via .catch(undefined) rather than rewriting to a real op or failing the target."
+    },
+    {
+      "name": "agents:remove_id",
+      "group": "negative",
+      "op": "remove",
+      "path": "/agents/0/id",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "agents:kind_alien_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/agents/0/kind",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "alien",
+      "note": "agents[].kind is strDefault('main') (open string) in schema.ts so new agent kinds degrade instead of failing the page; JSON Schema enum lists current kinds."
+    },
+    {
+      "name": "agents:kind_main_ok",
+      "group": "positive",
+      "op": "replace",
+      "path": "/agents/0/kind",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": "main"
+    },
+    {
+      "name": "agents:kind_null_ok",
+      "group": "nullable_extra",
+      "op": "replace",
+      "path": "/agents/0/kind",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": null
+    },
+    {
+      "name": "tasks:n_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/tasks/0/n",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "1",
+      "note": "schema.ts tasks uses z.array(sessionMapTaskSchema).optional().catch(undefined): malformed task blocks are dropped per docs/format.md malformed-tasks fallback rule (fall back to per-user-turn windows) instead of failing the whole map."
+    },
+    {
+      "name": "tasks:n_float",
+      "group": "negative",
+      "op": "replace",
+      "path": "/tasks/0/n",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": 1.5,
+      "note": "schema.ts tasks uses z.array(sessionMapTaskSchema).optional().catch(undefined): malformed task blocks are dropped per docs/format.md malformed-tasks fallback rule (fall back to per-user-turn windows) instead of failing the whole map."
+    },
+    {
+      "name": "tasks:n_null",
+      "group": "nullable_extra",
+      "op": "replace",
+      "path": "/tasks/0/n",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": null,
+      "note": "schema.ts tasks uses z.array(sessionMapTaskSchema).optional().catch(undefined): malformed task blocks are dropped per docs/format.md malformed-tasks fallback rule (fall back to per-user-turn windows) instead of failing the whole map."
+    },
+    {
+      "name": "tasks:remove_n",
+      "group": "negative",
+      "op": "remove",
+      "path": "/tasks/0/n",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "note": "schema.ts tasks uses z.array(sessionMapTaskSchema).optional().catch(undefined): malformed task blocks are dropped per docs/format.md malformed-tasks fallback rule (fall back to per-user-turn windows) instead of failing the whole map."
+    },
+    {
+      "name": "tasks:source_unknown_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/tasks/0/source",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "other",
+      "note": "schema.ts tasks uses z.array(sessionMapTaskSchema).optional().catch(undefined): malformed task blocks are dropped per docs/format.md malformed-tasks fallback rule (fall back to per-user-turn windows) instead of failing the whole map. source is also an open string in sessionMapTaskSchema."
+    },
+    {
+      "name": "prs:remove_url",
+      "group": "negative",
+      "op": "remove",
+      "path": "/prs/0/url",
+      "jsonSchemaValid": false,
+      "expectZod": false
+    },
+    {
+      "name": "prs:number_string",
+      "group": "negative",
+      "op": "replace",
+      "path": "/prs/0/number",
+      "jsonSchemaValid": false,
+      "expectZod": false,
+      "value": "12"
+    },
+    {
+      "name": "prs:number_float",
+      "group": "negative",
+      "op": "replace",
+      "path": "/prs/0/number",
+      "jsonSchemaValid": true,
+      "expectZod": true,
+      "value": 12.5
+    }
+  ]
+}
