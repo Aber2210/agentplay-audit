@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T04:05:40+08:00",
+  "updated_at": "2026-12-31T04:23:35+08:00",
   "stage": "T13-final-verification-stress-ledger",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "修复 Store.get / index 懒加载的 R1-A-03 残余错位行泄露并补红绿测试，随后在新冻结代码提交上完成 TPIR 10+6 回归、Python 门禁复跑、.audit 台账同步与 T13 收官",
+  "next_action": "冻结 H_CODE3 并复跑全部 Python/TPIR/压测门禁与 .audit verify --strict/report，出双裁决分开的回归报告后收官 T13",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T04:05:40+08:00",
+    "reviewed_at": "2026-12-31T04:23:35+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-020"
+    "last_checkpoint": "CP-021"
   },
   "tasks": [
     {
@@ -231,8 +231,8 @@
       "priority": "P0",
       "status": "in_progress",
       "title": "全量终检、并发压测与双检回归（make check 等价全门禁、coverage 门槛、benchmark、E2E、16 进程并发压测多轮、check_clean、context_gate --final、审查台账同步核实）",
-      "notes": "在冻结提交 70430fe 上已完成：Python coverage（1138 passed/1 skipped，TOTAL 88% >= 77%，coverage report RC=0）、ruff、check_clean 两种模式、benchmark、3.11 AST 语法下限（64 src 文件 0 失败）；Viewer typecheck/strict tsc、568 Vitest 全过且 coverage 95.34/86.53/94.79/96.61 过阈值、test:node-helpers 9 过 0 skip（REQUIRE_E2E_BROWSER=1）、build:bundled 与真实 Chromium E2E 全 RC=0（均有本机 corepack 离线缓存 pnpm@10.33.0 实跑证据）；16 进程 x 10 轮 x 10 trial 压测全过（1600 次并发保存 0 丢行/0 字段丢/0 .corrupt-*）。TPIR verification-plan 回归实跑发现 R1-A-01、R1-A-02（严格 t0-t3 屏障 3/3）PASS，但 R1-A-03 存在残余真实缺陷：错位行 key='s_evil' 显式 sessionId='s2' 在 map 缺 totals 被 _scan_maps 跳过重建时，_reconcile_orphans 不触发去重 pop，Store.get('s_evil') 泄露 s2 文档；RED 证据已落盘 _tpir/post-fix-regression/red-before-fix-R1-A-03.txt（不改 round-01）。",
-      "next_action": "在 Store.get 增加行 sessionId 与读出文档 session.id 归属校验、在 index 懒加载坏行清理中剔除显式 sessionId 与键不一致的行并持久化删除；补最小 doc/完整 doc/HTTP /api/map-doc/自定义 key 回归测试；修 tpir_postfix_regression.py 工作目录创建后在新冻结提交 H_CODE2 重跑 10+6 断言、Python 门禁与压测；官方 CLI 同步 .audit 并出两份分开裁决的 REPORT.md；最终 context_gate check --final 双 PASS 后本地提交。"
+      "notes": "R1-A-03 残余已修复并红绿闭环（新增 3 条 pytest 在 70430fe 上 3 failed 红灯、修复后全绿，HTTP /api/map-doc 亦 404；Store.get 校验行 sessionId 与文档 session.id，懒加载剔除显式 sessionId 与键不一致行并经 merge 持久化删除）。在 H_CODE2=62974e273675f6c44950466536623543c7e0df2d 上实测：Python ruff、check_clean 双模式、全量 coverage pytest（1141 passed/1 skipped，coverage report RC=0，TOTAL 88%）、benchmark --check、3.11 AST（64 文件 0 失败）、CLI reindex 写失败子进程 rc=1 且 stderr 简洁无 Traceback、16 进程 x 10 轮 x 10 trial 压测（1600 并发保存 0 丢失/0 字段丢/0 corrupt）全过；TPIR 10 计划断言 + 6 CAND 共 16 条实跑 16/16 PASS。官方 audit.py scan --rescan 将 19 条已修复 L1 全部标 stale（未滥用 false_positive，原 false_positive 23 条不变），同时检出 1 条 T05 新增 _new_tmp_file 的 except OSError: pass（COR003:3ce1d8:d74ff0~2）。已将 _common.py 该处改为清理临时文件并重新 raise OSError 并补单测（消除最后一条 active 而不粉饰），即将提交 H_CODE3 并重跑全门禁与 .audit verify/report。",
+      "next_action": "提交 H_CODE3（_common 去 pass + 单测 + LEDGER），在干净 H_CODE3 上重跑 Python coverage/ruff/check_clean/benchmark/AST/reindex-rc/压测与 TPIR 16/16；用 audit.py scan --rescan/mark/report/verify --strict 确认 active=0 并写 .audit/post-remediation-sync.json 与 _tpir/post-fix-regression/REPORT.md（两份裁决分开、D-004 透明说明、independence 上限 CONDITIONAL_PASS）；T13 置 done 后 context_gate --final 双 PASS 并本地提交台账。"
     }
   ],
   "decisions": [
@@ -331,6 +331,12 @@
       "at": "2026-12-31T02:27:59+08:00",
       "decision": "codex 多文件 apply_patch 漏文件问题独立成修复项",
       "rationale": "_apply_patch_input 历史上按死正则消费者 file_paths.py 的契约写重复 file_path JSON 键，但真实 builder 用 json.loads 且 codex apply_patch 工具别名是 Edit（不命中 file_ops 的 apply_patch 分支），导致多文件补丁只映射最后一个 file_path。T11-A 保持纯死代码删除的 contentHash 100% 不变不混入行为变更；在 T11-B 单独修改 file_ops 对含非空 patch 键输入按补丁头解析文件并在 diff 核验后更新对应金标与测试。"
+    },
+    {
+      "id": "D-017",
+      "at": "2026-12-31T04:23:34+08:00",
+      "decision": "code-audit 台账收敛采用真实代码清理消除新检出的 COR003 pass 分支，19 条历史 L1 凭代码/文档契约修复后的证据消失由官方 scan --rescan 标 stale，绝不将真缺陷标 false_positive",
+      "rationale": "原 23 条 false_positive 是基线时已人工核实的误报；本次 19 条 L1 在基线时为真缺陷，修复后证据行消失标 stale 语义准确且保留历史记录；新检出的 _new_tmp_file os.close except pass 改为 unlink+raise 后重扫自然失效，比手工标 false_positive 更诚实可复核"
     }
   ],
   "risks": [
@@ -755,6 +761,15 @@
       "strategy_review": "策略回顾：磁盘 LEDGER.json/LEDGER.md 与 CP-001..CP-019 完整保留跨压缩事实；本轮恢复后先用 context_gate check 与 git status 核实磁盘真实状态（HEAD=70430fe，工作区干净），未凭记忆假设 H_CODE2 已产生。验证策略证明有效：TPIR 原字面回归比仅靠现有 pytest 更能暴露残余路径（最小 doc 缺 totals 时 _scan_maps 跳过 summary 使旧去重副作用失效）。不修改 _tpir/round-01 历史 FAIL；同一修复者回归 independence 记 context=asserted/execution=shared，形式 DoD 上限 CONDITIONAL_PASS，两份裁决分开报告不合成 PASS。",
       "git_head": "70430fe02b82ce8024e90dae316bfb1824704767",
       "next_action": "修复 Store.get / index 懒加载的 R1-A-03 残余错位行泄露并补红绿测试，随后在新冻结代码提交上完成 TPIR 10+6 回归、Python 门禁复跑、.audit 台账同步与 T13 收官"
+    },
+    {
+      "id": "CP-021",
+      "at": "2026-12-31T04:23:35+08:00",
+      "stage": "T13-final-verification-stress-ledger",
+      "title": "T13 mid-node review: H_CODE2 all gates + TPIR 16/16 green; fixing last new COR003 pass finding before H_CODE3 freeze",
+      "strategy_review": "策略回顾：继续以磁盘 LEDGER/CP 与 git HEAD 为唯一事实源。R1-A-03 教训已转化为通用纪律——不能用副作用巧合（_scan_maps 成功重建触发去重 pop）代替读取点归属校验；同理 audit.py verify exit 0 也不能只看汇总（本次新检出 COR003~2 已逐条查看源码与上下文，选择真实消除静默 pass 而非直接标 false_positive）。H_CODE2 因新增 _common 卫生修复将被 H_CODE3 取代，所有 Python/TPIR/压测门禁在 H_CODE3 上完整重跑绑定；Viewer 目录自 70430fe 起零改动（git diff 证明），Viewer 门禁证据按哈希沿用。round-01 保持只读不改。",
+      "git_head": "62974e273675f6c44950466536623543c7e0df2d",
+      "next_action": "冻结 H_CODE3 并复跑全部 Python/TPIR/压测门禁与 .audit verify --strict/report，出双裁决分开的回归报告后收官 T13"
     }
   ]
 }

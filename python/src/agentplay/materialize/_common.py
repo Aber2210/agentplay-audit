@@ -147,7 +147,11 @@ def _new_tmp_file(path: Path) -> Path:
     try:
         os.close(fd)
     except OSError:
-        pass
+        # Do not swallow close failure or leak the temp file/fd state to callers:
+        # unlink our own temp file best-effort and let callers' OSError path handle it.
+        with contextlib.suppress(OSError):
+            Path(name).unlink(missing_ok=True)
+        raise
     return Path(name)
 
 

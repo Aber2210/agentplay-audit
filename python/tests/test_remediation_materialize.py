@@ -316,3 +316,23 @@ def test_warn_once_is_capped_and_thread_safe(monkeypatch, caplog) -> None:
     for t in threads:
         t.join(timeout=5)
     assert [r.getMessage() for r in caplog.records if "shared warning" in r.getMessage()] == ["shared warning"]
+
+
+def test_new_tmp_file_close_failure_unlinks_and_reraises(tmp_path, monkeypatch) -> None:
+    real_mkstemp = _common.tempfile.mkstemp
+    real_close = _common.os.close
+
+    def flaky_close(fd: int) -> None:
+        real_close(fd)
+        raise OSError(5, "simulated close failure")
+
+    monkeypatch.setattr(_common.os, "close", flaky_close)
+    with pytest.raises(OSError, match="simulated close failure"):
+        _common._new_tmp_file(tmp_path / "target.json")
+    assert list(tmp_path.glob("target.json*")) == []
+    monkeypatch.setattr(_common.os, "close", real_close)
+
+    ok_tmp = _common._new_tmp_file(tmp_path / "target.json")
+    assert ok_tmp.is_file()
+    ok_tmp.unlink()
+    assert real_mkstemp is not None
