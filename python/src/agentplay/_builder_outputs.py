@@ -469,14 +469,32 @@ def classify_outcome(events: list[dict[str, Any]], last_text: str) -> str:
         last_verify = verifies[-1]["seq"]
         if not any(e.get("kind") == "edit" and e["seq"] > last_verify for e in events):
             return "verified"
-    trailing_errors = sum(1 for e in tail if e.get("err") and e.get("kind") != "error") or sum(
-        1 for e in tail if e.get("kind") == "error"
-    )
+    # Count every error in the tail once: tool/other events carrying `err` AND
+    # standalone `kind == "error"` events. The old `sum(...) or sum(...)` short-circuit
+    # dropped standalone errors whenever any tool error existed.
+    trailing_errors = sum(1 for e in tail if e.get("err") or e.get("kind") == "error")
     if trailing_errors >= 2:
         return "unresolved_errors"
-    last = events[-1]
-    if last.get("kind") in ("edit", "exec") and not last_text.strip():
-        return "incomplete"
+    # Rule 6: lane ends on an edit/exec with no assistant text after it. The
+    # `llm` request event for that tool-use response is emitted after `edit`/`exec`,
+    # so check for trailing assistant text (`textChars`) rather than `events[-1].kind`.
+    last_work_idx = next(
+        (i for i in range(len(events) - 1, -1, -1) if events[i].get("kind") in ("edit", "exec")),
+        None,
+    )
+    if last_work_idx is not None:
+        after = events[last_work_idx + 1 :]
+        text_after = any(e.get("kind") == "llm" and (e.get("textChars") or 0) > 0 for e in after)
+        ends_on_work = (
+            # Only trailing `llm` request records after the work event: a later
+            # `pr_merge`/`commit`/`user`/`error` etc. means the lane did NOT end on
+            # the edit/exec itself.
+            all(e.get("kind") == "llm" for e in after)
+            and not text_after
+            and (not last_text.strip() or bool(after))
+        )
+        if ends_on_work:
+            return "incomplete"
     return "completed"
 
 

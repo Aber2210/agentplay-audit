@@ -199,6 +199,7 @@ Every event has these fields:
   - `exitCode`;
   - `retryOf`: the `seq` of the failed attempt it repeats (same agent, tool, verb or server, and first target, within the last 8 calls);
   - `attempt`: 2 or higher.
+  - `errClass` also takes `truncated` on tool calls whose `tool_result` arrived after the map's event cap; such calls carry `err: false` (outcome unknown past the cut, not a failure).
 - **`error` events** record failures that are not tied to one tool call. Their `errClass` is one of `rate_limit`, `usage_limit`, `spend_limit`, `overloaded`, `server_error`, `auth`, `bad_request`, `api_error`, `refusal_fallback`, `hook_blocking`, `hook_error` or `interrupted`.
   - For a hook failure, `hook` is the hook's name (such as `PostToolUse:Bash`) and `hookEvent` the event it ran on (such as `PostToolUse`). `ref` is the `seq` of the tool call the hook ran after, when there is one. `srcUuid` is the id of the transcript record, an opaque random value that lets a viewer on the machine that recorded the session look the hook's message and command up; neither is ever stored.
 - **`delay` events** are produced at these thresholds in the reference producer: a tool call of 30 s or more, model latency of 60 s or more, or a stall where the main agent was idle for 120 s or more while not waiting on the user.
@@ -220,7 +221,7 @@ Every event has these fields:
 
 ## Content hash
 
-`contentHash` is the SHA-256 of the canonical JSON of the map, with `session.cliVersion` removed. Canonical JSON means sorted keys, compact separators and UTF-8. Two producers that agree on a map produce the same hash, so independent builders can be checked against each other.
+`contentHash` is the SHA-256 of the canonical JSON of the map, with `session.cliVersion` and the top-level `provenance` removed. Canonical JSON means sorted keys, compact separators, `ensure_ascii=False` and UTF-8 encoding. `session.cliVersion` varies by CLI upgrade and `provenance` records where a copy was imported from (`agentplay import` writes it), so neither is part of the session's content; excluding both keeps a re-import or re-export of the same map hash-identical. Two producers that agree on a map produce the same hash, so independent builders can be checked against each other.
 
 ## Writing a producer
 

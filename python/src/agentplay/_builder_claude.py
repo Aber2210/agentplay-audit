@@ -120,25 +120,39 @@ def user_turns(lines: Iterable[str]) -> list[tuple[int, dict[str, Any], str]]:
     return turns
 
 
+_TOOL_USE_ID_RE = re.compile(r'"tool_use_id"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
 def _tool_result_ids(path: Path, wanted: set[str]) -> set[str]:
     """Which of ``wanted`` have a ``tool_result`` anywhere in the transcript.
 
     Only used when a map was truncated: it separates "the result is past the cut"
-    (``truncated``) from "no result was ever recorded" (``no_result``). Two cheap
-    filters keep the pass near-free: lines without the ``tool_result`` marker are
-    skipped before ``json.loads``, and so are lines that do not contain any wanted
-    id in quoted form (a huge session usually has many results for other calls).
+    (``truncated``) from "no result was ever recorded" (``no_result``). Linear in
+    file size: lines without ``tool_result`` are skipped, and other lines are
+    scanned once in C by a single ``tool_use_id`` regex with O(1) set lookups (no
+    O(needles x lines) substring loop). Candidate lines are then verified with
+    ``json.loads`` so only real ``tool_result`` blocks contribute ids in ``wanted``.
     """
     ids: set[str] = set()
-    needles = [f'"{tid}"' for tid in wanted]
-    if not needles:
+    if not wanted:
         return ids
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if '"tool_result"' not in line:
                     continue
-                if not any(n in line for n in needles):
+                for match in _TOOL_USE_ID_RE.finditer(line):
+                    raw_id = match.group(1)
+                    if "\\" in raw_id:
+                        try:
+                            cand = json.loads(f'"{raw_id}"')
+                        except ValueError:
+                            continue
+                    else:
+                        cand = raw_id
+                    if cand in wanted and cand not in ids:
+                        break
+                else:
                     continue
                 try:
                     d = json.loads(line)
@@ -151,9 +165,9 @@ def _tool_result_ids(path: Path, wanted: set[str]) -> set[str]:
                 for x in content:
                     if isinstance(x, dict) and x.get("type") == "tool_result":
                         tid = x.get("tool_use_id")
-                        if isinstance(tid, str):
+                        if isinstance(tid, str) and tid in wanted:
                             ids.add(tid)
-                if len(ids) == len(wanted):
+                if len(ids) >= len(wanted):
                     break
     except OSError:
         return set()

@@ -532,6 +532,91 @@ class LocalSource:
         )
         return index
 
+    def _head_and_size(
+        self,
+        label: str,
+        path: Path,
+        *,
+        stop_when: Callable[[bytes], bool] | None = _agent_detected,
+        max_bytes: int | None = None,
+        before_head: Callable[[], str | None] | None = None,
+    ) -> tuple[bytes, int] | None:
+        """Shared stat / size-0 / pre-head gate / bounded head-read skeleton.
+
+        Returns ``(head, size)`` on success. On failure records the discovery
+        reason and returns ``None``: a non-file (directory/broken symlink) is
+        skipped silently, while stat/size-0/head-read ``OSError`` all tally
+        ``empty_or_unreadable``. ``before_head`` (subagent/superseded path checks)
+        runs after the size check and before ``_read_head`` so excluded paths are
+        never read. ``size`` is captured before reading, so a file that vanishes
+        mid-read still logs its original size.
+        """
+        if not path.is_file():
+            return None
+        try:
+            size = path.stat().st_size
+        except OSError:
+            self._record_discovery(label, "empty_or_unreadable")
+            return None
+        if size == 0:
+            self._record_discovery(label, "empty_or_unreadable")
+            return None
+        if before_head is not None:
+            reason = before_head()
+            if reason is not None:
+                self._record_discovery(label, reason)
+                return None
+        try:
+            if max_bytes is not None:
+                head = _read_head(path, stop_when=stop_when, max_bytes=max_bytes)
+            else:
+                head = _read_head(path, stop_when=stop_when)
+        except OSError:
+            self._record_discovery(label, "empty_or_unreadable")
+            return None
+        return head, size
+
+    def _detect_expected_agent(
+        self,
+        label: str,
+        path: Path,
+        head: bytes,
+        size: int,
+        expected: AgentType,
+        *,
+        metadata_only_check: bool = False,
+        warn_on_unknown: bool = True,
+        fallback: Callable[[], AgentType | None] | None = None,
+    ) -> AgentType | None:
+        """Run ``detect_agent`` and tally unknown / other-agent outcomes consistently.
+
+        Returns ``expected`` when matched. Unknown heads are optionally given a
+        ``fallback`` confirmation (Qoder sidecar), then checked for whole-file
+        metadata-only (``no_conversation``) or recorded as ``detection_failed``
+        (warning gated by ``warn_on_unknown``). Non-matching known agents tally
+        ``different_agent``.
+        """
+        agent = detect_agent(head)
+        if agent is None and fallback is not None:
+            agent = fallback()
+        if agent is None:
+            if metadata_only_check and len(head) >= size and _is_metadata_only(head):
+                logger.debug("no conversation in %s (%d bytes); session skipped", path, size)
+                self._record_discovery(label, "no_conversation")
+                return None
+            if warn_on_unknown:
+                logger.warning(
+                    "agent detection failed for %s (%d bytes); session skipped",
+                    path.name,
+                    size,
+                )
+            self._record_discovery(label, "detection_failed")
+            return None
+        if agent != expected:
+            self._record_discovery(label, "different_agent")
+            return None
+        return agent
+
     def _index_cc_file(
         self,
         jsonl_file: Path,
@@ -540,15 +625,7 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one Claude Code JSONL file (or skip if sub-agent / wrong agent)."""
-        if not jsonl_file.is_file():
-            # A directory or broken symlink `rglob` matched by pattern —
-            # never a real transcript, so never tallied at all (counting it as
-            # "empty_or_unreadable" would report a phantom file).
-            return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("claude-code", "empty_or_unreadable")
-            return None
+        def _subagent_gate() -> str | None:
         # `<slug>/<session>/subagents/agent-*.jsonl` are component pieces of
         # the parent session, not sessions of their own — `get_spans_by_session`
         # folds them into the parent (`_with_claude_code_subagents`), so
@@ -566,41 +643,20 @@ class LocalSource:
         # indexer makes exactly this exclusion already. Check the parts BELOW
         # `projects_dir` only: a configured home (or any ancestor of it) could itself be named
         # `subagents`, which must not drop real sessions.
-        try:
-            relative_parts = jsonl_file.relative_to(projects_dir).parts
-        except (ValueError, RecursionError):
-            relative_parts = ()
-        if "subagents" in relative_parts:
-            self._record_discovery("claude-code", "subagent_component")
-            return None
+            try:
+                relative_parts = jsonl_file.relative_to(projects_dir).parts
+            except (ValueError, RecursionError):
+                relative_parts = ()
+            return "subagent_component" if "subagents" in relative_parts else None
 
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("claude-code", "empty_or_unreadable")
+        read = self._head_and_size("claude-code", jsonl_file, before_head=_subagent_gate)
+        if read is None:
             return None
-
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "claude-code", jsonl_file, head, size, AgentType.CLAUDE_CODE, metadata_only_check=True
+        )
         if agent is None:
-            # Only a head that is the whole file can prove there is no conversation;
-            # a capped head may stop before the first message.
-            if len(head) >= size and _is_metadata_only(head):
-                logger.debug("no conversation in %s (%d bytes); session skipped", jsonl_file, size)
-                self._record_discovery("claude-code", "no_conversation")
-                return None
-            # A .jsonl no agent shape claims is skipped, but loudly, so format
-            # drift surfaces in logs instead of as quietly-missing data.
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("claude-code", "detection_failed")
-            return None
-        if agent != AgentType.CLAUDE_CODE:
-            # A *different* agent's file in this home is fine (multi-agent
-            # homes are by design) — the matching indexer picks it up.
-            self._record_discovery("claude-code", "different_agent")
             return None
 
         # Sub-agent sessions also carry isSidechain=true; skip them — they're
@@ -680,31 +736,14 @@ class LocalSource:
                 Codex never ran a turn in is another agent's session, already
                 captured under that agent, and is skipped.
         """
-        if not jsonl_file.is_file():
-            # See _index_cc_file's identical guard: a directory/broken symlink
-            # is never tallied, only a genuinely empty real file is.
+        read = self._head_and_size("codex", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("codex", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("codex", "empty_or_unreadable")
-            return None
-
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "codex", jsonl_file, head, size, AgentType.CODEX, metadata_only_check=False, warn_on_unknown=True
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("codex", "detection_failed")
-            return None
-        if agent != AgentType.CODEX:
-            self._record_discovery("codex", "different_agent")
             return None
 
         if _codex_is_uncontinued_import(jsonl_file, imported_thread_ids):
@@ -734,33 +773,14 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one materialized opencode NDJSON transcript."""
-        if not jsonl_file.is_file():
-            # See _index_cc_file's identical guard: a directory/broken symlink
-            # is never tallied, only a genuinely empty real file is.
+        read = self._head_and_size("opencode", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("opencode", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("opencode", "empty_or_unreadable")
-            return None
-
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "opencode", jsonl_file, head, size, AgentType.OPENCODE, metadata_only_check=False, warn_on_unknown=True
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("opencode", "detection_failed")
-            return None
-        if agent != AgentType.OPENCODE:
-            # A different agent's file under an opencode home (or a stray
-            # `.jsonl`) — skip; the matching indexer, if any, owns it.
-            self._record_discovery("opencode", "different_agent")
             return None
 
         stem = jsonl_file.stem
@@ -790,33 +810,14 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one materialized Kiro NDJSON transcript."""
-        if not jsonl_file.is_file():
-            # See _index_cc_file's identical guard: a directory/broken symlink
-            # is never tallied, only a genuinely empty real file is.
+        read = self._head_and_size("kiro", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("kiro", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("kiro", "empty_or_unreadable")
-            return None
-
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "kiro", jsonl_file, head, size, AgentType.KIRO, metadata_only_check=False, warn_on_unknown=True
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("kiro", "detection_failed")
-            return None
-        if agent != AgentType.KIRO:
-            # A different agent's file under a Kiro home (or a stray `.jsonl`)
-            # — skip; the matching indexer, if any, owns it.
-            self._record_discovery("kiro", "different_agent")
             return None
 
         if _kiro_event_count(head) == 0:
@@ -851,33 +852,14 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one Copilot CLI ``events.jsonl`` (or legacy flat) transcript."""
-        if not jsonl_file.is_file():
-            # See _index_cc_file's identical guard: a directory/broken symlink
-            # is never tallied, only a genuinely empty real file is.
+        read = self._head_and_size("copilot", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("copilot", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("copilot", "empty_or_unreadable")
-            return None
-
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "copilot", jsonl_file, head, size, AgentType.COPILOT, metadata_only_check=False, warn_on_unknown=True
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("copilot", "detection_failed")
-            return None
-        if agent != AgentType.COPILOT:
-            # A different agent's file under a Copilot home (or a stray `.jsonl`)
-            # is skipped; the matching indexer, if any, owns it.
-            self._record_discovery("copilot", "different_agent")
             return None
 
         start = _copilot_session_start(head)
@@ -943,42 +925,23 @@ class LocalSource:
         pretty-printed document has no single self-contained JSON line for
         that line-oriented scanner to match.
         """
-        if not session_file.is_file():
+        is_jsonl = session_file.suffix == ".jsonl"
+        read = self._head_and_size(
+            "copilot-vscode",
+            session_file,
+            stop_when=(None if is_jsonl else (lambda _buf: False)),
+        )
+        if read is None:
             return None
-        size = session_file.stat().st_size
-        if size == 0:
-            self._record_discovery("copilot-vscode", "empty_or_unreadable")
-            return None
-        try:
-            if session_file.suffix == ".jsonl":
-                # Only the FIRST line matters (the kind=0 snapshot); the
-                # default head is always enough for that regardless of the
-                # rest of the file's length.
-                head = _read_head(session_file)
-            else:
-                # .json is one whole document -- `_read_head`'s DEFAULT
-                # behaviour (no `stop_when`) stops as soon as 20 lines have
-                # accumulated, which truncates a pretty-printed document mid-
-                # object for any session past a few requests. Forcing
-                # `stop_when` false disables that early stop, so this reads to
-                # EOF (the common case) or the same 5MB cap every other
-                # agent's head-read already uses, not a silently truncated
-                # blob `json.loads` would then always fail on.
-                head = _read_head(session_file, stop_when=lambda _buf: False)
-        except OSError:
-            self._record_discovery("copilot-vscode", "empty_or_unreadable")
-            return None
+        head, size = read
 
-        if session_file.suffix == ".jsonl":
-            agent = detect_agent(head)
+        if is_jsonl:
+            # Only the FIRST line matters (the kind=0 snapshot); `stop_when=None`
+            # keeps the default bounded head read for `.jsonl` snapshots.
+            agent = self._detect_expected_agent(
+                "copilot-vscode", session_file, head, size, AgentType.COPILOT_VSCODE, warn_on_unknown=False
+            )
             if agent is None:
-                self._record_discovery("copilot-vscode", "detection_failed")
-                return None
-            if agent != AgentType.COPILOT_VSCODE:
-                # A different agent's `.jsonl` under a shared VS Code home
-                # (or a stray file) is skipped; the matching indexer, if
-                # any, owns it.
-                self._record_discovery("copilot-vscode", "different_agent")
                 return None
             raw_session_id = _copilot_vscode_jsonl_session_id(head)
         else:
@@ -1034,48 +997,27 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one materialized Cursor CLI/agent NDJSON transcript."""
-        if not jsonl_file.is_file():
-            # See _index_cc_file's identical guard: a directory/broken symlink
-            # is never tallied, only a genuinely empty real file is.
-            return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("cursor", "empty_or_unreadable")
-            return None
+        def _subagent_gate() -> str | None:
         # `agent-transcripts/<uuid>/subagents/*.jsonl` are component pieces of
         # the parent session, not standalone sessions — indexing them as their
         # own session would inflate session/turn/tool metrics. Skip them; the parent
         # `<uuid>/<uuid>.jsonl` transcript still indexes normally. Check the
         # HOME-RELATIVE parts only: a configured Cursor home (or any ancestor)
         # could itself be named `subagents`, which must not drop real sessions.
-        if "subagents" in jsonl_file.relative_to(home).parts:
-            self._record_discovery("cursor", "subagent_component")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("cursor", "empty_or_unreadable")
-            return None
+            try:
+                is_sub = "subagents" in jsonl_file.relative_to(home).parts
+            except (ValueError, RecursionError):
+                is_sub = False
+            return "subagent_component" if is_sub else None
 
-        agent = detect_agent(head)
-        if agent is None:
-            # Only a head that is the whole file can prove there is no conversation;
-            # a capped head may stop before the first message.
-            if len(head) >= size and _is_metadata_only(head):
-                logger.debug("no conversation in %s (%d bytes); session skipped", jsonl_file, size)
-                self._record_discovery("cursor", "no_conversation")
-                return None
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("cursor", "detection_failed")
+        read = self._head_and_size("cursor", jsonl_file, before_head=_subagent_gate)
+        if read is None:
             return None
-        if agent != AgentType.CURSOR:
-            # A different agent's file under a Cursor home (or a stray
-            # `.jsonl`) — skip; the matching indexer, if any, owns it.
-            self._record_discovery("cursor", "different_agent")
+        head, size = read
+        agent = self._detect_expected_agent(
+            "cursor", jsonl_file, head, size, AgentType.CURSOR, metadata_only_check=True
+        )
+        if agent is None:
             return None
 
         stem = jsonl_file.stem
@@ -1153,22 +1095,20 @@ class LocalSource:
         exist only the full variant is indexed — same session, richer bytes —
         so one conversation never becomes two sessions.
         """
-        name = transcript_file.name
-        if name == "transcript.jsonl" and transcript_file.with_name("transcript_full.jsonl").is_file():
-            self._record_discovery("antigravity", "superseded_by_full")
+        def _superseded_gate() -> str | None:
+            name = transcript_file.name
+            if name == "transcript.jsonl" and transcript_file.with_name("transcript_full.jsonl").is_file():
+                return "superseded_by_full"
             return None
-        size = transcript_file.stat().st_size
-        if size == 0:
-            self._record_discovery("antigravity", "empty_or_unreadable")
+
+        read = self._head_and_size("antigravity", transcript_file, before_head=_superseded_gate)
+        if read is None:
             return None
-        try:
-            head = _read_head(transcript_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("antigravity", "empty_or_unreadable")
-            return None
-        agent = detect_agent(head)
-        if agent is None or agent != AgentType.ANTIGRAVITY:
-            self._record_discovery("antigravity", "detection_failed" if agent is None else "different_agent")
+        head, size = read
+        agent = self._detect_expected_agent(
+            "antigravity", transcript_file, head, size, AgentType.ANTIGRAVITY, warn_on_unknown=False
+        )
+        if agent is None:
             return None
 
         # The session id is the brain/conversation directory (a UUID) — the
@@ -1201,19 +1141,12 @@ class LocalSource:
         single self-contained line — so, like Copilot-in-VS-Code `.json`, the
         shape is confirmed DIRECTLY instead of via ``detect_agent``.
         """
-        if not session_file.is_file():
+        # A whole document: disable the 20-line early stop so `json.loads` never
+        # sees a mid-object truncation.
+        read = self._head_and_size("zed", session_file, stop_when=lambda _buf: False)
+        if read is None:
             return None
-        size = session_file.stat().st_size
-        if size == 0:
-            self._record_discovery("zed", "empty_or_unreadable")
-            return None
-        try:
-            # A whole document: disable the 20-line early stop so
-            # `json.loads` never sees a mid-object truncation.
-            head = _read_head(session_file, stop_when=lambda _buf: False)
-        except OSError:
-            self._record_discovery("zed", "empty_or_unreadable")
-            return None
+        head, size = read
         partial = False
         try:
             doc = json.loads(head.decode("utf-8", errors="replace"))
@@ -1260,31 +1193,21 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one WorkBuddy session JSONL (read in place)."""
-        if not jsonl_file.is_file():
+        def _subagent_gate() -> str | None:
+            try:
+                is_sub = "subagents" in jsonl_file.relative_to(home).parts
+            except (ValueError, RecursionError):
+                is_sub = False
+            return "subagent_component" if is_sub else None
+
+        read = self._head_and_size("workbuddy", jsonl_file, before_head=_subagent_gate)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("workbuddy", "empty_or_unreadable")
-            return None
-        if "subagents" in jsonl_file.relative_to(home).parts:
-            self._record_discovery("workbuddy", "subagent_component")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("workbuddy", "empty_or_unreadable")
-            return None
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "workbuddy", jsonl_file, head, size, AgentType.WORKBUDDY
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("workbuddy", "detection_failed")
-            return None
-        if agent != AgentType.WORKBUDDY:
-            self._record_discovery("workbuddy", "different_agent")
             return None
 
         stem = jsonl_file.stem
@@ -1313,26 +1236,17 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one ZCode model-io rollout (read in place)."""
-        if not jsonl_file.is_file():
+        # A model_io record carries the full request (system prompt, tool
+        # schemas), so ONE line can pass 5 MB; at the default cap detection
+        # saw a truncated line and dropped an otherwise valid session.
+        read = self._head_and_size("zcode", jsonl_file, max_bytes=16_000_000)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("zcode", "empty_or_unreadable")
-            return None
-        try:
-            # A model_io record carries the full request (system prompt, tool
-            # schemas), so ONE line can pass 5 MB; at the default cap detection
-            # saw a truncated line and dropped an otherwise valid session.
-            head = _read_head(jsonl_file, stop_when=_agent_detected, max_bytes=16_000_000)
-        except OSError:
-            self._record_discovery("zcode", "empty_or_unreadable")
-            return None
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "zcode", jsonl_file, head, size, AgentType.ZCODE, warn_on_unknown=False
+        )
         if agent is None:
-            self._record_discovery("zcode", "detection_failed")
-            return None
-        if agent != AgentType.ZCODE:
-            self._record_discovery("zcode", "different_agent")
             return None
         if not _zcode_head_has_session(head):
             # A helper/web-fetch rollout with no session id: not a session, and
@@ -1363,28 +1277,14 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one materialized Trae NDJSON transcript."""
-        if not jsonl_file.is_file():
+        read = self._head_and_size("trae", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("trae", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("trae", "empty_or_unreadable")
-            return None
-        agent = detect_agent(head)
+        head, size = read
+        agent = self._detect_expected_agent(
+            "trae", jsonl_file, head, size, AgentType.TRAE, metadata_only_check=False, warn_on_unknown=True
+        )
         if agent is None:
-            logger.warning(
-                "agent detection failed for %s (%d bytes); session skipped",
-                jsonl_file.name,
-                size,
-            )
-            self._record_discovery("trae", "detection_failed")
-            return None
-        if agent != AgentType.TRAE:
-            self._record_discovery("trae", "different_agent")
             return None
 
         stem = jsonl_file.stem
@@ -1420,28 +1320,21 @@ class LocalSource:
         the sidecar's existence is Qoder-specific (Qoder CLI/IDE write it
         beside every transcript).
         """
-        if not jsonl_file.is_file():
+        read = self._head_and_size("qoder", jsonl_file)
+        if read is None:
             return None
-        size = jsonl_file.stat().st_size
-        if size == 0:
-            self._record_discovery("qoder", "empty_or_unreadable")
-            return None
-        try:
-            head = _read_head(jsonl_file, stop_when=_agent_detected)
-        except OSError:
-            self._record_discovery("qoder", "empty_or_unreadable")
-            return None
-        agent = detect_agent(head)
+        head, size = read
+
+        def _sidecar_fallback() -> AgentType | None:
+            if not _qoder_sidecar(jsonl_file).is_file() or not _qoder_shape_confirmed(head):
+                return None
+            return AgentType.QODER
+
+        agent = self._detect_expected_agent(
+            "qoder", jsonl_file, head, size, AgentType.QODER,
+            warn_on_unknown=False, fallback=_sidecar_fallback,
+        )
         if agent is None:
-            if not _qoder_sidecar(jsonl_file).is_file():
-                self._record_discovery("qoder", "detection_failed")
-                return None
-            if not _qoder_shape_confirmed(head):
-                self._record_discovery("qoder", "detection_failed")
-                return None
-            agent = AgentType.QODER
-        if agent != AgentType.QODER:
-            self._record_discovery("qoder", "different_agent")
             return None
 
         stem = jsonl_file.stem

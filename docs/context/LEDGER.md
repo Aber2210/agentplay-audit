@@ -1,14 +1,14 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2026-12-31T00:12:27+08:00`
-- 当前阶段：`T08-outcome-hash-index`
+- 更新时间：`2026-12-31T00:25:04+08:00`
+- 当前阶段：`T09-viewer-contract-model`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-009`
-- 全局下一步：`实施 T08：读取 R1-C-01/R1-C-02/R1-B-03/T2A-16 细节与相关代码，修复 outcome 判定、format.md 文档、_tool_result_ids 线性化及 _index_* 公共骨架抽取`
+- 最新 checkpoint：`CP-010`
+- 全局下一步：`实施 T09：核对 pnpm/node 工具链，提取 track2c 契约与模型层 findings 细节，修改 viewer/src/core 与 schema 并跑 vitest 与 typecheck`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2026-12-31T00:12:27+08:00`
+- 上次回顾时间：`2026-12-31T00:25:04+08:00`
 - 策略结论：策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。
 - 压缩纪律：每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。
 
@@ -23,8 +23,8 @@
 | T05 | P1 | done | materialize 物化正确性与并发原子写（OpenCode WAL 复制读、Trae stamp 含 -wal、6 处固定 .tmp 统一 mkstemp、composer toolCallId 唯一与流式写、_warned 治理） | - 修改 python/src/agentplay/materialize/{__init__,_common,_opencode,_trae,_kiro,_cursor_store,_cursor_composer}.py<br>- 新增 python/tests/test_remediation_materialize.py（8 项测试：OpenCode 纯 WAL 未 checkpoint 行写入连接未关即可见、Trae 主库 stat 不变仅 WAL 更新触发重解码且后续命中 warm stamp、撕裂写保留旧目标与旧 stamp 且无 .tmp 残留、24 线程并发写同一目标无撕裂无残留、无 id 气泡 SQL key 尾段 toolCallId 唯一为 call-tail-A/B、流式部分消费 close 与 BEGIN 失败回退均连接 open=0、_warned 有界 32 上限与 16 线程并发只告警一次）<br>- 更新 test_materialize_cursor_composer.py 两处内部函数迭代器断言及 call-x 旧碰撞期望 | - cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1186 passed, 1 skipped in 107.49s<br>- cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean |
 | T06 | P1 | done | 解析器数值/字段类型护栏与确定性（finite_int 防 NaN/Inf、thinkingMetadata、agentId、_branch_metadata type、trae session_end、无 ts 用 _EPOCH、span_id 去 id(tc)、ZCode 模型逐轮、Antigravity 锚点、_parse_ts UTC） | - 修改 python/src/agentplay/_core/ingestion/coding_agent/_sources/local/_head_scan.py 及 parsers/{_common,_claude_code_support,claude_code,_cursor_store_usage,copilot,zcode,workbuddy,trae,opencode,kiro,codex,cursor_store,copilot_vscode,antigravity}.py<br>- 新增 python/tests/test_remediation_parsers.py（约 28 个参数化用例覆盖上述每项缺陷：NaN/Infinity token 端到端、thinkingMetadata/agentId/timestamp 毒值、BytesIO 不调用 splitlines 且 unhashable type 不炸、Trae 经 materialize._trae_synthesize→parse_trae、5 个解析器在 2030/2031 假墙钟下 content_hash 不变且 root 时间戳为 1970-01-01、两子进程 copilot_vscode tool span_id 完全一致且 4 个全唯一、zcode 两轮模型与 root 最后模型、antigravity 单匹配与孤儿锚点字节偏移精确断言） | - cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1214 passed, 1 skipped in 126.39s<br>- cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean |
 | T07 | P1 | done | 解析/索引结构性正确性（codex # prompt 精确过滤与 pending_calls 跨轮归属、双 home 单侧 manifest 不中断全索引、cap 幽灵 files 过滤、_parse_spans 读前预检、zcode/toolCallId 残余、source 浅拷贝注释） | - 修改 python/src/agentplay/builder.py、_core/pricing.py、_sources/local/source.py 与 parsers/{_common,codex,qoder,zed}.py<br>- 新增 python/tests/test_remediation_parse_structure.py（9 个用例：单侧无 manifest 索引 1 会话、双侧真冲突跳过冲突副本记 warning 且可解析 spans、缓存首次/命中返回值深拷贝防污染与 stat 预检在 read_bytes 前抛 OversizedSessionError、MAX_EVENTS=8 截断后幽灵文件清零且 id 稠密索引一致、codex #/<custom> 开 turn 而精确上下文信封不开、跨轮迟到 output 与 EOF dangling 归发起 turn、qoder/zed 参数化非 str type 下三类工具 span 锚点与 zed json_doc kind 完整） | - cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1223 passed, 1 skipped in 146.53s<br>- cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean |
-| T08 | P1 | in_progress | Builder 结果与截断性能一致性（classify_outcome 两类错误求和与 incomplete 尾部判断、contentHash 文档公式对齐、_tool_result_ids 线性化、_index_* 公共 sniff 骨架） | 开始 T08：Builder 结果与截断性能一致性（R1-C-01 classify_outcome trailing_errors/incomplete、R1-C-02 format.md contentHash/errClass 文档、R1-B-03/T2A-16 _tool_result_ids 线性化、L1:79824f:903b4f _index_* 公共 sniff 骨架抽取）。 | 下一步：读取 seat-b/seat-c/T2A-16 报告细节与 _builder_outputs.classify_outcome、_tool_result_ids、docs/format.md、source.py 13 个 _index_* 方法与对应测试，写测试并修复；说明：开始 T08：Builder 结果与截断性能一致性（R1-C-01 classify_outcome trailing_errors/incomplete、R1-C-02 format.md contentHash/errClass 文档、R1-B-03/T2A-16 _tool_result_ids 线性化、L1:79824f:903b4f _index_* 公共 sniff 骨架抽取）。 |
-| T09 | P1 | pending | Viewer 契约与模型层（zod null 归一与过宽收紧、tasks 整体回退、lens outcome、recomputeTotals、seq 映射、verification err、深路径栈、MCP id 撞、categories/feed、skippedLines/truncated 展示、core 纯层边界） | 对应 T2C-01、11、02、03、04、05、07、08、09、10、12、14、24 与 T2C-26/27 死导出/常量收敛、R1-C-04/T2C-30 ?server 文档与反馈 | 下一步：T08 完成后修改 viewer/src/core/schema.ts、sessionScope.ts、sessionMapModel.ts、相关 URL 参数与测试；说明：对应 T2C-01、11、02、03、04、05、07、08、09、10、12、14、24 与 T2C-26/27 死导出/常量收敛、R1-C-04/T2C-30 ?server 文档与反馈 |
+| T08 | P1 | done | Builder 结果与截断性能一致性（classify_outcome 两类错误求和与 incomplete 尾部判断、contentHash 文档公式对齐、_tool_result_ids 线性化、_index_* 公共 sniff 骨架） | - 修改 python/src/agentplay/_builder_outputs.py、_builder_claude.py、_core/ingestion/coding_agent/_sources/local/source.py 与 docs/format.md<br>- 新增 python/tests/test_remediation_outcome_index.py（6 项测试：混合/纯独立错误与 12 事件窗口计数、纯 Edit 收尾单元与 build_claude_code_map 端到端均 incomplete 且带文本收尾/pr_merge 后非 incomplete、import 后按 format.md 独立公式 sha256 复算与 index contentHash 完全一致及文档字样守护、5k×5k 线性性能<2s 与转义 id/decoy/OSError 精确断言、13 个 _index_* 方法对不存在路径/目录零记账返回 None 与对空文件各记 1 次 empty_or_unreadable） | - cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q -> 1229 passed, 1 skipped in 138.39s<br>- cd python && ./.venv/Scripts/python.exe -m ruff check src tests -> All checks passed!<br>- python scripts/check_clean.py --strict -> clean |
+| T09 | P1 | in_progress | Viewer 契约与模型层（zod null 归一与过宽收紧、tasks 整体回退、lens outcome、recomputeTotals、seq 映射、verification err、深路径栈、MCP id 撞、categories/feed、skippedLines/truncated 展示、core 纯层边界） | 开始 T09：Viewer 契约与模型层（zod null 归一/过宽收紧、tasks 语义校验回退与 named 残留、deriveLensDoc producer outcome 与七规则对齐、recomputeTotals 对齐 Python、seq 映射与 oldToNew 一致、verification 查 err、churnFiles 与标签一致、深路径栈溢出改迭代/先折叠、MCP ID 无歧义编码、CategoriesCard test/build 桶归一与 feed URL parser、skippedLines 与 errClass=truncated 展示、core/ 纯层边界与 palette 位置、死导出清理、LIST_FILTER_PARAMS 与 SAMPLE_QUERY 单一数据源、?server= 文档/提示与 App.tsx base 响应 URL 变化 R1-C-04）。 | 下一步：提取 track2c 报告 T2C 契约/模型层条目精确描述，检查 viewer pnpm/vitest/tsc 工具链与相关模型文件及既有测试契约；说明：开始 T09：Viewer 契约与模型层（zod null 归一/过宽收紧、tasks 语义校验回退与 named 残留、deriveLensDoc producer outcome 与七规则对齐、recomputeTotals 对齐 Python、seq 映射与 oldToNew 一致、verification 查 err、churnFiles 与标签一致、深路径栈溢出改迭代/先折叠、MCP ID 无歧义编码、CategoriesCard test/build 桶归一与 feed URL parser、skippedLines 与 errClass=truncated 展示、core/ 纯层边界与 palette 位置、死导出清理、LIST_FILTER_PARAMS 与 SAMPLE_QUERY 单一数据源、?server= 文档/提示与 App.tsx base 响应 URL 变化 R1-C-04）。 |
 | T10 | P1 | pending | Viewer hooks/组件/性能/资源与样式（query key、batch 缺项错误态、AbortSignal、setScope 函数式不丢参、playback rAF 余量入 ref、deriveScopeDoc 单遍与短路、EventsPanel 索引/窗口化、SessionMapSvg 优化、/api 与下载限长、Tailwind 缺失 token） | 对应 T2C-16、17、18、19、20、21、22、23、15、29、31、06、13、25 原语共用与 T1-C1、C3、C4 | 下一步：T09 完成后修改 viewer/src/data、hooks、explorer 组件与 tailwind/dialog/EmptyState 并补 vitest；说明：对应 T2C-16、17、18、19、20、21、22、23、15、29、31、06、13、25 原语共用与 T1-C1、C3、C4 |
 | T11 | P2 | pending | Python 死代码/死属性生产者与冗余壳清理（死模块与零读取 span 属性、18 个死 noqa F401 再导出、死函数与仅测试包装、残留非启用 noqa/type:ignore、_index_* 与 13 home 名单收敛、public refs 接口） | 对应 T1-A1、A2、A3、A6、A7、T1-C2、B1、B2、T2A-25、T2A-17（随死模块删除消除）；以 map content_hash 不变性为保护验证 | 下一步：T10 完成后先建立 fixture map content_hash 基线测试，再分小步删除死生产者并全量 pytest 验证；说明：对应 T1-A1、A2、A3、A6、A7、T1-C2、B1、B2、T2A-25、T2A-17（随死模块删除消除）；以 map content_hash 不变性为保护验证 |
 | T12 | P2 | pending | 可测试性、E2E 与文档护栏（autouse conftest 隔离、并发测试 barrier 化、symlink 用例拆分、zod/schema 自动差分、Tailwind 类存在性测试、build:bundled 跨平台同步、smoke 可见性与子进程回收、tsconfig 未用检查、README 参数表与文档同步） | 对应 T2B-16、T2B-17、T2A-22 活分支测试、T2B-13 check_clean 扩展路径检查、T2C-32、T2C-33、T2C-34、T1-B3、O-01、README:335 测试数 | 下一步：T11 完成后实现测试/E2E/文档护栏改动并全量运行验证；说明：对应 T2B-16、T2B-17、T2A-22 活分支测试、T2B-13 check_clean 扩展路径检查、T2C-32、T2C-33、T2C-34、T1-B3、O-01、README:335 测试数 |
@@ -70,6 +70,8 @@
 - 2026-12-31T00:03:21+08:00 `cd python && ./.venv/Scripts/python.exe -m ruff check src tests` → All checks passed!
 - 2026-12-31T00:12:26+08:00 `cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q` → 1223 passed, 1 skipped in 146.53s
 - 2026-12-31T00:12:26+08:00 `cd python && ./.venv/Scripts/python.exe -m ruff check src tests` → All checks passed!
+- 2026-12-31T00:25:03+08:00 `cd python && ./.venv/Scripts/python.exe -m pytest -p no:cacheprovider -q` → 1229 passed, 1 skipped in 138.39s
+- 2026-12-31T00:25:03+08:00 `cd python && ./.venv/Scripts/python.exe -m ruff check src tests` → All checks passed!
 
 ## Checkpoint 历史
 
@@ -122,3 +124,8 @@
 
 - 阶段：`T08-outcome-hash-index` · git `981f21f157c2`
 - 上下文策略回顾：T07 用探针先行确认 MapBuilder/LocalSource/codex 最小 fixture 输出，首次测试仅 zed role='tool' 单消息发 1 个工具 span 的计数期望写多，1 分钟内修正；全量 1223 passed。补丁脚本结尾加 expected 文件名集合断言有效保证了 7/7 文件全部落盘。后续 T08 保持先核对既有测试断言与 monkeypatch 点再改内部结构。
+
+### CP-010 · 2026-12-31T00:25:04+08:00 · T08 outcome/contentHash/_tool_result_ids/索引公共骨架完成（1229 passed），进入 T09 Viewer 契约与模型层
+
+- 阶段：`T09-viewer-contract-model` · git `a1f9ce461556`
+- 上下文策略回顾：T08 教训与防线固化：1) 批量切片替换方法体时必须保留签名/docstring 切片头（曾因 src[:a]+body 吞掉 _index_opencode_file 的 def 头，被表驱动 14 方法存在性测试立刻抓到，并在补丁脚本加入 ast 解析 LocalSource 方法集合断言防再犯）；2) 函数返回内部可变字典活引用时测试须先取不可变标量快照；3) 跨批次语义交互（T08 incomplete 与 T02 pr_merge 用例）由每批全量 pytest 及时捕获并收敛到 format.md 精确语义。至此 Python 核心 P0/P1 与主要 P2/P3（T01-T08）全部落盘，切换 Viewer 时注意 Windows GBK 输出（vitest 设 CI/UTF8）与 pnpm 离线缓存（不安装新外网依赖，用现有 node_modules）。
