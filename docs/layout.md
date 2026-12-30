@@ -118,7 +118,7 @@ never uploads session data, and the only network call is the optional signup in
 | `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout, geometry, playback, session scope/signals/window, timeline drawing, event colours, prompt images, palette, `perf.test.ts` baseline. |
 | `src/data/` | `source.ts` interface; `httpSource.ts`, `demoSource.ts`, `fileSource.ts`; `parse.ts`, `hooks.ts`, `account.ts`, `errors.ts`, `SourceContext.tsx`, `memoryListing.ts`. |
 | `src/explorer/` | The explorer UI: `SessionExplorer.tsx`, `SessionMapSvg.tsx`, `TimelineDock.tsx`, `TimelineEvents.tsx`, `TimelineTooltip.tsx`, `SidePanels.tsx`, `SessionSidebar.tsx`, `SessionHeader.tsx`, `SessionList.tsx`, `ExplorerToolbar.tsx`, `PlaybackControls.tsx`, `MapPlayerParts.tsx`, `HookDetail.tsx`, `PromptImages.tsx`, `FixNowDialog.tsx`, `ReviewLoopBlock.tsx`, hooks (`useExplorerScope`, `usePlaybackWindow`, `useEventCategories`), and `reviewSample.ts`. |
-| `src/components/` | Shared UI: `EmptyState`, `ErrorBoundary`, `LockedBlock`; `ui/` primitives (Base UI style: badge, button, command, dialog, input, popover, select, skeleton, toggle-group); `dataviz/palette.ts`. |
+| `src/components/` | Shared UI: `EmptyState`, `ErrorBoundary`, `LockedBlock`; `ui/` primitives (Base UI style: badge, button, command, dialog, input, popover, select, skeleton, toggle-group). |
 | `src/hooks/`, `src/lib/`, `src/styles/`, `src/assets/` | `useDebounce`, `cn` utilities, design tokens/CSS, GitHub mark icon. |
 
 ## Runtime storage (`AGENTPLAY_HOME`, default `~/.agentplay`)

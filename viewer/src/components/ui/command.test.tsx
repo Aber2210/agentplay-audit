@@ -8,7 +8,6 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from './command';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,7 +35,7 @@ afterEach(() => {
 });
 
 describe('ui/command', () => {
-  it('renders the input, group, item and separator', async () => {
+  it('renders the input, group and item', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -49,13 +48,11 @@ describe('ui/command', () => {
             <CommandGroup heading="Group">
               <CommandItem value="alpha">Alpha</CommandItem>
             </CommandGroup>
-            <CommandSeparator />
           </CommandList>
         </Command>
       );
     });
     expect(host.querySelector('input[placeholder="Search commands"]')).not.toBeNull();
     expect(host.textContent).toContain('Alpha');
-    expect(host.querySelector('[cmdk-separator], .h-px')).not.toBeNull();
   });
 });

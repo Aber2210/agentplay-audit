@@ -45,9 +45,9 @@ const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /**
  * Whether account calls may go to `base`: same-origin (`''`, the CLI serving
- * this page) or a server on this machine. `?server=` can name any host, and
- * this is the one call that carries something the user typed, so it never
- * leaves the machine from the browser.
+ * this page) or a server on this machine. `?server=` itself is also restricted
+ * to loopback origins by `App.tsx` (`isLocalBase`); this is the one call that
+ * carries something the user typed, so it never leaves the machine.
  */
 export function isLocalBase(base: string): boolean {
   if (base === '') return true;

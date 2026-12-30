@@ -20,16 +20,13 @@ import {
 import { deriveScopeDoc, sessionTasks, stampTasks, withoutSrcSeq } from './sessionScope';
 import { optionalLanesHeight } from './timelineDraw';
 import {
-  SIDEBAR_COLLAPSED_KEY,
   adjacentSubagent,
   adjacentTask,
-  agentWindow,
   costLabel,
   lensSourceIndex,
   nearestLensIndex,
   orderedSubagents,
   outputsLine,
-  readSidebarCollapsed,
   resolveSidebarTab,
   errorClickAction,
   sessionErrors,
@@ -42,11 +39,7 @@ import {
   taskSummaries,
   touchedGroups,
   windowProgress,
-  writeSidebarCollapsed,
-  getSidebarCollapsed,
-  setSidebarCollapsed,
   spanBarGeometry,
-  subscribeSidebarCollapsed,
   agentOptions,
   agentOptionsInScope,
   emptyScopeDescription,
@@ -63,7 +56,6 @@ import {
   CATEGORIES,
   DEFAULT_CATEGORIES,
   activeRefs,
-  DOCK_HEIGHT_KEY,
   DOCK_MIN_HEIGHT,
   clampDockHeight,
   dockOverflow,
@@ -85,15 +77,24 @@ import {
   sizeMetric,
   toggleCategory,
   type Category,
-  getDockHeight,
-  readDockHeight,
-  setDockHeight,
   stepEvent,
   stepPosition,
   subagentLanes,
-  subscribeDockHeight,
-  writeDockHeight,
 } from './sessionLayout';
+import {
+  DOCK_HEIGHT_KEY,
+  SIDEBAR_COLLAPSED_KEY,
+  getDockHeight,
+  getSidebarCollapsed,
+  readDockHeight,
+  readSidebarCollapsed,
+  setDockHeight,
+  setSidebarCollapsed,
+  subscribeDockHeight,
+  subscribeSidebarCollapsed,
+  writeDockHeight,
+  writeSidebarCollapsed,
+} from '../lib/storageStores';
 
 type RawEvent = Record<string, unknown> & { kind: string };
 
@@ -149,12 +150,6 @@ const EVENTS: RawEvent[] = [
 const map = stampTasks(makeMap(EVENTS));
 
 describe('windows', () => {
-  it('agentWindow spans first..last event of the agent', () => {
-    expect(agentWindow(map.events, 'subA')).toEqual({ start: 3, end: 6 });
-    expect(agentWindow(map.events, 'subB')).toEqual({ start: 9, end: 9 });
-    expect(agentWindow(map.events, 'ghost')).toBeNull();
-  });
-
   it('taskIndexWindow uses the task stamps', () => {
     expect(taskIndexWindow(map.events, 1)).toEqual({ start: 0, end: 6 });
     expect(taskIndexWindow(map.events, 2)).toEqual({ start: 7, end: 11 });
@@ -487,7 +482,7 @@ describe('sessionErrors', () => {
     const { groups, total } = sessionErrors(
       errMap([
         { kind: 'exec', seq: 0, t: 0, tool: 'Bash', verb: 'pytest', err: true, errClass: 'exit_code', exitCode: 1,
-          targets: [{ label: 'src/app.py' }] },
+          targets: [{ label: 'src/app.py', touch: 'hit' }] },
         { kind: 'mcp', seq: 1, t: 10, server: 'linear', tool: 'search', err: true, errClass: 'timeout' },
         { kind: 'exec', seq: 2, t: 20, tool: 'Bash', verb: 'curl', err: false },
       ])
@@ -571,9 +566,9 @@ describe('sessionErrors', () => {
     const { groups } = sessionErrors(
       errMap([
         { kind: 'edit', seq: 0, t: 0, tool: 'Edit', err: true, errClass: 'stale_file',
-          targets: [{ label: 'src/app.ts', scope: 'repo' }] },
+          targets: [{ label: 'src/app.ts', touch: 'read' }] },
         { kind: 'exec', seq: 1, t: 1, verb: 'cat', err: true, errClass: 'stale_file', dur: 1200,
-          targets: [{ label: 'outside-repo', scope: 'outside' }] },
+          targets: [{ label: 'outside-repo', scope: 'outside', touch: 'read' }] },
       ])
     );
     const errs = groups[0].errors;

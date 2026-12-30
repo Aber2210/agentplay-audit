@@ -60,17 +60,18 @@ import {
   agentOptions,
   agentOptionsInScope,
   emptyScopeDescription,
-  getSidebarCollapsed,
-  getSidebarCollapsedServer,
   hasScopeFilter,
-  setSidebarCollapsed,
-  subscribeSidebarCollapsed,
   type SidebarTab,
 } from '@/core/sessionLayout';
-import type { TreeNode } from '@/core/sessionMapModel';
 import {
-  CLEAR_SCOPE_PARAMS,
-  SCOPE_PARAMS,
+  getSidebarCollapsed,
+  getSidebarCollapsedServer,
+  setSidebarCollapsed,
+  subscribeSidebarCollapsed,
+} from '@/lib/storageStores';
+import type { TreeNode } from '@/core/sessionMapModel';
+import { CLEAR_SCOPE_PARAMS, SCOPE_PARAMS } from './urlParams';
+import {
   deriveScopeDoc,
   hasReplayEvents,
   modelUsage,
@@ -645,6 +646,7 @@ function MapPlayerBody({
   const insights = hasEvents ? (
     <InsightsPanel
       map={map}
+      inScope={map !== x.fullMap}
       p={pb.p}
       ordinals={model.ordinals}
       review={model.review}

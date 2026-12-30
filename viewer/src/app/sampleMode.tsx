@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { WindowKey } from '@/core/windowOptions';
+import { parseAsString, parseAsStringEnum } from 'nuqs';
+import { WINDOW_KEYS, type WindowKey } from '@/core/windowOptions';
 
 /**
  * The bundled demo session that opened a PR (`scripts/make-demo.mjs`, first
@@ -12,12 +13,24 @@ import type { WindowKey } from '@/core/windowOptions';
 export const SAMPLE_SESSION_ID =
   'local:claude-code:5f2c9a1e-7b44-4d0e-9c1a-demo00000001';
 
-/**
- * The URL params that decide which sessions the explorer's list can offer:
- * the sessions search box and the time window. Anything else that filters
- * that list belongs here too.
- */
-export const LIST_FILTER_PARAMS = ['sq', 'win'] as const;
+/** Parsers for the URL params that filter the sessions list (`sq` search,
+ * `win` time window). Single source: `LIST_FILTER_PARAMS`, `SAMPLE_QUERY` and
+ * App's `useQueryStates` schema all derive from this object. */
+export const LIST_FILTER_PARSERS = {
+  sq: parseAsString,
+  win: parseAsStringEnum<WindowKey>([...WINDOW_KEYS]).withDefault('all'),
+} as const;
+
+type ListFilterKey = keyof typeof LIST_FILTER_PARSERS;
+
+/** The URL params that decide which sessions the explorer's list can offer. */
+export const LIST_FILTER_PARAMS: readonly ListFilterKey[] = Object.keys(
+  LIST_FILTER_PARSERS
+) as ListFilterKey[];
+
+function nullValues<K extends string>(keys: readonly K[]): Record<K, null> {
+  return Object.fromEntries(keys.map((k) => [k, null])) as Record<K, null>;
+}
 
 /** The query "See sample" pushes. Null clears a param. */
 export interface SampleQuery {
@@ -36,20 +49,25 @@ export interface SampleQuery {
  * every list filter, because the explorer falls back to the first row of the
  * **filtered** list when the session it is asked for is not in it: a search
  * or a time window that excludes the sample would otherwise leave the reader
- * on some other session with the preview still blurred.
- *
- * It is a pushed history entry, so the browser's own Back button restores the
- * filters the reader had -- which is why they are cleared through the URL
- * rather than as local state.
+ * on some other session with the preview still blurred. Derived from
+ * `LIST_FILTER_PARAMS`, never a second hand-copied list of keys.
  */
 export const SAMPLE_QUERY: SampleQuery = {
   demo: '1',
   sample: '1',
   session: SAMPLE_SESSION_ID,
   view: null,
-  sq: null,
-  win: null,
+  ...nullValues(LIST_FILTER_PARAMS),
 };
+
+/** App's `useQueryStates` parser schema (list filters spread from one source). */
+export const APP_QUERY_PARSERS = {
+  demo: parseAsString,
+  sample: parseAsString,
+  session: parseAsString,
+  view: parseAsString,
+  ...LIST_FILTER_PARSERS,
+} as const;
 
 /**
  * Whether the viewer renders the files the reader opened rather than its base

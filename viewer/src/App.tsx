@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { parseAsStringEnum, useQueryStates, parseAsString } from 'nuqs';
+import { parseAsString, useQueryState, useQueryStates } from 'nuqs';
 import {
   FileArrowUp,
   Moon,
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { SessionExplorer } from '@/explorer/SessionExplorer';
 import { SessionExplorerSkeleton } from '@/explorer/SessionExplorerStates';
-import { WINDOW_KEYS, type WindowKey } from '@/core/windowOptions';
+import type { WindowKey } from '@/core/windowOptions';
 import { SessionMapSourceProvider } from '@/data/SourceContext';
 import { demoSource } from '@/data/demoSource';
 import { fileSource, type OpenResult } from '@/data/fileSource';
@@ -23,6 +23,7 @@ import { PlatformBanner } from '@/app/PlatformBanner';
 import { useTheme } from '@/app/theme';
 import { useFileDrop } from '@/app/useFileDrop';
 import {
+  APP_QUERY_PARSERS,
   SAMPLE_QUERY,
   SampleModeProvider,
   showsOpenedFiles,
@@ -36,9 +37,13 @@ type Mode = 'probing' | 'server' | 'demo';
  * host is ignored: the parameter is attacker-controllable (a link), and pointing
  * this UI at an arbitrary origin would render its content as if it were your
  * own sessions. */
-function serverBase(): string {
-  const p = new URLSearchParams(window.location.search).get('server');
+export function serverBaseForParam(p: string | null): string {
   return p && isLocalBase(p) ? p : '';
+}
+
+/** A non-empty `?server=` value present in the URL but rejected by the loopback policy. */
+export function ignoredServerParam(p: string | null): string | null {
+  return p != null && p !== '' && !isLocalBase(p) ? p : null;
 }
 
 /** Local server if `/api/status` answers, else the bundled demo sessions.
@@ -63,7 +68,11 @@ function useProbedMode(base: string): Mode {
 }
 
 export function App() {
-  const base = useMemo(serverBase, []);
+  // Reactive to URL changes (nuqs tracks pushState/replaceState and Back/Forward).
+  const [serverParam] = useQueryState('server', parseAsString);
+  const base = useMemo(() => serverBaseForParam(serverParam), [serverParam]);
+  const ignoredServer = ignoredServerParam(serverParam);
+  const [dismissedServer, setDismissedServer] = useState<string | null>(null);
   const probed = useProbedMode(base);
   const server = useMemo(() => httpSource(base), [base]);
   // Only the CLI's own server knows about the signup; demo and files never ask.
@@ -80,14 +89,7 @@ export function App() {
   // the locked block, kept in the URL so it survives the source swap.
   // `sq` (the sessions search) and `win` (the time window) are here because
   // they decide which sessions the explorer can select at all.
-  const [sampleQuery, setSampleQuery] = useQueryStates({
-    demo: parseAsString,
-    sample: parseAsString,
-    session: parseAsString,
-    view: parseAsString,
-    sq: parseAsString,
-    win: parseAsStringEnum<WindowKey>([...WINDOW_KEYS]).withDefault('all'),
-  });
+  const [sampleQuery, setSampleQuery] = useQueryStates(APP_QUERY_PARSERS);
   const sampleActive = sampleQuery.demo !== null;
   const mode: Mode = sampleActive ? 'demo' : probed;
   const windowKey = sampleQuery.win ?? 'all';
@@ -180,6 +182,26 @@ export function App() {
           baseLabel={baseSource.label}
           account={mode === 'server' ? <AccountChip base={base} state={account.data} /> : null}
         />
+        {ignoredServer && dismissedServer !== ignoredServer ? (
+          <div
+            role="note"
+            aria-label="Server parameter warning"
+            className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-ds-brand-subtlest bg-ds-brand-lightest px-3 py-2 ds-text-body-xs-medium text-ds-text-default"
+          >
+            <span>
+              Ignored non-local <code className="font-mono">?server=</code> URL; only localhost, 127.0.0.1 and [::1]
+              are allowed. Showing this origin or demo sessions instead.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss server parameter warning"
+              onClick={() => setDismissedServer(ignoredServer)}
+              className="shrink-0"
+            >
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        ) : null}
         {mode !== 'probing' ? <PlatformBanner /> : null}
         {mode === 'demo' && source === demo ? (
           <Banner>

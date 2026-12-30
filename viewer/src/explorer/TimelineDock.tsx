@@ -24,19 +24,21 @@ import {
   categoryIndices,
   clampDockHeight,
   dockOverflow,
-  getDockHeight,
-  getDockHeightServer,
   lensSourceIndex,
   matchesAnyCategory,
   nearestLensIndex,
-  setDockHeight,
   stepEvent,
   subagentLanes,
-  subscribeDockHeight,
   toggleCategory,
   type Category,
   type SubagentInfo,
 } from '@/core/sessionLayout';
+import {
+  getDockHeight,
+  getDockHeightServer,
+  setDockHeight,
+  subscribeDockHeight,
+} from '@/lib/storageStores';
 import { clockAt, cumulativeCost, subagentOrdinal } from '@/core/sessionMapModel';
 import { timelineLanes } from '@/core/sessionScope';
 import { SessionTimeline, useTimelineAxis } from './SessionTimeline';

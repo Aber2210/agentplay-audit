@@ -64,12 +64,6 @@ export function indexWindow(
   return start < 0 ? null : { start, end };
 }
 
-/** The [first, last] event window a subagent ran in. */
-export const agentWindow = (
-  events: readonly SessionMapEvent[],
-  agentId: string
-): IndexWindow | null => indexWindow(events, (e) => e.agent === agentId);
-
 /** The [first, last] event window of task `n` (events must be task-stamped). */
 export const taskIndexWindow = (
   events: readonly SessionMapEvent[],
@@ -400,82 +394,6 @@ export const resolveSidebarTab = (
   available: readonly SidebarTab[]
 ): SidebarTab =>
   want && available.includes(want) ? want : (available[0] ?? 'insights');
-
-export const SIDEBAR_COLLAPSED_KEY = 'session-explorer:sidebar-collapsed';
-
-type MaybeStorage = Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
-
-const defaultStorage = (): MaybeStorage => {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-};
-
-/** Persisted collapsed state; false whenever storage is missing or throws. */
-export function readSidebarCollapsed(
-  storage: MaybeStorage = defaultStorage()
-): boolean {
-  try {
-    return storage?.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function writeSidebarCollapsed(
-  collapsed: boolean,
-  storage: MaybeStorage = defaultStorage()
-): void {
-  try {
-    storage?.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
-  } catch {
-    // private mode / blocked storage: the state just is not remembered
-  }
-}
-
-/*
- * `useSyncExternalStore` source for the collapsed state, so the first client
- * render reads it directly instead of flashing the expanded sidebar from a
- * mount-time effect. The in-memory value is this tab's source of truth (so
- * collapsing still works with storage blocked); storage seeds and persists
- * it, and `storage` events keep other tabs in step.
- */
-let collapsedMem: boolean | null = null;
-const collapsedListeners = new Set<() => void>();
-
-export function getSidebarCollapsed(): boolean {
-  if (collapsedMem === null) collapsedMem = readSidebarCollapsed();
-  return collapsedMem;
-}
-
-/** SSR has no storage: render expanded, React swaps in the client value. */
-export function getSidebarCollapsedServer(): boolean {
-  return false;
-}
-
-export function setSidebarCollapsed(next: boolean): void {
-  collapsedMem = next;
-  writeSidebarCollapsed(next);
-  collapsedListeners.forEach((l) => l());
-}
-
-export function subscribeSidebarCollapsed(listener: () => void): () => void {
-  collapsedListeners.add(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== SIDEBAR_COLLAPSED_KEY) return;
-    collapsedMem = e.newValue === '1';
-    listener();
-  };
-  if (typeof window !== 'undefined')
-    window.addEventListener('storage', onStorage);
-  return () => {
-    collapsedListeners.delete(listener);
-    if (typeof window !== 'undefined')
-      window.removeEventListener('storage', onStorage);
-  };
-}
 
 /** "12:00–12:30 · 30m · $1.23 · 4 calls · 1 commit" for a task in the strip. */
 export function taskStripMeta(
@@ -1085,7 +1003,7 @@ export const mapChipSelection = (
 
 /** `refs`, with every event that doesn't match the selection blanked out.
  * Feeds the map's "what's currently touched" pipeline (`stateAt`,
- * `activeSet`, `recentTargets`) so that a narrowed selection's recent-N
+ * `activeSet`) so that a narrowed selection's recent-N
  * window, dot prominence and labels are scoped to the selection too --
  * otherwise a burst of unselected activity (e.g. many MCP calls while only
  * Edits is selected) fills the recent-touch budget and an edited file's
@@ -1162,7 +1080,6 @@ export function subagentLanes(
     .map((s) => ({ id: s.id, label: `${s.index} · ${s.type}` }));
 }
 
-export const DOCK_HEIGHT_KEY = 'session-explorer:timeline-height';
 /** The dock never gets shorter than this (header + a few lanes)... */
 export const DOCK_MIN_HEIGHT = 140;
 /** ...nor, when dragged, taller than this share of the explorer. */
@@ -1188,70 +1105,6 @@ export function dockOverflow(
     0,
     Math.round(dockH - Math.max(floor ?? 0, dockH - optionalH))
   );
-}
-
-/** The persisted dock height, or null (content height) when it is unset,
- * unparseable, or storage is missing or throws. */
-export function readDockHeight(
-  storage: MaybeStorage = defaultStorage()
-): number | null {
-  try {
-    const v = Number(storage?.getItem(DOCK_HEIGHT_KEY) ?? '');
-    return Number.isFinite(v) && v >= DOCK_MIN_HEIGHT ? Math.round(v) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeDockHeight(
-  h: number | null,
-  storage: MaybeStorage = defaultStorage()
-): void {
-  try {
-    // '' (reset) reads back as null: content height
-    storage?.setItem(DOCK_HEIGHT_KEY, h == null ? '' : String(Math.round(h)));
-  } catch {
-    // private mode / blocked storage: the height just is not remembered
-  }
-}
-
-/* `useSyncExternalStore` source for the dock height, like the sidebar's
- * collapsed state: memory is this tab's truth, storage seeds and persists
- * it, and `storage` events keep other tabs in step. */
-let dockMem: number | null | undefined;
-const dockListeners = new Set<() => void>();
-
-export function getDockHeight(): number | null {
-  if (dockMem === undefined) dockMem = readDockHeight();
-  return dockMem;
-}
-
-/** SSR has no storage: render at content height. */
-export function getDockHeightServer(): number | null {
-  return null;
-}
-
-/** Set (and persist, unless `persist` is false: mid-drag) the height. */
-export function setDockHeight(next: number | null, persist = true): void {
-  dockMem = next;
-  if (persist) writeDockHeight(next);
-  dockListeners.forEach((l) => l());
-}
-
-export function subscribeDockHeight(listener: () => void): () => void {
-  dockListeners.add(listener);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== DOCK_HEIGHT_KEY) return;
-    dockMem = readDockHeight();
-    listener();
-  };
-  if (typeof window !== 'undefined')
-    window.addEventListener('storage', onStorage);
-  return () => {
-    dockListeners.delete(listener);
-    if (typeof window !== 'undefined')
-      window.removeEventListener('storage', onStorage);
-  };
 }
 
 // --- errors ------------------------------------------------------------------

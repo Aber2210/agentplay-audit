@@ -105,6 +105,7 @@ export const ERROR_CLASS_LABEL: Record<string, string> = {
   api_error: 'API error',
   interrupted: 'interrupted by user',
   no_result: 'no result (killed)',
+  truncated: 'result past cut (unknown)',
   spend_limit: 'spend limit hit',
   usage_limit: 'usage limit hit',
   server_error: 'server error',
@@ -282,6 +283,8 @@ const isToolCategory = (v: unknown): v is ToolCategory =>
   typeof v === 'string' && v in CAT_LABEL;
 export const catLabel = (cat: string): string =>
   isToolCategory(cat) ? CAT_LABEL[cat] : cat;
+/** Canonical bucket key for `events[].cat`: `build` and `test` are one bucket. */
+export const catBucket = (cat: string): string => (cat === 'build' ? 'test' : cat);
 
 /** `targets[].op` / `files[].op` glyph and past-tense label. */
 export const OP_GLYPH: Record<FileOp, string> = {
@@ -382,6 +385,13 @@ export function agentLabel(
   return k ? `Sub ${k}: ${type}` : type;
 }
 
+const MAX_DIR_SEGMENTS = 64;
+const DIR_HEAD_SEGMENTS = 32;
+
+/** Unambiguous MCP tool node id (`/` inside server or tool percent-encoded). */
+const mcpToolNodeId = (server: string | null | undefined, tool: string | null | undefined): string =>
+  `mcp:${encodeURIComponent(server ?? '')}/${encodeURIComponent(tool ?? '')}`;
+
 export function buildTree(map: SessionMap): SessionTree {
   const root: TreeNode = mkNode('root', 'session', 'root', null);
   const byId = new Map<string, TreeNode>([['root', root]]);
@@ -392,23 +402,42 @@ export function buildTree(map: SessionMap): SessionTree {
     type: NodeType,
     extra: Partial<TreeNode> = {}
   ): TreeNode => {
-    const existing = byId.get(id);
-    if (existing) return existing;
-    const n = { ...mkNode(id, name, type, parent), ...extra };
+    let nodeId = id;
+    const existing = byId.get(nodeId);
+    if (existing) {
+      if (existing.type === type && existing.parent === parent) return existing;
+      // Same external id reused under a different parent/type (e.g. duplicate
+      // file.id): never silently graft onto one node; give it a distinct node id.
+      let suffix = 2;
+      while (byId.has(`${id}#${suffix}`)) suffix += 1;
+      nodeId = `${id}#${suffix}`;
+    }
+    const n = { ...mkNode(nodeId, name, type, parent), ...extra };
     parent.children.push(n);
-    byId.set(id, n);
+    byId.set(nodeId, n);
     return n;
   };
   const repoName = new Map(map.repos.map((r) => [r.id, r.name]));
   for (const r of map.repos) add(root, `repo:${r.id}`, r.name, 'repo');
+  // Cap directory segments per file path so a pathological 50k-segment string
+  // cannot create 50k Map keys per file (middle segments fold to one marker).
+  const dirSegments = (dirParts: string[]): string[] => {
+    if (dirParts.length <= MAX_DIR_SEGMENTS) return dirParts;
+    return [
+      ...dirParts.slice(0, DIR_HEAD_SEGMENTS),
+      '…',
+      ...dirParts.slice(dirParts.length - (MAX_DIR_SEGMENTS - DIR_HEAD_SEGMENTS - 1)),
+    ];
+  };
   for (const f of map.files) {
     let p = byId.get(`repo:${f.repo}`);
     if (!p) p = add(root, `repo:${f.repo}`, f.repo, 'repo');
     const parts = f.path.split('/').filter(Boolean);
-    let acc = f.repo;
-    for (let i = 0; i < parts.length - 1; i++) {
-      acc += `/${parts[i]}`;
-      p = add(p, `dir:${acc}`, parts[i], 'dir');
+    const dirs = dirSegments(parts.slice(0, -1));
+    let dirId = `dir:${encodeURIComponent(f.repo)}`;
+    for (let i = 0; i < dirs.length; i++) {
+      dirId += `/${encodeURIComponent(dirs[i])}`;
+      p = add(p, dirId, dirs[i], 'dir');
     }
     add(p, `file:${f.id}`, parts[parts.length - 1] ?? f.path, 'file', {
       path: f.path,
@@ -434,7 +463,7 @@ export function buildTree(map: SessionMap): SessionTree {
         e.server,
         'server'
       );
-      add(s, `mcp:${e.server}/${e.tool ?? ''}`, e.tool ?? 'tool', 'mcptool');
+      add(s, mcpToolNodeId(e.server, e.tool), e.tool ?? 'tool', 'mcptool');
     }
     if (e.kind === 'skill' && e.skill) {
       add(group('g:skill', 'skills'), `skill:${e.skill}`, e.skill, 'skill');
@@ -487,9 +516,17 @@ export function buildTree(map: SessionMap): SessionTree {
   // Collapse single-child dir chains (a/b/c with nothing beside b) into one
   // node so deep monorepo paths do not eat the radius. Folded ids keep
   // resolving to the surviving node.
+  // Iterative post-order (children before parents): no call-stack recursion.
+  const order: TreeNode[] = [];
+  const preStack: TreeNode[] = [root];
+  while (preStack.length) {
+    const n = preStack.pop()!;
+    order.push(n);
+    for (const c of n.children) preStack.push(c);
+  }
   const aliasOf = new Map<TreeNode, string[]>();
-  const compress = (n: TreeNode) => {
-    for (const c of n.children) compress(c);
+  for (let i = order.length - 1; i >= 0; i--) {
+    const n = order[i];
     if (
       n.type === 'dir' &&
       n.children.length === 1 &&
@@ -503,8 +540,7 @@ export function buildTree(map: SessionMap): SessionTree {
       for (const id of folded) byId.set(id, n);
       aliasOf.set(n, [...(aliasOf.get(n) ?? []), ...folded]);
     }
-  };
-  compress(root);
+  }
 
   // repos, then groups; the errors group always last
   root.children.sort(
@@ -515,13 +551,16 @@ export function buildTree(map: SessionMap): SessionTree {
 
   let maxDepth = 0;
   const leaves: TreeNode[] = [];
-  const walk = (n: TreeNode, d: number) => {
+  const walkStack: [TreeNode, number][] = [[root, 0]];
+  while (walkStack.length) {
+    const [n, d] = walkStack.pop()!;
     n.depth = d;
-    maxDepth = Math.max(maxDepth, d);
+    if (d > maxDepth) maxDepth = d;
     if (!n.children.length && n !== root) leaves.push(n);
-    for (const c of n.children) walk(c, d + 1);
-  };
-  walk(root, 0);
+    for (let i = n.children.length - 1; i >= 0; i--) {
+      walkStack.push([n.children[i], d + 1]);
+    }
+  }
   return { root, byId, leaves, maxDepth };
 }
 
@@ -559,35 +598,61 @@ export const INNER_MAX = 0.78;
 export function layoutTree(tree: SessionTree, R: number): TreeNode[] {
   const { root } = tree;
   const top = root.children;
-  const leafCount = (n: TreeNode): number =>
-    n.children.length ? n.children.reduce((s, c) => s + leafCount(c), 0) : 1;
+  // One iterative post-order pass to memoize leaf counts per node (no recursion).
+  const pre: TreeNode[] = [];
+  const preStack: TreeNode[] = [root];
+  while (preStack.length) {
+    const n = preStack.pop()!;
+    pre.push(n);
+    for (const c of n.children) preStack.push(c);
+  }
+  const lc = new Map<TreeNode, number>();
+  for (let i = pre.length - 1; i >= 0; i--) {
+    const n = pre[i];
+    let count = 0;
+    for (const c of n.children) count += lc.get(c) ?? 0;
+    lc.set(n, n.children.length ? count : 1);
+  }
   let slots = 0;
-  for (const c of top) slots += leafCount(c) + 1.2;
+  for (const c of top) slots += (lc.get(c) ?? 1) + 1.2;
   const unit = (2 * Math.PI) / Math.max(slots, 1);
   let a = -Math.PI / 2 + unit * 0.6;
-  const place = (n: TreeNode) => {
-    if (!n.children.length) {
-      n.a = a;
-      a += unit;
-      return;
+  // Iterative post-order `place`: leaves receive angles in left-to-right order,
+  // internal nodes after all their children.
+  for (const start of top) {
+    const stack: [TreeNode, boolean][] = [[start, false]];
+    while (stack.length) {
+      const [n, visited] = stack.pop()!;
+      if (n.children.length) {
+        if (visited) {
+          n.a = (n.children[0].a + n.children[n.children.length - 1].a) / 2;
+        } else {
+          stack.push([n, true]);
+          for (let i = n.children.length - 1; i >= 0; i--) {
+            stack.push([n.children[i], false]);
+          }
+        }
+      } else {
+        n.a = a;
+        a += unit;
+      }
     }
-    for (const c of n.children) place(c);
-    n.a = (n.children[0].a + n.children[n.children.length - 1].a) / 2;
-  };
-  for (const c of top) {
-    place(c);
     a += unit * 1.2;
   }
   let maxInternal = 1;
-  const md = (n: TreeNode) => {
-    if (n.children.length && n !== root)
-      maxInternal = Math.max(maxInternal, n.depth);
-    for (const c of n.children) md(c);
-  };
-  md(root);
+  const mdStack: TreeNode[] = [root];
+  while (mdStack.length) {
+    const n = mdStack.pop()!;
+    if (n.children.length && n !== root && n.depth > maxInternal) {
+      maxInternal = n.depth;
+    }
+    for (const c of n.children) mdStack.push(c);
+  }
   const step = (R * (INNER_MAX - INNER_MIN)) / Math.max(maxInternal - 1, 1);
   const all: TreeNode[] = [];
-  const walk = (n: TreeNode) => {
+  const walkStack: TreeNode[] = [root];
+  while (walkStack.length) {
+    const n = walkStack.pop()!;
     n.r =
       n === root
         ? 0
@@ -597,9 +662,10 @@ export function layoutTree(tree: SessionTree, R: number): TreeNode[] {
     n.x = Math.cos(n.a) * n.r;
     n.y = Math.sin(n.a) * n.r;
     all.push(n);
-    for (const c of n.children) walk(c);
-  };
-  walk(root);
+    for (let i = n.children.length - 1; i >= 0; i--) {
+      walkStack.push(n.children[i]);
+    }
+  }
   return all;
 }
 
@@ -613,17 +679,18 @@ export function nodeRefsFor(
   const out: NodeRef[] = [];
   const get = (id: string) => tree.byId.get(id)?.id ?? null;
   for (const t of e.targets ?? []) {
-    const id = t.scope
-      ? t.label
-        ? get(`place:${t.label}`)
-        : null
-      : t.file != null
-        ? get(`file:${t.file}`)
-        : null;
+    const id =
+      t.scope === 'outside'
+        ? t.label
+          ? get(`place:${t.label}`)
+          : null
+        : t.file != null
+          ? get(`file:${t.file}`)
+          : null;
     if (id) out.push({ id, lvl: TOUCH_LEVEL[t.touch] });
   }
   let extra: string | null = null;
-  if (e.kind === 'mcp') extra = get(`mcp:${e.server}/${e.tool ?? ''}`);
+  if (e.kind === 'mcp') extra = get(mcpToolNodeId(e.server, e.tool));
   else if (e.kind === 'skill') extra = get(`skill:${e.skill}`);
   else if (e.kind === 'web') extra = get(`web:${e.host}`);
   else if (e.kind === 'subagent' && e.child) extra = get(`agent:${e.child}`);
@@ -793,23 +860,6 @@ export function ancestorsOf(
 
 /** Up to `limit` recent events that touched a node, oldest first, for the
  * trail. Each item is the event index and its first node id. */
-export function recentTargets(
-  refs: NodeRef[][],
-  p: number,
-  limit = 9
-): { i: number; id: string }[] {
-  const out: { i: number; id: string }[] = [];
-  for (
-    let i = Math.min(p, refs.length - 1);
-    i >= 0 && out.length < limit;
-    i--
-  ) {
-    const x = refs[i].find((r) => !r.errNode && !r.passive);
-    if (x) out.push({ i, id: x.id });
-  }
-  return out.reverse();
-}
-
 function isUnder(tree: SessionTree, id: string, ancestor: TreeNode): boolean {
   let q: TreeNode | null | undefined = tree.byId.get(id);
   while (q) {
@@ -917,49 +967,6 @@ export interface PlayheadCounters {
   filesEdited: number;
 }
 
-export function countersAt(
-  events: SessionMapEvent[],
-  p: number
-): PlayheadCounters {
-  const c: PlayheadCounters = {
-    calls: 0,
-    requests: 0,
-    tokens: 0,
-    cost: 0,
-    errors: 0,
-    mcp: 0,
-    skills: 0,
-    subagents: 0,
-    filesRead: 0,
-    filesEdited: 0,
-  };
-  const reads = new Set<number>();
-  const edits = new Set<number>();
-  for (let i = 0; i <= p && i < events.length; i++) {
-    const e = events[i];
-    if (e.err) c.errors++;
-    if (e.kind === 'llm') {
-      c.requests++;
-      c.tokens += llmTokens(e);
-      c.cost += e.cost ?? 0;
-      continue;
-    }
-    if (NON_CALL.has(e.kind)) continue;
-    c.calls++;
-    if (e.kind === 'mcp') c.mcp++;
-    if (e.kind === 'skill') c.skills++;
-    if (e.kind === 'subagent') c.subagents++;
-    for (const t of e.targets ?? []) {
-      if (t.scope || t.file == null) continue;
-      if (t.touch === 'edit') edits.add(t.file);
-      else if (t.touch === 'read') reads.add(t.file);
-    }
-  }
-  c.filesRead = reads.size;
-  c.filesEdited = edits.size;
-  return c;
-}
-
 /** Prefix counters: entry i holds the playhead totals after events [0..i]. */
 export interface CountersIndex {
   calls: Float64Array;
@@ -976,7 +983,7 @@ export interface CountersIndex {
 
 /**
  * One pass over the events; `countersAtIndex` then reads any playhead in O(1).
- * Matches `countersAt(events, p)` exactly, including the order of the cost sum.
+ * Matches the reference per-playhead counter scan exactly, including the order of the cost sum.
  */
 export function buildCountersIndex(events: SessionMapEvent[]): CountersIndex {
   const n = events.length;
@@ -1071,7 +1078,10 @@ export function countersAtIndex(
 // --- review (whole session) -------------------------------------------------
 
 export type VerificationState =
-  'never' | 'after_final_edit' | 'edits_after_verify';
+  | 'never'
+  | 'after_final_edit'
+  | 'failed_after_final_edit'
+  | 'edits_after_verify';
 
 export interface ReviewMetrics {
   errors: number;
@@ -1095,14 +1105,19 @@ export function reviewMetrics(map: SessionMap): ReviewMetrics {
   let reReads = 0;
   let readsN = 0;
   let errors = 0;
-  let lastVerify = -1;
+  let lastVerifyRun = -1;
+  let lastPassingVerify = -1;
   let lastEdit = -1;
+  const editsByFile = new Map<number, number>();
   map.events.forEach((e, i) => {
     if (e.err) errors++;
-    if (e.kind === 'verify') lastVerify = i;
+    if (e.kind === 'verify') {
+      lastVerifyRun = i;
+      if (!e.err) lastPassingVerify = i;
+    }
     if (e.kind === 'edit') lastEdit = i;
     for (const t of e.targets ?? []) {
-      if (t.scope || t.file == null) continue;
+      if (t.scope === 'outside' || t.file == null) continue;
       const f = t.file;
       if (t.touch === 'read') {
         readsN++;
@@ -1112,6 +1127,7 @@ export function reviewMetrics(map: SessionMap): ReviewMetrics {
         lastReadAt.set(f, i);
         readSoFar.add(f);
       } else if (t.touch === 'edit') {
+        editsByFile.set(f, (editsByFile.get(f) ?? 0) + 1);
         const creates =
           CREATE_TOOLS.has(e.tool ?? '') &&
           !lastEditAt.has(f) &&
@@ -1122,16 +1138,20 @@ export function reviewMetrics(map: SessionMap): ReviewMetrics {
       }
     }
   });
+  let churnFiles = 0;
+  for (const n of editsByFile.values()) if (n >= 3) churnFiles++;
   return {
     errors,
     blindEdits: blind,
-    churnFiles: map.files.filter((f) => f.edits >= 3).length,
+    churnFiles,
     reReadPct: readsN ? Math.round((100 * reReads) / readsN) : 0,
     verification:
-      lastVerify < 0
+      lastVerifyRun < 0
         ? 'never'
-        : lastVerify > lastEdit
-          ? 'after_final_edit'
+        : lastVerifyRun > lastEdit
+          ? lastVerifyRun === lastPassingVerify
+            ? 'after_final_edit'
+            : 'failed_after_final_edit'
           : 'edits_after_verify',
   };
 }
@@ -1155,7 +1175,7 @@ export function fileCoverage(map: SessionMap): FileCoverage {
   const touch = new Map<number, { read: number; edit: number; hit: number }>();
   for (const e of map.events) {
     for (const t of e.targets ?? []) {
-      if (t.scope || t.file == null) continue;
+      if (t.scope === 'outside' || t.file == null) continue;
       const c = touch.get(t.file) ?? { read: 0, edit: 0, hit: 0 };
       c[t.touch]++;
       touch.set(t.file, c);
@@ -1177,7 +1197,7 @@ export function touchesOfFile(
   const c = { read: 0, edit: 0, hit: 0 };
   for (const e of map.events) {
     for (const t of e.targets ?? [])
-      if (!t.scope && t.file === fileId) c[t.touch]++;
+      if (t.scope !== 'outside' && t.file === fileId) c[t.touch]++;
   }
   return c;
 }
@@ -1223,14 +1243,56 @@ export function srcSeqOf(e: SessionMapEvent): number | null | undefined {
  * lens's totals reflect only its own events, never the full document's
  * cross-agent aggregate (the same hazard `fileCoverage` guards against).
  */
-export function recomputeTotals(
-  events: SessionMapEvent[]
-): SessionMap['totals'] {
+export type RecomputedTotals = SessionMap['totals'] & {
+  calls: number;
+  requests: number;
+  userTurns: number;
+  subagents: number;
+  errors: number;
+  tokens: number;
+  costUsd: number;
+  filesTouched: number;
+  errorsBySource: Record<string, number>;
+  errorsByClass: Record<string, number>;
+  retries: number;
+  delays: number;
+  delayMs: number;
+  maxContext: number;
+  compactions: number;
+  llmLatencyP50: number;
+  llmLatencyP95: number;
+  outputTokens: number;
+  prsCreated: number;
+  filesCreated: number;
+  filesDeleted: number;
+  tasks: number;
+  commits: number;
+  prsMerged: number;
+  prsClosed: number;
+  prComments: number;
+  ticketsCreated: number;
+  ticketsUpdated: number;
+  artifacts: number;
+  skillsCreated: number;
+  skillsUpdated: number;
+  modelSwitches: number;
+  promptChars: number;
+  promptImages: number;
+  promptUrls: number;
+};
+
+/**
+ * Recompute `totals` from an event subset, aligned with Python `aggregate_totals`:
+ * `maxContext` counts main-agent `llm` context only; `filesCreated`/`filesDeleted`
+ * count files by their LAST `op` in the subset; `ticket`/`skill_write` count only
+ * explicit `'create'`/`'update'` actions; prompt metrics count main `user` events.
+ */
+export function recomputeTotals(events: SessionMapEvent[]): RecomputedTotals {
   const errorsBySource: Record<string, number> = {};
   const errorsByClass: Record<string, number> = {};
   const files = new Set<number>();
-  const created = new Set<number>();
-  const deleted = new Set<number>();
+  const lastOpByFile = new Map<number, string>();
+  const taskNumbers = new Set<number>();
   const latencies: number[] = [];
   let calls = 0;
   let requests = 0;
@@ -1255,19 +1317,32 @@ export function recomputeTotals(
   let skillsCreated = 0;
   let skillsUpdated = 0;
   let modelSwitches = 0;
+  let promptChars = 0;
+  let promptImages = 0;
+  let promptUrls = 0;
 
   for (const e of events) {
     if (!NON_CALL.has(e.kind)) calls += 1;
+    if (typeof e.task === 'number' && Number.isInteger(e.task) && e.task > 0) {
+      taskNumbers.add(e.task);
+    }
     if (e.kind === 'llm') {
       requests += 1;
       const ctx = ctxOf(e);
       tokens += ctx + (e.out ?? 0);
       costSum += e.cost ?? 0;
       outputTokens += e.out ?? 0;
-      if (ctx > maxContext) maxContext = ctx;
-      if (e.latency != null) latencies.push(e.latency ?? 0);
+      if (e.agent === 'main' && ctx > maxContext) maxContext = ctx;
+      if (e.latency != null) latencies.push(e.latency);
     }
-    if (e.kind === 'user') userTurns += 1;
+    if (e.kind === 'user') {
+      userTurns += 1;
+      if (e.agent === 'main') {
+        promptChars += e.chars ?? 0;
+        promptImages += e.images ?? 0;
+        promptUrls += e.urls ?? 0;
+      }
+    }
     if (e.kind === 'compaction') compactions += 1;
     if (e.kind === 'delay') {
       delays += 1;
@@ -1283,10 +1358,9 @@ export function recomputeTotals(
       errorsByClass[cls] = (errorsByClass[cls] ?? 0) + 1;
     }
     for (const t of e.targets ?? []) {
-      if (t.scope || t.file == null) continue;
+      if (t.scope === 'outside' || t.file == null) continue;
       files.add(t.file);
-      if (t.op === 'create') created.add(t.file);
-      if (t.op === 'delete') deleted.add(t.file);
+      if (t.op) lastOpByFile.set(t.file, t.op);
     }
     switch (e.kind) {
       case 'commit':
@@ -1303,14 +1377,14 @@ export function recomputeTotals(
         break;
       case 'ticket':
         if (e.action === 'create') ticketsCreated += 1;
-        else ticketsUpdated += 1;
+        else if (e.action === 'update') ticketsUpdated += 1;
         break;
       case 'artifact':
         artifacts += 1;
         break;
       case 'skill_write':
         if (e.action === 'create') skillsCreated += 1;
-        else skillsUpdated += 1;
+        else if (e.action === 'update') skillsUpdated += 1;
         break;
       case 'model_switch':
         modelSwitches += 1;
@@ -1318,12 +1392,17 @@ export function recomputeTotals(
     }
   }
   latencies.sort((a, b) => a - b);
+  let filesCreated = 0;
+  let filesDeleted = 0;
+  for (const op of lastOpByFile.values()) {
+    if (op === 'create') filesCreated++;
+    else if (op === 'delete') filesDeleted++;
+  }
   return {
     calls,
     requests,
     userTurns,
-    // a lens has no further nesting (contract), so it never has its own
-    // subagents even when the full session did
+    // a lens has no further nesting (contract); callers with subagents override.
     subagents: 0,
     errors,
     tokens,
@@ -1346,8 +1425,9 @@ export function recomputeTotals(
       : 0,
     outputTokens,
     prsCreated,
-    filesCreated: created.size,
-    filesDeleted: deleted.size,
+    filesCreated,
+    filesDeleted,
+    tasks: taskNumbers.size,
     commits,
     prsMerged,
     prsClosed,
@@ -1358,7 +1438,94 @@ export function recomputeTotals(
     skillsCreated,
     skillsUpdated,
     modelSwitches,
+    promptChars,
+    promptImages,
+    promptUrls,
   };
+}
+
+/**
+ * Seven outcome rules isomorphic to Python `classify_outcome` (format.md):
+ * `last_text` is proxied conservatively by whether any `llm` event carries
+ * `textChars > 0` (map events never carry prompt/reply text by contract).
+ */
+export function classifyOutcomeEvents(events: SessionMapEvent[]): SessionOutcome {
+  if (!events.length) return 'incomplete';
+  if (events.some((e) => e.vcs?.action === 'pr_create')) return 'pr_created';
+  const tail = events.slice(-12);
+  if (tail.some((e) => e.kind === 'error' && e.errClass === 'interrupted')) {
+    return 'interrupted';
+  }
+  if (
+    tail.some(
+      (e) => e.err && (e.errClass === 'blocked' || e.errClass === 'permission_denied')
+    )
+  ) {
+    return 'blocked';
+  }
+  let lastVerifyIdx = -1;
+  for (let i = 0; i < events.length; i++) {
+    if (events[i].kind === 'verify') lastVerifyIdx = i;
+  }
+  if (lastVerifyIdx >= 0 && !events[lastVerifyIdx].err) {
+    const lv = events[lastVerifyIdx];
+    const lastSeq = lv.seq ?? lastVerifyIdx;
+    const editAfter = events.some(
+      (e, i) => e.kind === 'edit' && (e.seq ?? i) > lastSeq
+    );
+    if (!editAfter) return 'verified';
+  }
+  const trailingErrors = tail.filter((e) => e.err || e.kind === 'error').length;
+  if (trailingErrors >= 2) return 'unresolved_errors';
+  let lastWorkIdx = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].kind === 'edit' || events[i].kind === 'exec') {
+      lastWorkIdx = i;
+      break;
+    }
+  }
+  if (lastWorkIdx >= 0) {
+    const after = events.slice(lastWorkIdx + 1);
+    const textAfter = after.some(
+      (e) => e.kind === 'llm' && (e.textChars ?? 0) > 0
+    );
+    const hasLastText = events.some(
+      (e) => e.kind === 'llm' && (e.textChars ?? 0) > 0
+    );
+    if (
+      after.every((e) => e.kind === 'llm') &&
+      !textAfter &&
+      (!hasLastText || after.length > 0)
+    ) {
+      return 'incomplete';
+    }
+  }
+  return 'completed';
+}
+
+/**
+ * Map original `seq` values (and array positions for events with no numeric
+ * `seq`, when not shadowing an explicit `seq`) to new dense positions in a
+ * derived subset, for remapping `retryOf`/`ref`/`prs[].seq` seq references.
+ */
+export function buildSeqRemap(
+  keptOldIndices: readonly number[],
+  originalEvents: readonly SessionMapEvent[]
+): Map<number, number> {
+  const out = new Map<number, number>();
+  keptOldIndices.forEach((oldIndex, i) => {
+    const s = originalEvents[oldIndex]?.seq;
+    if (typeof s === 'number' && Number.isInteger(s) && !out.has(s)) {
+      out.set(s, i);
+    }
+  });
+  keptOldIndices.forEach((oldIndex, i) => {
+    const s = originalEvents[oldIndex]?.seq;
+    if ((typeof s !== 'number' || !Number.isInteger(s)) && !out.has(oldIndex)) {
+      out.set(oldIndex, i);
+    }
+  });
+  return out;
 }
 
 export interface OutputTotals {
@@ -1450,12 +1617,12 @@ export function deriveLensDoc(full: SessionMap, agentId: string): SessionMap {
   });
   if (!src.length) return full;
 
-  // Keyed by each event's position in `full.events`, not its wire `seq`
-  // (schema: optional - a map may omit it). The contract guarantees
-  // seq === index, and `retryOf`/`ref` are seq references, so position is
-  // the same identifier without depending on `seq` actually being present.
-  const oldToNew = new Map<number, number>();
-  src.forEach(({ oldIndex }, i) => oldToNew.set(oldIndex, i));
+  // `retryOf`/`ref`/`pr.seq` reference the original `seq` numbers (schema does
+  // not guarantee seq === array index); map original seq -> new position.
+  const oldToNew = buildSeqRemap(
+    src.map(({ oldIndex }) => oldIndex),
+    full.events
+  );
   const t0 = src[0].e.t;
   const events = src.map(({ e, oldIndex }, i) => {
     const ev: SessionMapEvent = {
@@ -1466,6 +1633,8 @@ export function deriveLensDoc(full: SessionMap, agentId: string): SessionMap {
       srcSeq: typeof e.srcSeq === 'number' ? e.srcSeq : (e.seq ?? oldIndex),
       t: e.t - t0,
       agent: 'main',
+      // Preserve the lane's original agent id alongside the rewritten `main` lane id.
+      srcAgent: typeof e.srcAgent === 'string' ? e.srcAgent : e.agent,
     };
     if (ev.retryOf != null) ev.retryOf = oldToNew.get(ev.retryOf);
     if (ev.ref != null) ev.ref = oldToNew.get(ev.ref);
@@ -1476,21 +1645,14 @@ export function deriveLensDoc(full: SessionMap, agentId: string): SessionMap {
   const meta = full.agents.find((a) => a.id === agentId);
   const prs = full.prs
     .filter((pr) => oldToNew.has(pr.seq))
-    .map((pr) => ({ ...pr, seq: oldToNew.get(pr.seq)! }));
+    .map((pr) => ({ ...pr, seq: oldToNew.get(pr.seq) ?? pr.seq }));
 
-  // Reduced approximation of the map's outcome heuristic, used only when
-  // deriving an agent-lens view; it does not attempt `verified`,
-  // `blocked` or `incomplete`, which need signal only the producer has.
-  const tail = events.slice(-12);
-  const outcome: SessionOutcome = events.some(
-    (e) => e.vcs?.action === 'pr_create'
-  )
-    ? 'pr_created'
-    : tail.some((e) => e.err && e.errClass === 'interrupted')
-      ? 'interrupted'
-      : tail.filter((e) => e.err).length >= 2
-        ? 'unresolved_errors'
-        : 'completed';
+  // Prefer producer's per-agent outcome (or the scope's recomputed `agents[].outcome`
+  // when `deriveScopeDoc` already scoped this map); fall back to the full
+  // isomorphic seven-rule classifier when the producer omitted it.
+  const outcome: SessionOutcome = isSessionOutcome(meta?.outcome)
+    ? meta.outcome
+    : classifyOutcomeEvents(events);
 
   return {
     ...full,
@@ -1527,9 +1689,21 @@ export function deriveLensDoc(full: SessionMap, agentId: string): SessionMap {
 }
 
 export function leafCount(n: TreeNode): number {
-  return n.children.length
-    ? n.children.reduce((s, c) => s + leafCount(c), 0)
-    : 1;
+  const counts = new Map<TreeNode, number>();
+  const pre: TreeNode[] = [];
+  const stack: TreeNode[] = [n];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    pre.push(cur);
+    for (const c of cur.children) stack.push(c);
+  }
+  for (let i = pre.length - 1; i >= 0; i--) {
+    const cur = pre[i];
+    let sum = 0;
+    for (const c of cur.children) sum += counts.get(c) ?? 0;
+    counts.set(cur, cur.children.length ? sum : 1);
+  }
+  return counts.get(n) ?? 1;
 }
 
 // --- formatting -------------------------------------------------------------

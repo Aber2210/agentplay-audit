@@ -6,12 +6,13 @@ import {
 } from './schema';
 import {
   INNER_MAX,
+  llmTokens,
+  type PlayheadCounters,
   INNER_MIN,
   activeSet,
   agentLabel,
   buildCountersIndex,
   buildTree,
-  countersAt,
   countersAtIndex,
   createStateWalker,
   cumulativeCost,
@@ -24,7 +25,6 @@ import {
   lastTouch,
   layoutTree,
   nextTouchOf,
-  recentTargets,
   recomputeTotals,
   reviewMetrics,
   shiftStartedAt,
@@ -245,11 +245,6 @@ describe('playhead state', () => {
     ]);
   });
 
-  it('builds the trail oldest first', () => {
-    const trail = recentTargets(refs, 5, 9);
-    expect(trail.map((t) => t.i)).toEqual([2, 3, 4, 5]);
-  });
-
   it('finds the one step the playhead lights: the last real touch', () => {
     expect(lastTouch(refs, 5)).toEqual({ i: 5, ids: ['file:3'] });
     // #12 (a verify) touches nothing: the failed #11 stays lit, with its
@@ -291,6 +286,56 @@ describe('navigation helpers', () => {
   });
 });
 
+const NON_CALL_REF = new Set([
+  'llm', 'user', 'compaction', 'error', 'delay', 'model_switch',
+  'commit', 'pr_merge', 'pr_close', 'pr_comment', 'ticket', 'artifact', 'skill_write',
+]);
+
+// Local reference oracle for `buildCountersIndex` parity tests (moved out of
+// product exports since no product code calls it).
+function countersAt(
+  events: SessionMap['events'],
+  p: number
+): PlayheadCounters {
+  const c: PlayheadCounters = {
+    calls: 0,
+    requests: 0,
+    tokens: 0,
+    cost: 0,
+    errors: 0,
+    mcp: 0,
+    skills: 0,
+    subagents: 0,
+    filesRead: 0,
+    filesEdited: 0,
+  };
+  const reads = new Set<number>();
+  const edits = new Set<number>();
+  for (let i = 0; i <= p && i < events.length; i++) {
+    const e = events[i];
+    if (e.err) c.errors++;
+    if (e.kind === 'llm') {
+      c.requests++;
+      c.tokens += llmTokens(e);
+      c.cost += e.cost ?? 0;
+      continue;
+    }
+    if (NON_CALL_REF.has(e.kind)) continue;
+    c.calls++;
+    if (e.kind === 'mcp') c.mcp++;
+    if (e.kind === 'skill') c.skills++;
+    if (e.kind === 'subagent') c.subagents++;
+    for (const t of e.targets ?? []) {
+      if (t.scope === 'outside' || t.file == null) continue;
+      if (t.touch === 'edit') edits.add(t.file);
+      else if (t.touch === 'read') reads.add(t.file);
+    }
+  }
+  c.filesRead = reads.size;
+  c.filesEdited = edits.size;
+  return c;
+}
+
 describe('counters and costs', () => {
   const map = makeMap(EVENTS);
 
@@ -321,7 +366,8 @@ describe('reviewMetrics', () => {
     const r = reviewMetrics(makeMap(EVENTS));
     expect(r.blindEdits).toBe(2); // #3 file 0, #15 file 2
     expect(r.errors).toBe(1);
-    expect(r.churnFiles).toBe(1);
+    // file 0 has only 2 edit touches in events; files[].edits aggregate is not read.
+    expect(r.churnFiles).toBe(0);
     // 3 file reads; #10 re-reads file 1 unchanged since #2
     expect(r.reReadPct).toBe(33);
     expect(r.verification).toBe('edits_after_verify');

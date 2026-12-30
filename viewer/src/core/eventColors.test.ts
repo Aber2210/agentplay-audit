@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SERIES, SERIES_OTHER } from '@/components/dataviz';
+import { SERIES, SERIES_OTHER } from './palette';
 import type { SessionMapEvent } from './schema';
 import type { ErrorSource, NodeType } from './sessionMapModel';
 import {

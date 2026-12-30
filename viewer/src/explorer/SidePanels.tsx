@@ -1,15 +1,15 @@
 import { useMemo, type ReactNode } from 'react';
-import { parseAsStringEnum, useQueryState } from 'nuqs';
+import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs';
 import type { SessionMap, SessionMapEvent } from '@/core/schema';
 import { X } from '@phosphor-icons/react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
-  CAT_LABEL,
   ERROR_SOURCES,
   ERROR_SOURCE_LABEL,
   agentLabel,
+  catBucket,
   catLabel,
   clockAt,
   buildCountersIndex,
@@ -25,7 +25,6 @@ import {
   isOutputEvent,
   type ErrorSource,
   type ReviewMetrics,
-  type ToolCategory,
 } from '@/core/sessionMapModel';
 import {
   detailRows,
@@ -83,22 +82,30 @@ const PANEL_TAB_LABEL: Record<PanelTab, string> = {
 const ACCENT_TAB: PanelTab = 'review';
 
 const FEED_LEN = 14;
-/** `cat:<ToolCategory>`, one filter value per category:
- * clicking a row in the CategoriesCard sets it. */
-const CAT_KEYS = Object.keys(CAT_LABEL) as ToolCategory[];
-const CAT_FILTER_VALUES = CAT_KEYS.map((c) => `cat:${c}` as const);
-const FEED_FILTER_VALUES = ['all', ...CAT_FILTER_VALUES] as const;
-type FeedFilter = (typeof FEED_FILTER_VALUES)[number];
-const isCatFilter = (f: FeedFilter): f is `cat:${ToolCategory}` =>
-  f.startsWith('cat:');
+/** `'all'` or `cat:<bucket key>` (open to producer-added categories). */
+export type FeedFilter = 'all' | `cat:${string}`;
+/** Parse `?feed=`: `'all'` or a well-formed `cat:<non-empty token>`; legacy values
+ * like `tools` (or `cat:` with empty/whitespace payload) normalize to `'all'`. */
+export function normalizeFeedFilter(raw: string | null | undefined): FeedFilter {
+  if (raw && raw.startsWith('cat:')) {
+    const key = raw.slice(4);
+    if (key.length > 0 && key.length <= 120 && !/\s/.test(key)) {
+      return `cat:${key}`;
+    }
+  }
+  return 'all';
+}
+const isCatFilter = (f: FeedFilter): boolean => f.startsWith('cat:');
+/** Shared URL parser for `feed` (both FeedCard and CategoriesCard use it). */
+const feedParser = parseAsString.withDefault('all').withOptions({ throttleMs: 0 });
 /** What Recent activity lists: the dock chips' categories when they narrow
- * the view (the default Prompts + Errors, or every chip, lists everything),
- * further narrowed to a picked tool category. */
+ * the view, further narrowed to a picked tool-category bucket (`build` folds
+ * into `test`, matching CategoriesCard's single "Test / verify" row). */
 const feedWant =
   (filter: FeedFilter, selected: ReadonlySet<Category>) =>
   (e: SessionMapEvent): boolean =>
     (!narrowsView(selected) || matchesAnyCategory(e, selected)) &&
-    (!isCatFilter(filter) || e.cat === filter.slice(4));
+    (!isCatFilter(filter) || catBucket(e.cat ?? '') === filter.slice(4));
 
 interface Props {
   map: SessionMap;
@@ -128,6 +135,8 @@ interface Props {
   inspector?: ReactNode;
   /** a model filter is narrowing the map (no task picked) */
   scoped?: boolean;
+  /** review card receives scope/lens data rather than the whole session */
+  inScope?: boolean;
   /** the dock's category chips (Recent activity follows them) */
   selected?: ReadonlySet<Category>;
   /** the chips' click order (`useEventCategories`), for "the last chip" */
@@ -271,6 +280,7 @@ export function InsightsPanel({
   models = [],
   model = null,
   onSelectModel,
+  inScope = false,
 }: Pick<
   Props,
   | 'map'
@@ -282,6 +292,7 @@ export function InsightsPanel({
   | 'models'
   | 'model'
   | 'onSelectModel'
+  | 'inScope'
 >) {
   const at = useMemo(() => signalsAt(map.events, p), [map.events, p]);
   return (
@@ -291,7 +302,7 @@ export function InsightsPanel({
       <CategoriesCard map={map} />
       <AgentsCard map={map} ordinals={ordinals} />
       <ModelsCard models={models} model={model} onSelect={onSelectModel} />
-      <ReviewCard review={review} signals={signals} />
+      <ReviewCard review={review} signals={signals} inScope={inScope} />
     </div>
   );
 }
@@ -554,7 +565,8 @@ function UniqueEntitiesCard({
 function OutcomeLine({ map }: { map: SessionMap }) {
   const parts = outcomeParts(map);
   const truncated = map.session.truncated;
-  if (!parts.length && !truncated) return null;
+  const skipped = map.session.skippedLines ?? 0;
+  if (!parts.length && !truncated && !(skipped > 0)) return null;
   const text = parts.join(' · ');
   // A brand-tinted callout, not a muted footnote: the outcome is the one
   // line a reader scans Details for. It wraps rather than truncating, so
@@ -573,7 +585,12 @@ function OutcomeLine({ map }: { map: SessionMap }) {
       ) : null}
       {truncated ? (
         <p className="mt-1 ds-text-body-xs-medium text-ds-warning-default">
-          This session was long, so the map stops at its first 20,000 events.
+          This session was long, so the map stops at the event cap before all events (some tool results are past the cut).
+        </p>
+      ) : null}
+      {skipped > 0 ? (
+        <p className="mt-1 ds-text-body-xs-medium text-ds-warning-default">
+          {skipped} transcript {skipped === 1 ? 'line' : 'lines'} could not be read, so this map may be missing input.
         </p>
       ) : null}
     </div>
@@ -1109,10 +1126,8 @@ function FeedCard({
 }) {
   // `feed` now only carries a tool category picked in the Insights tab's
   // Categories card; older `feed=tools|llm|…` values read as no filter.
-  const [filter, setFilter] = useQueryState(
-    'feed',
-    parseAsStringEnum<FeedFilter>([...FEED_FILTER_VALUES]).withDefault('all')
-  );
+  const [rawFilter, setFilter] = useQueryState('feed', feedParser);
+  const filter = normalizeFeedFilter(rawFilter);
   const rows = useMemo(() => {
     const want = feedWant(filter, selected);
     const out: number[] = [];
@@ -1203,15 +1218,14 @@ function FeedCard({
  * (the `feed` query state FeedCard narrows by). Renders
  * nothing for a map with no categorized events (older maps, pre-contract). */
 function CategoriesCard({ map }: { map: SessionMap }) {
-  const [filter, setFilter] = useQueryState(
-    'feed',
-    parseAsStringEnum<FeedFilter>([...FEED_FILTER_VALUES]).withDefault('all')
-  );
+  const [rawFilter, setFilter] = useQueryState('feed', feedParser);
+  const filter = normalizeFeedFilter(rawFilter);
   const entries = useMemo(() => {
     const counts = new Map<string, number>();
     for (const e of map.events) {
       if (!e.cat) continue;
-      counts.set(e.cat, (counts.get(e.cat) ?? 0) + 1);
+      const bucket = catBucket(e.cat);
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [map.events]);
@@ -1221,7 +1235,7 @@ function CategoriesCard({ map }: { map: SessionMap }) {
     <SideCard title="Tool categories" collapsible defaultOpen={false}>
       <ul className="flex flex-col gap-0.5">
         {entries.map(([cat, n]) => {
-          const value = `cat:${cat}` as FeedFilter;
+          const value = `cat:${cat}`;
           const active = filter === value;
           const color = catColor(cat);
           return (
@@ -1326,15 +1340,18 @@ function AgentsCard({
 const VERIFICATION_COPY: Record<ReviewMetrics['verification'], string> = {
   never: 'never verified',
   after_final_edit: 'after final edit',
+  failed_after_final_edit: 'last verify failed',
   edits_after_verify: 'edits after last verify',
 };
 
 function ReviewCard({
   review,
   signals,
+  inScope = false,
 }: {
   review: ReviewMetrics;
   signals: SessionSignals;
+  inScope?: boolean;
 }) {
   const bySource =
     ERROR_SOURCES.filter((s) => signals.bySource[s])
@@ -1391,7 +1408,7 @@ function ReviewCard({
   return (
     <SideCard
       title="Review"
-      aside={<span>whole session</span>}
+      aside={<span>{inScope ? 'in this scope' : 'whole session'}</span>}
       collapsible
       defaultOpen={false}
     >

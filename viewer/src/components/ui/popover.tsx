@@ -7,7 +7,6 @@ const Popover = PopoverPrimitive.Root;
 
 const PopoverTrigger = PopoverPrimitive.Trigger;
 
-const PopoverClose = PopoverPrimitive.Close;
 
 const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Popup>,
@@ -50,4 +49,4 @@ const PopoverContent = React.forwardRef<
 );
 PopoverContent.displayName = PopoverPrimitive.Popup.displayName;
 
-export { Popover, PopoverTrigger, PopoverClose, PopoverContent };
+export { Popover, PopoverTrigger, PopoverContent };

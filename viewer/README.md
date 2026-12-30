@@ -56,8 +56,13 @@ interface SessionMapSource {
 | `fileSource()` | you drop or pick files | `.json` / `.json.gz` maps, parsed in the tab, never uploaded |
 
 Drag-and-drop works anywhere on the page in every mode; opened files replace
-the list until you click "Back". `?server=http://host:port` points the viewer
-at a server on another origin.
+the list until you click "Back". `?server=http://127.0.0.1:PORT` (or `localhost` /
+`[::1]`) points the viewer at another **loopback** origin on this machine — a
+non-loopback host is ignored with a visible warning banner. `?server=` tracks
+URL navigation (Back/Forward updates the server). Cross-origin `?server=` works
+on statically hosted viewer pages (no restrictive CSP); pages served directly by
+`agentplay view` carry `Content-Security-Policy: connect-src 'self'`, which blocks
+cross-port API fetches by browser policy.
 
 ### Local server contract
 
@@ -97,11 +102,13 @@ tokens are trimmed to what the explorer uses, light and dark (`.dark` on
 ## Layout
 
 - `src/core/` pure TypeScript: map model, layout, scoping, signals, playback,
-  timeline drawing, colours, schema and map-loading policy, with their tests.
-- `src/explorer/` the React components and hooks.
+  timeline drawing, colours and palette tokens, schema and map-loading policy,
+  with their tests (no React, nuqs, DOM storage or upper-layer imports).
+- `src/explorer/` the React components and hooks, and `urlParams.ts` for the
+  nuqs scope query parameters.
 - `src/data/` the source interface, the three sources, and the TanStack
   Query hooks the components call.
 - `src/components/`, `src/lib/`, `src/hooks/` the small UI kit (shadcn-style
-  on Base UI), `cn`, the chart palette and helpers.
+  on Base UI), `cn`, browser storage stores (`lib/storageStores.ts`) and helpers.
 - `public/demo/` synthetic demo sessions from `scripts/make-demo.mjs`
   (invented `acme/*` repos; every title starts with "Demo:").

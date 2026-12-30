@@ -284,6 +284,53 @@ describe('App', () => {
     expect(view.explorer()!.getAttribute('data-source')).toBe('demo');
   });
 
+  it('shows a dismissible warning when a non-local server parameter is ignored', async () => {
+    window.history.replaceState(null, '', '/?server=http://192.0.2.10:7317');
+    const view = renderApp();
+    await waitFor(() => Boolean(view.q('[aria-label="Server parameter warning"]')), 'server warning');
+    expect(view.text()).toContain('Ignored non-local');
+    expect(h.probeServer).toHaveBeenCalledWith('');
+    view.click(view.q('[aria-label="Dismiss server parameter warning"]')!);
+    await waitFor(
+      () => !view.q('[aria-label="Server parameter warning"]'),
+      'warning dismissed'
+    );
+  });
+
+  it('updates ?server= base when the URL changes via history navigation', async () => {
+    h.probeServer.mockResolvedValue(true);
+    window.history.replaceState(null, '', '/?server=http://127.0.0.1:8765');
+    const view = renderApp();
+    await waitFor(
+      () => view.explorer()?.getAttribute('data-source') === 'http:http://127.0.0.1:8765',
+      'initial server base'
+    );
+    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:8765');
+
+    await act(async () => {
+      window.history.pushState(null, '', '/?server=http://127.0.0.1:9999');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(
+      () => view.explorer()?.getAttribute('data-source') === 'http:http://127.0.0.1:9999',
+      'updated server base after URL change'
+    );
+    expect(h.probeServer).toHaveBeenCalledWith('http://127.0.0.1:9999');
+
+    await act(async () => {
+      window.history.pushState(null, '', '/?server=https://evil.example');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(
+      () => Boolean(view.q('[aria-label="Server parameter warning"]')),
+      'warning after navigating to non-local server param'
+    );
+    await waitFor(
+      () => view.explorer()?.getAttribute('data-source') === 'http:',
+      'fallback base after ignored server param'
+    );
+  });
+
   it('formats a single map count and syncs the window query parameter', async () => {
     window.history.replaceState(null, '', '/?win=30d');
     h.demo.status.mockResolvedValue({

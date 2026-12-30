@@ -4,10 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from './select';
@@ -65,12 +62,8 @@ function Demo({ initial = 'a' }: { initial?: string }): ReactNode {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectGroup>
-            <SelectLabel>Letters</SelectLabel>
-            <SelectItem value="a">Alpha</SelectItem>
-            <SelectItem value="b">Beta</SelectItem>
-          </SelectGroup>
-          <SelectSeparator />
+          <SelectItem value="a">Alpha</SelectItem>
+          <SelectItem value="b">Beta</SelectItem>
         </SelectContent>
       </Select>
     </>
@@ -78,7 +71,7 @@ function Demo({ initial = 'a' }: { initial?: string }): ReactNode {
 }
 
 describe('ui/select', () => {
-  it('renders grouped options, a separator and the checked item indicator', async () => {
+  it('renders options and the checked item indicator', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -89,10 +82,8 @@ describe('ui/select', () => {
 
     await waitFor(() => document.body.querySelectorAll('[role="option"]').length >= 2, 'options');
     const popup = document.body.querySelector('[role="listbox"]')?.parentElement ?? document.body;
-    expect(popup.textContent).toContain('Letters');
     expect(popup.textContent).toContain('Alpha');
     expect(popup.textContent).toContain('Beta');
-    expect(document.body.querySelector('.h-px')).not.toBeNull();
     // The selected item carries the check indicator icon.
     const alpha = Array.from(document.body.querySelectorAll('[role="option"]')).find((el) =>
       el.textContent?.includes('Alpha')

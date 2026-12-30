@@ -36,6 +36,7 @@ const doc = sessionMapSchema.parse({
   schema: SESSION_MAP_SCHEMA_V1,
   session: { id: 'local:claude-code:x', startedAt: '2026-09-10T00:00:00Z' },
   totals: {},
+  events: [],
 });
 
 class ExpiredError extends Error {

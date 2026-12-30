@@ -13,7 +13,7 @@ import {
   SERIES,
   SERIES_OTHER,
   STATUS,
-} from '@/components/dataviz';
+} from './palette';
 import type { SessionMapEvent } from './schema';
 import {
   ERROR_SOURCE_LABEL,

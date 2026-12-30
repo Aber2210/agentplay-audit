@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APP_QUERY_PARSERS,
   LIST_FILTER_PARAMS,
+  LIST_FILTER_PARSERS,
   SAMPLE_QUERY,
   SAMPLE_SESSION_ID,
   showsOpenedFiles,
@@ -29,6 +31,12 @@ describe('the query "See sample" pushes', () => {
     for (const key of LIST_FILTER_PARAMS)
       expect(SAMPLE_QUERY[key], `${key} is cleared`).toBeNull();
     expect([...LIST_FILTER_PARAMS]).toEqual(['sq', 'win']);
+    // Bound to the actual App query schema and parser registry, not a free-standing array.
+    expect(Object.keys(LIST_FILTER_PARSERS)).toEqual([...LIST_FILTER_PARAMS]);
+    for (const key of LIST_FILTER_PARAMS) {
+      expect(key in APP_QUERY_PARSERS).toBe(true);
+      expect(key in SAMPLE_QUERY).toBe(true);
+    }
   });
 
   it('does not clear them by leaving them out of the query', () => {

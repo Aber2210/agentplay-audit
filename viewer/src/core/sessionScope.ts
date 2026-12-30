@@ -8,7 +8,6 @@
  * radial map, the timeline and every side card agree on what is in scope
  * without each one learning about filters.
  */
-import { parseAsInteger, parseAsString } from 'nuqs';
 import type {
   SessionMap,
   SessionMapAgent,
@@ -16,6 +15,8 @@ import type {
 } from './schema';
 import {
   NON_CALL,
+  buildSeqRemap,
+  classifyOutcomeEvents,
   ctxOf,
   outputTotals,
   recomputeTotals,
@@ -54,61 +55,18 @@ export function taskNoun(tasks: readonly Pick<TaskWindow, 'source'>[]): {
     : { one: 'Prompt', many: 'Prompts' };
 }
 
-/**
- * Task number per event, and the task windows. Preference order:
- * 1. every event's own `task` (the CLI stamps it from `tasks[]`);
- * 2. `map.tasks[]` start/end sequence numbers (seq === index);
- * 3. user-turn windows: a task starts at each user turn and runs until the
- *    next one; events before the first turn belong to task 1.
- * A map with no user turns at all is one task. Never throws on a malformed
- * tasks block: it falls through to the next source.
- */
-export function sessionTasks(map: SessionMap): {
-  taskOf: number[];
-  tasks: TaskWindow[];
-} {
-  const events = map.events;
-  const N = events.length;
-  const named = new Map<number, string>();
-  const turnsTask = new Set<number>();
-  for (const t of map.tasks ?? []) {
-    if (typeof t.n !== 'number') continue;
-    if (t.name) named.set(t.n, t.name);
-    if (t.source === 'turns') turnsTask.add(t.n);
-  }
-  let taskOf: number[] | null = null;
-  let source: TaskWindow['source'] = 'segments';
+const isPosInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v > 0;
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
+const NO_TURN_SET: ReadonlySet<number> = new Set();
 
-  if (N && events.every((e) => typeof e.task === 'number' && e.task > 0)) {
-    taskOf = events.map((e) => e.task as number);
-  } else if (map.tasks?.length) {
-    const arr = new Array<number>(N).fill(0);
-    for (const t of map.tasks) {
-      if (t.startSeq == null || t.endSeq == null) continue;
-      for (let i = Math.max(0, t.startSeq); i <= Math.min(N - 1, t.endSeq); i++)
-        arr[i] = t.n;
-    }
-    // carry forward so events between declared windows join the prior task
-    let last = 0;
-    for (let i = 0; i < N; i++) {
-      if (arr[i]) last = arr[i];
-      else arr[i] = last;
-    }
-    const first = arr.find((v) => v > 0) ?? 0;
-    if (first) {
-      for (let i = 0; i < N && !arr[i]; i++) arr[i] = first;
-      taskOf = arr;
-    }
-  }
-  if (!taskOf) {
-    source = 'turns';
-    let k = 0;
-    taskOf = events.map((e) => {
-      if (e.kind === 'user') k++;
-      return Math.max(1, k);
-    });
-  }
-
+function buildTaskWindows(
+  taskOf: readonly number[],
+  events: readonly SessionMapEvent[],
+  defaultSource: TaskWindow['source'],
+  named: ReadonlyMap<number, string>,
+  turnsTask: ReadonlySet<number>
+): TaskWindow[] {
   const tasks: TaskWindow[] = [];
   taskOf.forEach((n, i) => {
     const last = tasks[tasks.length - 1];
@@ -116,7 +74,8 @@ export function sessionTasks(map: SessionMap): {
       last.end = i;
       last.endT = events[i].t;
     } else {
-      const src = turnsTask.has(n) ? 'turns' : source;
+      const src: TaskWindow['source'] =
+        defaultSource === 'turns' || turnsTask.has(n) ? 'turns' : 'segments';
       tasks.push({
         n,
         name: named.get(n) ?? (src === 'turns' ? `Prompt ${n}` : `Task ${n}`),
@@ -129,7 +88,144 @@ export function sessionTasks(map: SessionMap): {
       });
     }
   });
-  return { taskOf, tasks };
+  return tasks;
+}
+
+const uniqueWindowNs = (tasks: readonly TaskWindow[]): boolean =>
+  new Set(tasks.map((t) => t.n)).size === tasks.length;
+
+/**
+ * Task number per event, and the task windows. Preference order:
+ * 1. every event's own `task` (positive integers in contiguous runs of unique `n`);
+ * 2. `map.tasks[]` start/end sequence numbers (only when the WHOLE block is
+ *    semantically valid: positive unique `n`, integer ranges with
+ *    `0 <= startSeq <= endSeq` and non-overlapping ascending bounds);
+ * 3. user-turn windows: a task starts at each user turn and runs until the
+ *    next one; events before the first turn belong to task 1.
+ * A map with no user turns at all is one task. Per format.md's Fallback rule, a
+ * semantically malformed `tasks` block (partial/null ranges in a range block,
+ * inverted/negative/fractional bounds, duplicate `n`) is dropped WHOLE and never
+ * leaks its segment names into the fallback (`named` stays false).
+ */
+export function sessionTasks(map: SessionMap): {
+  taskOf: number[];
+  tasks: TaskWindow[];
+} {
+  const events = map.events;
+  const N = events.length;
+  if (!N) return { taskOf: [], tasks: [] };
+
+  const rawTasks: NonNullable<SessionMap['tasks']> = Array.isArray(map.tasks)
+    ? map.tasks
+    : [];
+  const baseOk =
+    rawTasks.every((t) => t != null && typeof t === 'object' && isPosInt(t.n)) &&
+    new Set(rawTasks.map((t) => t.n)).size === rawTasks.length;
+  const hasRanges =
+    rawTasks.length > 0 &&
+    rawTasks.some((t) => t != null && (t.startSeq != null || t.endSeq != null));
+
+  let labelsTrusted = false;
+  let rangeBlockUsable = false;
+  if (baseOk && rawTasks.length > 0) {
+    if (hasRanges) {
+      let prevEnd = -1;
+      let ok = N > 0;
+      for (const t of rawTasks) {
+        const s = t.startSeq;
+        const e = t.endSeq;
+        if (
+          !Number.isInteger(s) ||
+          !Number.isInteger(e) ||
+          s == null ||
+          e == null ||
+          s < 0 ||
+          e < s ||
+          s >= N ||
+          s <= prevEnd
+        ) {
+          ok = false;
+          break;
+        }
+        prevEnd = e;
+      }
+      rangeBlockUsable = ok;
+      labelsTrusted = ok;
+    } else {
+      labelsTrusted = true;
+    }
+  }
+
+  const named = new Map<number, string>();
+  const turnsTask = new Set<number>();
+  if (labelsTrusted) {
+    for (const t of rawTasks) {
+      if (typeof t.name === 'string' && t.name) named.set(t.n, t.name);
+      if (t.source === 'turns') turnsTask.add(t.n);
+    }
+  }
+
+  // 1. Per-event task stamps: all positive integers, contiguous runs unique `n`.
+  if (events.every((e) => isPosInt(e.task))) {
+    const taskOf = events.map((e) => e.task as number);
+    const tasks = buildTaskWindows(
+      taskOf,
+      events,
+      'segments',
+      labelsTrusted ? named : NO_NAMES,
+      labelsTrusted ? turnsTask : NO_TURN_SET
+    );
+    if (uniqueWindowNs(tasks)) return { taskOf, tasks };
+  } else if (rangeBlockUsable) {
+    // 2. Validated range windows (carry forward across gaps as before).
+    const arr = new Array<number>(N).fill(0);
+    for (const t of rawTasks) {
+      const s = t.startSeq as number;
+      const e = t.endSeq as number;
+      for (let i = Math.max(0, s); i <= Math.min(N - 1, e); i++) arr[i] = t.n;
+    }
+    let last = 0;
+    for (let i = 0; i < N; i++) {
+      if (arr[i]) last = arr[i];
+      else arr[i] = last;
+    }
+    const first = arr.find((v) => v > 0) ?? 0;
+    if (first > 0) {
+      for (let i = 0; i < N && !arr[i]; i++) arr[i] = first;
+      const tasks = buildTaskWindows(
+        arr,
+        events,
+        'segments',
+        labelsTrusted ? named : NO_NAMES,
+        labelsTrusted ? turnsTask : NO_TURN_SET
+      );
+      if (uniqueWindowNs(tasks)) return { taskOf: arr, tasks };
+    }
+  }
+
+  // 3. User-turn fallback. Only a valid label-only `tasks` block whose events do
+  // NOT carry (bad or non-contiguous) task stamps may contribute turn labels.
+  const turnNamed = new Map<number, string>();
+  if (labelsTrusted && !hasRanges) {
+    for (const t of rawTasks) {
+      if (t.source === 'turns' && typeof t.name === 'string' && t.name) {
+        turnNamed.set(t.n, t.name);
+      }
+    }
+  }
+  const allowTurnLabels =
+    labelsTrusted && !hasRanges && !events.some((e) => e.task != null);
+  const fallbackNamed = allowTurnLabels ? turnNamed : NO_NAMES;
+  const fallbackTurnSet = allowTurnLabels ? turnsTask : NO_TURN_SET;
+  let k = 0;
+  const taskOf = events.map((e) => {
+    if (e.kind === 'user') k++;
+    return Math.max(1, k);
+  });
+  return {
+    taskOf,
+    tasks: buildTaskWindows(taskOf, events, 'turns', fallbackNamed, fallbackTurnSet),
+  };
 }
 
 /**
@@ -140,12 +236,14 @@ export function sessionTasks(map: SessionMap): {
  * once, where the explorer takes in a raw map.
  */
 export function withoutSrcSeq(map: SessionMap): SessionMap {
-  if (!map.events.some((e) => e.srcSeq !== undefined)) return map;
+  if (!map.events.some((e) => e.srcSeq !== undefined || e.srcAgent !== undefined)) {
+    return map;
+  }
   return {
     ...map,
     events: map.events.map((e) => {
-      if (e.srcSeq === undefined) return e;
-      const { srcSeq: _drop, ...rest } = e;
+      if (e.srcSeq === undefined && e.srcAgent === undefined) return e;
+      const { srcSeq: _drop, srcAgent: _dropAgent, ...rest } = e;
       return rest as SessionMapEvent;
     }),
   };
@@ -157,7 +255,7 @@ export function withoutSrcSeq(map: SessionMap): SessionMap {
  * the CLI already stamped every event.
  */
 export function stampTasks(map: SessionMap): SessionMap {
-  if (map.events.every((e) => typeof e.task === 'number' && e.task > 0))
+  if (map.events.every((e) => isPosInt(e.task)))
     return map;
   const { taskOf, tasks } = sessionTasks(map);
   return {
@@ -271,30 +369,6 @@ export interface Scope {
 export const EMPTY_SCOPE: Scope = { task: null, model: null };
 
 /**
- * URL params for the scope (`?task=2&model=sonnet-5`): filters live in the
- * URL so reload, share and Back restore them. Shared by the explorer and the
- * session list (which clears them on a session switch, since task numbers
- * and models belong to one session).
- */
-export const SCOPE_PARAMS = {
-  task: parseAsInteger,
-  model: parseAsString,
-  /** an open subagent (agent id): the replay is lensed onto that helper's
-   * events (`?sub=<agentId>`), so a subagent view is linkable */
-  sub: parseAsString,
-  /** the session the scope was set on: a scope never carries over to
-   * another session, however the selection changed (click, search, window) */
-  ss: parseAsString,
-};
-
-export const CLEAR_SCOPE_PARAMS = {
-  task: null,
-  model: null,
-  sub: null,
-  ss: null,
-};
-
-/**
  * The scope that applies to `sessionId`, from the URL params. A scope set on
  * another session reads as empty. A scope with no owner (a hand-written
  * link) is taken to belong to the session it is first shown with.
@@ -333,7 +407,7 @@ export function scopeFiles(
   const fileIds = new Set<number>();
   for (const e of events)
     for (const t of e.targets ?? [])
-      if (!t.scope && t.file != null) fileIds.add(t.file);
+      if (t.scope !== 'outside' && t.file != null) fileIds.add(t.file);
   const files = map.files.filter((f) => fileIds.has(f.id));
   const repoIds = new Set(files.map((f) => f.repo));
   return { repos: map.repos.filter((r) => repoIds.has(r.id)), files };
@@ -378,8 +452,7 @@ export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
       prs: [],
     };
 
-  const oldToNew = new Map<number, number>();
-  keep.forEach((oldIndex, i) => oldToNew.set(oldIndex, i));
+  const oldToNew = buildSeqRemap(keep, map.events);
   const t0 = map.events[keep[0]].t;
   const events = keep.map((oldIndex, i) => {
     const e = map.events[oldIndex];
@@ -399,10 +472,9 @@ export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
     return ev;
   });
   const durationMs = events[events.length - 1].t;
-  const kept = new Set(keep);
 
   const agents: SessionMapAgent[] = map.agents
-    .map((a) => {
+    .map((a): SessionMapAgent | null => {
       const own = events.filter((e) => e.agent === a.id);
       if (!own.length) return null;
       const llm = own.filter((e) => e.kind === 'llm');
@@ -414,6 +486,7 @@ export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
         requests: llm.length,
         tokens: llm.reduce((s, e) => s + ctxOf(e) + (e.out ?? 0), 0),
         cost: llm.reduce((s, e) => s + (e.cost ?? 0), 0),
+        outcome: classifyOutcomeEvents(own),
       };
     })
     .filter((a): a is SessionMapAgent => a != null);
@@ -426,13 +499,14 @@ export function deriveScopeDoc(map: SessionMap, scope: Scope): SessionMap {
       ...map.session,
       startedAt: shiftStartedAt(map.session.startedAt, t0),
       durationMs,
+      outcome: classifyOutcomeEvents(events),
     },
     totals: {
       ...totals,
       subagents: agents.filter((a) => a.id !== 'main').length,
     },
     prs: map.prs
-      .filter((pr) => kept.has(pr.seq))
+      .filter((pr) => oldToNew.has(pr.seq))
       .map((pr) => ({ ...pr, seq: oldToNew.get(pr.seq) ?? pr.seq })),
     agents,
     events,

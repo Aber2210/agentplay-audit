@@ -197,31 +197,45 @@ export const isMapFound = (
 
 // --- map document ---------------------------------------------------------
 
-const touchSchema = z.enum(['hit', 'read', 'edit']).catch('hit');
+const touchSchema = z.enum(['hit', 'read', 'edit']);
 
-/** `targets[].op` / `files[].op`: closed vocabulary, but optional and
- * `.catch(undefined)` since most tool events touch no file at all. */
-const fileOpSchema = z
-  .enum(['create', 'modify', 'delete', 'rename-from', 'rename-to'])
-  .optional()
-  .catch(undefined);
+/** `targets[].op` / `files[].op`: closed vocabulary; JSON `null` normalizes to absent. */
+const fileOpSchema = z.preprocess(
+  (v) => (v == null ? undefined : v),
+  // Unknown `op` is dropped neutrally to `undefined` (never rewritten to a real op).
+  z
+    .enum(['create', 'modify', 'delete', 'rename-from', 'rename-to'])
+    .optional()
+    .catch(undefined)
+);
 
-const targetSchema = z
-  .object({
-    file: z.number().optional(),
-    scope: z.string().optional(),
-    label: z.string().optional(),
-    touch: touchSchema,
-    op: fileOpSchema,
-  })
-  .passthrough();
-
-// The CLI writes JSON, where an absent value is `null` (`"name": null`), not a
-// missing key. `.optional()` alone rejects null, which took whole blocks down:
-// `tasks` is wrapped in `.catch(undefined)`, so one null name silently discarded
-// every task in the map and the viewer fell back to "Task 1", "Task 2", ...
+// The CLI writes JSON, where an absent value is `null`, not a missing key.
+// JSON Schema declares many fields `type: [..., "null"]`: accept explicit null
+// and normalize to the same output the field already produced for `undefined`
+// (zod `.default()` alone only fires on `undefined`). Keep `optStr`/`optNum`/
+// `optInt` nullish so existing `x ?? default` readers behave identically.
 const optNum = z.number().nullish();
+const optInt = z.number().int().nullish();
 const optStr = z.string().nullish();
+const nonNegInt = z.number().int().nonnegative();
+const numDefault = (d: number) =>
+  z.preprocess((v) => (v == null ? undefined : v), z.number().default(d));
+const strDefault = (d: string) =>
+  z.preprocess((v) => (v == null ? undefined : v), z.string().default(d));
+const boolDefault = (d: boolean) =>
+  z.preprocess((v) => (v == null ? undefined : v), z.boolean().default(d));
+const optBool = z.preprocess(
+  (v) => (v == null ? undefined : v),
+  z.boolean().optional()
+);
+const optNonNegIntUndef = z.preprocess(
+  (v) => (v == null ? undefined : v),
+  nonNegInt.optional()
+);
+const optStrUndef = z.preprocess(
+  (v) => (v == null ? undefined : v),
+  z.string().optional()
+);
 
 /** `events[].vcs`: a VCS/PR-hosting operation. `action` is an open
  * vocabulary (git subcommands, `<noun>_<verb>` for gh/glab) except the three
@@ -237,17 +251,27 @@ const vcsSchema = z
   .passthrough()
   .optional();
 
+const targetSchema = z
+  .object({
+    file: optNonNegIntUndef,
+    scope: z.literal('outside').optional(),
+    label: optStrUndef,
+    touch: touchSchema,
+    op: fileOpSchema,
+  })
+  .passthrough();
+
 export const sessionMapEventSchema = z
   .object({
-    seq: optNum,
-    t: z.number().default(0),
+    seq: nonNegInt.nullish(),
+    t: z.number().nonnegative().default(0),
     kind: z.string(),
-    agent: z.string().default('main'),
-    err: z.boolean().default(false),
+    agent: strDefault('main'),
+    err: boolDefault(false),
     tool: optStr,
     verb: optStr,
     targets: z.array(targetSchema).optional(),
-    // PR creation, tool categories
+    // PR creation, tool categories (`cat` open for forward-added categories)
     vcs: vcsSchema,
     cat: optStr,
     outBytes: optNum,
@@ -267,12 +291,12 @@ export const sessionMapEventSchema = z
     // signals: tool/MCP/subagent failures and retries
     errClass: optStr,
     exitCode: optNum,
-    retryOf: optNum,
-    attempt: optNum,
+    retryOf: optInt,
+    attempt: optInt,
     // llm response metadata (never text)
     latency: optNum,
     stop: optStr,
-    thinking: z.boolean().optional(),
+    thinking: optBool,
     toolCalls: optNum,
     textChars: optNum,
     // error events
@@ -280,20 +304,19 @@ export const sessionMapEventSchema = z
     hook: optStr,
     hookEvent: optStr,
     srcUuid: optStr,
-    retry: z.boolean().optional(),
+    retry: optBool,
     // delay events
     cause: optStr,
     ms: optNum,
-    ref: optNum,
+    ref: optInt,
     // compaction events
     trigger: optStr,
     preTokens: optNum,
     postTokens: optNum,
     // Additive in v1: task number + driving model on
     // every event, prompt shape on user turns (counts only, never content),
-    // and the fields of the output kinds (commit / pr_merge / pr_close /
-    // pr_comment / ticket / artifact / skill_write / model_switch).
-    task: optNum,
+    // and the fields of the output kinds.
+    task: optInt,
     images: optNum,
     urls: optNum,
     repo: optStr,
@@ -317,19 +340,19 @@ export const sessionMapEventSchema = z
 
 /** `tasks[]`: the CLI's own segmentation (`source: "segments"`) or
  * one task per user-turn window (`"turns"`). `startSeq`/`endSeq` are
- * inclusive event sequence numbers (seq === index). */
+ * inclusive event sequence numbers. */
 export const sessionMapTaskSchema = z
   .object({
-    n: z.number(),
+    n: z.number().int(),
     id: optStr,
     name: optStr,
     source: optStr,
-    startSeq: optNum,
-    endSeq: optNum,
+    startSeq: optInt,
+    endSeq: optInt,
     startT: optNum,
     endT: optNum,
-    firstTurn: optNum,
-    lastTurn: optNum,
+    firstTurn: optInt,
+    lastTurn: optInt,
   })
   .passthrough();
 
@@ -342,31 +365,32 @@ export const sessionMapSchema = z
     session: z
       .object({
         id: z.string(),
-        agentTool: z.string().default('claude-code'),
+        agentTool: strDefault('claude-code'),
         cliVersion: optStr,
         startedAt: z.string(),
-        durationMs: z.number().default(0),
+        durationMs: numDefault(0),
         models: z.array(z.string()).default([]),
         pathMode: optStr,
-        truncated: z.boolean().default(false),
+        truncated: boolDefault(false),
+        skippedLines: nonNegInt.nullable().optional(),
         // one of pr_created | verified | blocked | interrupted |
         // unresolved_errors | completed | incomplete; open string so an
         // unrecognized value degrades to its own label instead of failing.
         outcome: optStr,
-        role: z.string().nullable().optional(),
-        parentSessionId: z.string().nullable().optional(),
+        role: optStr,
+        parentSessionId: optStr,
       })
       .passthrough(),
     totals: z
       .object({
-        calls: z.number().default(0),
-        requests: z.number().default(0),
-        userTurns: z.number().default(0),
-        subagents: z.number().default(0),
-        errors: z.number().default(0),
-        tokens: z.number().default(0),
-        costUsd: z.number().default(0),
-        filesTouched: z.number().default(0),
+        calls: numDefault(0),
+        requests: numDefault(0),
+        userTurns: numDefault(0),
+        subagents: numDefault(0),
+        errors: numDefault(0),
+        tokens: numDefault(0),
+        costUsd: numDefault(0),
+        filesTouched: numDefault(0),
         errorsBySource: z.record(z.string(), z.number()).default({}),
         errorsByClass: z.record(z.string(), z.number()).default({}),
         retries: optNum,
@@ -377,10 +401,23 @@ export const sessionMapSchema = z
         llmLatencyP50: optNum,
         llmLatencyP95: optNum,
         outputTokens: optNum,
-        // PR creation, file ops
         prsCreated: optNum,
         filesCreated: optNum,
         filesDeleted: optNum,
+        tasks: optNum,
+        commits: optNum,
+        prsMerged: optNum,
+        prsClosed: optNum,
+        prComments: optNum,
+        ticketsCreated: optNum,
+        ticketsUpdated: optNum,
+        artifacts: optNum,
+        skillsCreated: optNum,
+        skillsUpdated: optNum,
+        modelSwitches: optNum,
+        promptChars: optNum,
+        promptImages: optNum,
+        promptUrls: optNum,
       })
       .passthrough(),
     repos: z
@@ -394,12 +431,12 @@ export const sessionMapSchema = z
       .array(
         z
           .object({
-            id: z.number(),
+            id: z.number().int(),
             repo: z.string(),
             path: z.string(),
-            reads: z.number().default(0),
-            edits: z.number().default(0),
-            hits: z.number().default(0),
+            reads: numDefault(0),
+            edits: numDefault(0),
+            hits: numDefault(0),
             first: optNum,
             // last op seen for this file across the whole doc; a lens must
             // not read this for its own scope (see fileCoverage/recomputeTotals)
@@ -408,9 +445,7 @@ export const sessionMapSchema = z
           .passthrough()
       )
       .default([]),
-    // Confirmed PR/MRs; `seq` points at the creating event.
-    // `totals.prsCreated` = length, kept separately since the producer
-    // writes both.
+    // Confirmed PR/MRs; `seq` points at the creating event's seq.
     prs: z
       .array(
         z
@@ -419,7 +454,7 @@ export const sessionMapSchema = z
             repo: optStr,
             number: z.number(),
             url: z.string(),
-            seq: z.number(),
+            seq: z.number().int(),
             state: optStr,
           })
           .passthrough()
@@ -431,21 +466,22 @@ export const sessionMapSchema = z
           .object({
             id: z.string(),
             parent: z.string().nullable().default(null),
-            kind: z.string().default('main'),
+            kind: strDefault('main'),
             subagentType: optStr,
-            launchSeq: optNum,
-            start: z.number().default(0),
-            end: z.number().default(0),
-            calls: z.number().default(0),
-            requests: z.number().default(0),
-            tokens: z.number().default(0),
-            cost: z.number().default(0),
+            launchSeq: optInt,
+            start: numDefault(0),
+            end: numDefault(0),
+            calls: numDefault(0),
+            requests: numDefault(0),
+            tokens: numDefault(0),
+            cost: numDefault(0),
             outcome: optStr,
           })
           .passthrough()
       )
       .default([]),
-    events: z.array(sessionMapEventSchema).default([]),
+    // Required by JSON Schema (`required: [..., "events"]`); never defaulted.
+    events: z.array(sessionMapEventSchema),
     // A malformed tasks block must never fail the whole map: drop it and
     // fall back to per-user-turn windows.
     tasks: z.array(sessionMapTaskSchema).optional().catch(undefined),

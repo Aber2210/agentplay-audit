@@ -3,9 +3,8 @@ import { useQueryStates } from 'nuqs';
 import type { SessionMap } from '@/core/schema';
 import { agentLabel, deriveLensDoc, subagentOrdinal } from '@/core/sessionMapModel';
 import { orderedSubagents, taskSummaries } from '@/core/sessionLayout';
+import { CLEAR_SCOPE_PARAMS, SCOPE_PARAMS } from './urlParams';
 import {
-  CLEAR_SCOPE_PARAMS,
-  SCOPE_PARAMS,
   deriveScopeDoc,
   modelUsage,
   normalizeScope,

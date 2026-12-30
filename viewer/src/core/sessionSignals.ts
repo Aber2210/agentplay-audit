@@ -315,6 +315,9 @@ export function detailRows(
     if (e.retryOf != null)
       add('retry', `attempt ${e.attempt ?? 2} · after #${e.retryOf}`, 'warn');
   }
+  if (!e.err && e.errClass === 'truncated') {
+    add('result', errClassLabel(e.errClass), 'warn');
+  }
   if (!compact || e.agent !== 'main')
     add('agent', agentLabel(map, e.agent, ordinals));
   return rows;
