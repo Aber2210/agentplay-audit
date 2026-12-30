@@ -426,6 +426,7 @@ def test_server_takes_a_burst_and_drops_a_stalled_client(site) -> None:
 
 
 def test_store_never_reads_outside_maps(tmp_path) -> None:
+    """Non-symlink traversal keys never escape maps/ (must run on every platform)."""
     st = Store(tmp_path)
     st.put({"session": {"id": "s1"}}, {"sessionId": "s1"})
     (tmp_path / "outside.json").write_text('{"leaked": true}')
@@ -433,12 +434,18 @@ def test_store_never_reads_outside_maps(tmp_path) -> None:
     for key in ("../outside", "/etc/passwd", "a/../../outside-0123456789", None, 7):
         st.index["bad"] = {"sessionId": "bad", "key": key}
         assert st.get("bad") is None
-    # A well-formed key that is a symlink out of maps/ is refused too.
+
+
+def test_store_never_reads_symlink_outside_maps(tmp_path) -> None:
+    """A well-formed index key pointing at a symlink out of maps/ is refused."""
+    st = Store(tmp_path)
+    st.put({"session": {"id": "s1"}}, {"sessionId": "s1"})
+    (tmp_path / "outside.json").write_text('{"leaked": true}')
     link = st.maps_dir / "evil-0123456789.json"
     try:
         link.symlink_to(tmp_path / "outside.json")
     except (OSError, NotImplementedError) as exc:
-        # Windows without SeCreateSymbolicLinkPrivilege / Developer Mode.
+        # Only symlink-specific assertions skip when Windows lacks symlink privilege.
         pytest.skip(f"symlinks unavailable on this host: {exc}")
     st.index["bad"] = {"sessionId": "bad", "key": "evil-0123456789"}
     assert st.get("bad") is None

@@ -43,9 +43,8 @@ def test_local_titles_queries_spans_once_and_preserves_exact_semantics():
     title, tasks = local_titles(c, FakeSource())
 
     assert calls == ["s1"], f"expected exactly one span lookup, got {calls}"
-    expected_title = "Real prompt " + "x" * (90 - 12 - 11)  # _TITLE_MAX = 90 -> 89 chars + ellipsis
-    assert title is not None and title.startswith("Real prompt ") and len(title) == 90 and title.endswith("…")
-    assert title != expected_title  # sanity only that exact length formula differs
+    expected_title = ("Real prompt " + "x" * 120)[: 90 - 1].rstrip() + "…"
+    assert title == expected_title and len(title) == 90
     assert isinstance(tasks, list) and len(tasks) == 3  # Turn 2, Turn 3, Turn 4 (Turn 1 empty skipped)
     assert tasks[0] is None
     assert tasks[1] is not None and len(tasks[1]) == 60 and tasks[1].endswith("…")
