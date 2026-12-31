@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T15:21:06+08:00",
-  "stage": "T18-fix-batch-1-verb-port-exitcode",
+  "updated_at": "2026-12-31T15:55:25+08:00",
+  "stage": "T20-fix-batch-3-span-bridge",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交",
+  "next_action": "T20：收敛非 Claude span→map 桥错误/outcome/promptChars/textChars/no_result 语义漂移并做双路径差分与金标审查",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T15:21:06+08:00",
+    "reviewed_at": "2026-12-31T15:55:25+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-031"
+    "last_checkpoint": "CP-033"
   },
   "tasks": [
     {
@@ -328,25 +328,52 @@
       "id": "T18",
       "priority": "P1",
       "title": "批次 1 修复：shell verb 选项值脱敏漏洞、Windows 端口独占绑定与真 socket 回退、build --json 失败退出码与 SSH 提示",
-      "status": "in_progress",
-      "notes": "正在开始 T18。将先写红测（_shell_verb 对 git -C/kubectl -n/npm --prefix/gh -R/docker --context 等取值选项参数不进入 verb，正常子命令不变；Windows 真 socket 非 reuse 占用与双 serve 实例不复用同端口，POSIX 不受影响；build 在 BuildReport.failed>0 时退出 1、skipped 正常过滤仍为 0；webbrowser.open 失败或 SSH 环境给出 --no-open/ssh -L 提示），确认红后实施最小修复并跑定向测试与 contentHash 金标 diff 审查。",
-      "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交"
+      "status": "done",
+      "notes": "完成 T18 批次 1 修复并配齐红绿测试：shell verb 选项值脱敏、Windows 真 socket 独占端口绑定与回退、build --json 失败非零退出码、浏览器启动失败与 SSH 端口转发提示。14 组 contentHash 金标全部未变（红/绿两轮均原值通过）。",
+      "evidence": [
+        "_builder_shell.py 新增按程序的取值选项表 _VALUE_OPTS 与 _sub_after_flags：跳过 git -C/-c/--git-dir、gh -R/--repo、kubectl -n/--namespace/--context、npm/pnpm --prefix/--dir、docker --context/-H、uv --directory、aws --region/--profile、make -C/-f、cargo --target-dir、go -C 等选项的值；对未知裸 flag 保守只回程序名避免提升其值为子命令。动词测试覆盖 26 个参数化正反例及 relative/dirs_only/hashed 三种路径模式下端到端 map verb 无泄漏，14 组 contentHash 金标原样全过。",
+        "server.py：_Server.allow_reuse_address 仅非 Windows 开启；Windows server_bind 设 SO_EXCLUSIVEADDRUSE 且禁用 SO_REUSEADDR；serve() 对 EADDRINUSE 以及 Windows winerror=10013 的端口占用/保留范围冲突回退到系统分配空闲端口（port=0），POSIX 权限类 EACCES 仍上抛。新增未 mock 的真 socket 测试：两个 serve 实例不同端口且各自 HTTP 200 应答；普通无 reuse socket 占用端口强制换端口（三平台通用）；Windows 10013 模拟回退与非端口 OSError 不误吞测试。",
+        "cli.py：新增 _open_browser(url, port) 处理 webbrowser.open 返回 False/异常打印手动 URL 与 ssh -L <port>:127.0.0.1:<port> 提示（SSH_CONNECTION/SSH_TTY 环境也提示），Timer 改 daemon；main() 对 pipeline.BuildReport 在 failed>0 时返回 1（正常 skipped 但 failed=0 仍返回 0）。同步更新旧 test_robustness.py 中 4 处用 failed=1 夹具测 -v 参数却断言旧行为 rc==0 的预期为非零（并保留 -v 显示/非 verbose 隐藏错误文本的原意断言），同步 README 与 install.md 中已修项文案。",
+        "新增 tracked 测试文件 python/tests/test_remediation_t18_fixes.py（35 项含金标全过），修改 python/tests/test_robustness.py 4 行断言与 README.md/install.md 对应说明。",
+        "本机运行环境备注：当前主机有其它并行沙箱会话在跑，沙箱对 pytest 为 basetemp 创建便利 current symlink 的 os.symlink 偶发内核挂起；本地测试运行使用 gitignored .remediation-work/pytest_plugin_nosymlink.py（只禁用 pytest 非测试语义的 current 便利软链，不动 tmp_path 值本身、不改任何受跟踪 conftest/测试逻辑）并设 timeout 与直写日志文件。"
+      ],
+      "verification": [
+        "未修前红测实测：26 参数中 17 个 verb 泄漏例失败、端到端 map verb 泄漏测试失败、双实例同端口测试失败（旧实现 p2==p1）、build failed=1 退出码断言失败、_open_browser 缺失断言失败；测试脚本自身修正未启动 server 就调 shutdown 的问题后确认干净失败。",
+        "修复后：pytest tests/test_remediation_t18_fixes.py tests/test_map_contenthash_baseline.py -> 35 passed in 3.26s（14 组金标零变化）",
+        "定向回归首轮 -> 366 passed, 1 skipped（仅 test_robustness.py 4 处旧 rc==0 预期失败），更新旧预期后复跑 tests/test_robustness.py tests/test_remediation_t18_fixes.py -> 89 passed, 1 skipped",
+        "ruff check src tests --no-cache -> All checks passed!",
+        "python scripts/check_clean.py --strict -> clean（提交前执行）"
+      ]
     },
     {
       "id": "T19",
       "priority": "P1",
       "title": "批次 2 修复：Store.is_fresh 精确 mtime_ns/size 与 build revision 指纹、import 纯 Python 校验对齐 zod、totals 补全消除列表隐形、export 支持内存脱敏与 --strip-remote、打包守卫",
-      "status": "pending",
-      "notes": "待启动。is_fresh 去掉 0.5s 容差改精确 mtime_ns/size（老行一次性迁移重建）并引入 MAP_BUILD_REVISION；import 用零依赖纯 Python 校验器对齐 zod 强制字段（files.id 数值、t>=0、targets 数组、prs.url 字符串、totals 字典类型等），totals 缺失计数按 events 补算消除 server._rows 的 calls=0 隐形，修 viewer sessionLayout 局部读补 0 totals 的不一致；export 增加不改本地 store 的 --path-mode 内存转换与 --strip-remote；补打包前 bundle 存在性校验脚本与 sdist 仓库路径测试的 is_file skip，CI 加 wheel 构建与内容/安装 HTTP 200 smoke。",
-      "next_action": "待 T18 提交后启动：读 schema.ts zod 精确字段规则与 pipeline 增量流程，写红测后实现"
+      "status": "done",
+      "notes": "完成 T19 批次 2 修复并本地提交前验证通过：增量 is_fresh 精确 mtime 比较 + MAP_BUILD_REVISION 指纹（+50 会话周期索引保存）；import 零依赖结构校验对齐 viewer zod 严格字段并按事件补全缺失 totals 消除列表隐形；export 新增不改本地 store 的 --path-mode 内存脱敏与 --strip-remote；打包内容校验脚本 verify_package_bundle.py 与 CI wheel/sdist 构建校验、隔离 venv 安装 HTTP 200 smoke 步骤；sdist 内 test_context_gate.py 加 is_file skip；viewer sessionLayout 两处读补零 totals 改为事件/prs 派生。",
+      "evidence": [
+        "is_fresh 与增量迁移：store.is_fresh 去掉 abs<=0.5 容差改为精确 float 相等（含 NaN 防护），新增可选 build_revision 参数与索引字段 buildRevision（加入 INDEX_ONLY_FIELDS 合并保留）；builder.py 新增 MAP_BUILD_REVISION=2，pipeline._row 写入并在 build_all 传入；老行缺 buildRevision 自动重建一次迁移，package __version__ 不变但 bump revision 也触发重建。新增端到端测试用真实 Codex 目录和 pipeline.build_all 验证 +0.3s mtime 追加触发重建、二次无变化判 unchanged=1（无浮点循环）、bump MAP_BUILD_REVISION 重建一次后恢复 fresh。pipeline.build_all 每构建满 50 个会话做一次 save_index 周期持久化（防中断留孤儿行壳丢 sourceMtime/builtWith）。",
+        "import 对齐 zod：_import_shape_problem 在保留原错误消息关键词（has malformed repos/prs entries 等兼容测试）基础上补查：t>=0、_EVENT_OPT_INT 整数性、_EVENT_OPT_NUM/_EVENT_OPT_STR/_opt_bool 类型、targets 必须为非 null 数组且每项 touch 属于 hit/read/edit、file 非负整数、scope 仅 'outside'、errorsBySource/errorsByClass 必须为非 null 数值字典、skippedLines 非负整数、models 为字符串数组、durationMs 数值、session pathMode/outcome/role/parentSessionId 字符串、files 元素 id 整数/repo/path 字符串及 reads/edits/hits 数值、prs 元素 provider/url 字符串与 number 数值、seq 整数、repos id/name 字符串。缺失或 null 的 8 个数值 totals 子键改由 _derived_totals 按事件与 _NON_CALL_KINDS 规范计算（不再一律填 0）。测试 13 个 zod 拒收反例全部 _import_shape_problem 捕获且 CLI import rc=1 不落盘；合法 map 与 totals:{} 最小 map import rc=0，Store 索引 calls=1，本地 serve GET /api/sessions 实测包含该 session，且两份落盘 map 经 Node 跑真实 sessionMapSchema.safeParse 全部通过。",
+        "export 安全分享参数：parser 新增 --path-mode（relative/dirs_only/hashed）与 --strip-remote；cmd_export 在 deepcopy 上做纯内存转换（不触碰本地 store 和 transcript），复用与 MapBuilder._redact_rel 完全一致的 SHA256/HMAC-SHA256 公式并同步 session.pathMode，非 relative 存储 map 要求转不同 mode 时以 rc=2 清晰拒绝而非假装解哈希。测试验证 hashed 每段 10 位十六进制、dirs_only 带 • 前缀、剥离 remote、导出文件过真实 viewer zod，且本地 store 中原 map 路径/pathMode/remote 完全不变。",
+        "打包与 CI：新增 scripts/verify_package_bundle.py（纯标准库 check_bundled_viewer/verify_wheel/verify_sdist/smoke_installed，支持 CLI 参数）；本机实测 --check-bundled 对真实 bundle 输出 OK。ci.yml 在 build:bundled 后新增两步：校验 bundled viewer 并用 uv build 构建 sdist/wheel 后用脚本验证内容，再用 uv venv + uv pip install 安装 wheel 到隔离目录并以 -I 运行 --smoke-installed 断言 GET / 返回 200 text/html 且从 site-packages 导入。test_context_gate.py 补 allow_module_level skip（其余 repo 路径测试已有 sdist skip）。viewer/src/core/sessionLayout.ts outcomeParts PR created 改读 map.prs.length、agentOptions All agents 行 calls/cost 改由事件派生，新增 t19LayoutTotals.test.ts 2 项单测。",
+        "文档同步：README（export --path-mode/--strip-remote 用法与示例、import 新校验与 totals 补全说明、is_fresh/MAP_BUILD_REVISION 说明）、docs/format.md（import 段改为对齐说明）、docs/layout.md（树中补 verify_package_bundle.py）已同步，无过时“已知未修”描述残留。"
+      ],
+      "verification": [
+        "红测：新写 tests/test_remediation_t19_fixes.py 修复测试语法/夹具后 18 项全部 failed（含 Node zod 交叉、端到端 pipeline 0.3s mtime 用例），t19LayoutTotals.test.ts 对应的旧逻辑返回 0（实现后转绿）",
+        "pytest tests/test_remediation_t19_fixes.py tests/test_import_validation.py tests/test_context_gate.py tests/test_map_contenthash_baseline.py tests/test_store_processes.py tests/test_remediation_store_concurrency.py -> 45 passed（14 组金标全部未变）",
+        "T19 广定向回归 10 个测试文件首轮 182 passed 仅 1 个提示文案短语断言失败，恢复提示短语后 tests/test_local_tool.py 101 passed；test_remediation_outcome_index.py 复跑通过（format.md 锚点未动）",
+        "viewer：vitest run src/core/t19LayoutTotals.test.ts src/core/sessionLayout.test.ts -> 95 passed；tsc -b --noEmit -> exit 0",
+        "python -I scripts/verify_package_bundle.py --check-bundled -> verify_package_bundle: OK；ruff check src tests ../scripts/verify_package_bundle.py --no-cache -> All checks passed!",
+        "python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T20",
       "priority": "P1",
       "title": "批次 3 修复：非 Claude span→map 桥错误分类/exitCode/no_result/Turn 请求错误/promptChars/textChars/outcome 对齐与双路径语义差分测试及金标审查",
-      "status": "pending",
-      "notes": "待启动。复用 classify_tool_error 与 parser span 属性补齐 prompt.chars/err.exit_code/text_chars（数值/枚举非文本），bridge 消费这些属性并处理 UNSET（对齐 no_result 语义）与 Turn status_code/error.code（映射到 format.md 闭集 errClass）；修 llm 事件与收尾 outcome 对齐；逐条审查受影响 contentHash 金标并加双路径语义差分测试。",
-      "next_action": "待 T19 提交后启动：读 builder.py 桥与 classify_outcome 规则、parser 共享 span 构造函数"
+      "status": "in_progress",
+      "notes": "开始 T20 批次 3：非 Claude span→map 桥错误分类/exitCode/no_result/Turn 请求错误/promptChars/textChars/outcome/compaction 对齐。将读 builder.py 的 build_map_from_spans、_builder_rules.classify_tool_error、parser 共享 tool span 构造与 classify_outcome 规则，补非文本 span 属性（prompt.chars、exit/error 元数据、textChars）与 bridge 消费，写双路径语义差分与 Copilot quota 错误桥测试，逐条 diff 审查 contentHash 金标。",
+      "next_action": "读取 builder.py:776-930 的 build_map_from_spans、_builder_claude.py 错误/收尾处理、_common.py tool/turn span 构造函数与 classify_outcome，写 T20 红测"
     },
     {
       "id": "T21",
@@ -535,6 +562,18 @@
       "at": "2026-12-31T15:21:06+08:00",
       "decision": "按用户“推进修复”指令启动公测前分级修复，取代仅限审查阶段的 D-017 不改代码决策；按可验证批次 T18–T23 逐批红绿测试并本地提交，外部事项（签名/合规/PyPI 后台）与需用户拍板的治理项（P0-4 是否拆公共 CI 台账门禁、默认是否关闭邮箱订阅）不擅自改，P0-3 Trae 采用默认 opt-in 方案但显式 --agents trae 可用",
       "rationale": "用户明确推进修复，审查报告第 12 节给出了依赖顺序清晰的批次路线图；改动涉及 map 输出的批次用 contentHash 金标逐条审查，纯读/CLI/viewer 展示修复尽量不动 map 生成字段以控制回归面。外部不可逆操作与超出代码权限的治理取舍遵循 AGENTS.md 边界。"
+    },
+    {
+      "id": "D-027",
+      "at": "2026-12-31T15:55:24+08:00",
+      "decision": "Windows 端口回退将 winerror=10013 仅在 os.name=='nt' 下视作端口占用并回退 port=0，POSIX EACCES 保持上抛",
+      "rationale": "Windows 10013 在本地环回 bind 场景主要来自已被占用或排除端口段而非权限不足（普通用户绑 <1024 也无需 root），且回退 port=0 由 OS 选未保留空闲端口；POSIX 仍需把非特权端口权限错误如实暴露给调用者"
+    },
+    {
+      "id": "D-028",
+      "at": "2026-12-31T15:55:25+08:00",
+      "decision": "import 校验器采用对齐 viewer zod 的纯 Python 结构检查而非在运行时引入 jsonschema，并对缺失/null 数值 totals 按事件派生补全",
+      "rationale": "保持 pyproject dependencies=[] 零运行时依赖硬约束；import 接受则 viewer 可开是用户体验核心承诺。按事件补全缺失 totals 同时消除索引 calls=0 导致 /api/sessions 隐藏最小导入 map 的缺陷。"
     }
   ],
   "risks": [
@@ -889,6 +928,41 @@
       "at": "2026-12-31T14:18:39+08:00",
       "command": "T17 post-cleanup final gates (see .remediation-work/t17_final_gates.json)",
       "result": "all_rc_zero=True; pytest=1142 passed, 1 skipped in 193.54s (rc=0, COVERAGE_FILE in _t17_final_run_tmp, coverage report verified 88% above); vitest_tail=\u001b[2m   Duration \u001b[22m 101.35s\u001b[2m (transform 21.56s, setup 0ms, import 404.42s, tests 28.58s, environment 196.81s)\u001b[22m"
+    },
+    {
+      "at": "2026-12-31T15:55:24+08:00",
+      "command": "pytest test_remediation_t18_fixes.py test_map_contenthash_baseline.py",
+      "result": "35 passed in 3.26s; 14 contentHash goldens unchanged"
+    },
+    {
+      "at": "2026-12-31T15:55:24+08:00",
+      "command": "pytest test_robustness.py test_remediation_t18_fixes.py",
+      "result": "89 passed, 1 skipped (symlink privilege)"
+    },
+    {
+      "at": "2026-12-31T15:55:24+08:00",
+      "command": "ruff check src tests --no-cache",
+      "result": "All checks passed!"
+    },
+    {
+      "at": "2026-12-31T15:55:25+08:00",
+      "command": "pytest t19 tests + goldens + store tests",
+      "result": "45 passed (14 contentHash goldens unchanged)"
+    },
+    {
+      "at": "2026-12-31T15:55:25+08:00",
+      "command": "pytest tests/test_local_tool.py",
+      "result": "101 passed"
+    },
+    {
+      "at": "2026-12-31T15:55:25+08:00",
+      "command": "vitest run t19LayoutTotals.test.ts sessionLayout.test.ts && tsc -b --noEmit",
+      "result": "95 passed; tsc exit 0"
+    },
+    {
+      "at": "2026-12-31T15:55:25+08:00",
+      "command": "verify_package_bundle.py --check-bundled && ruff check src tests ../scripts/verify_package_bundle.py",
+      "result": "verify_package_bundle: OK; All checks passed!"
     }
   ],
   "checkpoints": [
@@ -1179,6 +1253,24 @@
       "strategy_review": "策略回顾：延续磁盘 LEDGER 唯一事实源与节点 checkpoint+本地提交纪律（绝不 push）。T14–T17 已全 done 并清理临时工作区（.remediation-work 仅保留小 JSON）。新教训写入本阶段执行约束：所有 pytest 运行显式 --basetemp 指向 gitignored 子目录并配合 -p no:cacheprovider、PYTHONDONTWRITEBYTECODE=1、COVERAGE_FILE 外置；清理临时目录用纯 Python 不相交细粒度子目录多线程 rmtree，绝不使用 cmd /c rd 继承 stdin；Python 脚本 print 非 ASCII 前 sys.stdout.reconfigure(encoding='utf-8', errors='replace')；并行工具调用每批不超过 2-3 个避免外部 PreToolUse 3s hook 超时。",
       "git_head": "570ab510f556a67ef806e3d455da7817528dcd25",
       "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交"
+    },
+    {
+      "id": "CP-032",
+      "at": "2026-12-31T15:55:24+08:00",
+      "stage": "T19-fix-batch-2-incremental-import-export-package",
+      "title": "T18 done: verb option-value redaction, Windows exclusive port binding & fallback, build failure exit code",
+      "strategy_review": "策略回顾：本机目前存在其它并行沙箱会话且对 pytest 的 basetemp current symlink 调用间歇挂起——已通过 gitignored 本地插件绕过便利软链（不影响任何测试输入/断言）解决，并沉淀规则：所有本地 pytest 用 -p pytest_plugin_nosymlink -p no:cacheprovider、直写日志文件（禁 | tail 管道缓冲掩盖卡点）、配 timeout 与 -o faulthandler_timeout 兜底。服务器 shutdown 只在确认线程已启动的测试路径调用。严格按批次推进、每批本地提交不 push。",
+      "git_head": "9d2b2096148a793f6147a66236072606d387022f",
+      "next_action": "T19：实施 is_fresh 精确增量指纹、import/zod 校验对齐与 totals 补全、export 内存脱敏选项与打包守卫，红绿测试后本地提交"
+    },
+    {
+      "id": "CP-033",
+      "at": "2026-12-31T15:55:25+08:00",
+      "stage": "T20-fix-batch-3-span-bridge",
+      "title": "T19 done: exact incremental freshness + build revision, import zod-aligned validation, totals derivation, export redaction & package checks",
+      "strategy_review": "策略回顾：继续保持每批红绿测试 + 定向回归 + 金标零变化核验后本地提交（不 push）。本批证明文档与测试同步应在同批完成（旧的 fix hint 文案断言依赖固定短语，恢复短语即可兼容），import 校验严格对齐 zod 时要区分 zod .optional()（拒绝 null）与 .nullish()/preprocess（允许 null）的精确差异，不能一律 x is not None 处理。沙箱 symlink 规避插件仅本地加载，CI 不加载不受影响。",
+      "git_head": "9d2b2096148a793f6147a66236072606d387022f",
+      "next_action": "T20：收敛非 Claude span→map 桥错误/outcome/promptChars/textChars/no_result 语义漂移并做双路径差分与金标审查"
     }
   ]
 }
