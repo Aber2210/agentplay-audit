@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T14:19:06+08:00",
-  "stage": "T14-T17-review-docs-cleanup-complete",
+  "updated_at": "2026-12-31T15:21:06+08:00",
+  "stage": "T18-fix-batch-1-verb-port-exitcode",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T14–T17 已全部 done；若要推进公测，请先拍板 P0-4 CI 台账门禁解耦方式，再按 docs/architecture-and-beta-review.md 第 12 节批次 1（verb 参数泄漏、Windows 端口双绑、build --json 失败退出码）启动代码修复",
+  "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T14:19:06+08:00",
+    "reviewed_at": "2026-12-31T15:21:06+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-030"
+    "last_checkpoint": "CP-031"
   },
   "tasks": [
     {
@@ -323,6 +323,54 @@
         "python scripts/context_gate.py check --repo . 与 python scripts/context_gate.py check --repo . --final -> PASS（本提交前与提交后各跑一次）",
         "git diff --name-only 9304cc95dee9cd66b35b60ff3afae9ccea52aff1 HEAD -- python/src python/tests viewer/src schema -> 空输出（产品代码自 H_CODE3 起未变）"
       ]
+    },
+    {
+      "id": "T18",
+      "priority": "P1",
+      "title": "批次 1 修复：shell verb 选项值脱敏漏洞、Windows 端口独占绑定与真 socket 回退、build --json 失败退出码与 SSH 提示",
+      "status": "in_progress",
+      "notes": "正在开始 T18。将先写红测（_shell_verb 对 git -C/kubectl -n/npm --prefix/gh -R/docker --context 等取值选项参数不进入 verb，正常子命令不变；Windows 真 socket 非 reuse 占用与双 serve 实例不复用同端口，POSIX 不受影响；build 在 BuildReport.failed>0 时退出 1、skipped 正常过滤仍为 0；webbrowser.open 失败或 SSH 环境给出 --no-open/ssh -L 提示），确认红后实施最小修复并跑定向测试与 contentHash 金标 diff 审查。",
+      "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交"
+    },
+    {
+      "id": "T19",
+      "priority": "P1",
+      "title": "批次 2 修复：Store.is_fresh 精确 mtime_ns/size 与 build revision 指纹、import 纯 Python 校验对齐 zod、totals 补全消除列表隐形、export 支持内存脱敏与 --strip-remote、打包守卫",
+      "status": "pending",
+      "notes": "待启动。is_fresh 去掉 0.5s 容差改精确 mtime_ns/size（老行一次性迁移重建）并引入 MAP_BUILD_REVISION；import 用零依赖纯 Python 校验器对齐 zod 强制字段（files.id 数值、t>=0、targets 数组、prs.url 字符串、totals 字典类型等），totals 缺失计数按 events 补算消除 server._rows 的 calls=0 隐形，修 viewer sessionLayout 局部读补 0 totals 的不一致；export 增加不改本地 store 的 --path-mode 内存转换与 --strip-remote；补打包前 bundle 存在性校验脚本与 sdist 仓库路径测试的 is_file skip，CI 加 wheel 构建与内容/安装 HTTP 200 smoke。",
+      "next_action": "待 T18 提交后启动：读 schema.ts zod 精确字段规则与 pipeline 增量流程，写红测后实现"
+    },
+    {
+      "id": "T20",
+      "priority": "P1",
+      "title": "批次 3 修复：非 Claude span→map 桥错误分类/exitCode/no_result/Turn 请求错误/promptChars/textChars/outcome 对齐与双路径语义差分测试及金标审查",
+      "status": "pending",
+      "notes": "待启动。复用 classify_tool_error 与 parser span 属性补齐 prompt.chars/err.exit_code/text_chars（数值/枚举非文本），bridge 消费这些属性并处理 UNSET（对齐 no_result 语义）与 Turn status_code/error.code（映射到 format.md 闭集 errClass）；修 llm 事件与收尾 outcome 对齐；逐条审查受影响 contentHash 金标并加双路径语义差分测试。",
+      "next_action": "待 T19 提交后启动：读 builder.py 桥与 classify_outcome 规则、parser 共享 span 构造函数"
+    },
+    {
+      "id": "T21",
+      "priority": "P1",
+      "title": "批次 4 修复：未知遥测 viewer 统一 n/a（不污染金标）、Trae 默认 opt-in preview、新增 agent 扩展表驱动与防静默断点守卫、materialize 孤儿缓存清理、索引分批保存与字节上限归类",
+      "status": "pending",
+      "notes": "待启动。viewer 按 agentTool 能力表把未采集 token/cost/latency 显示为 n/a 而不改 map 字段（避免全量金标漂移）；Trae 默认全量扫描排除、显式 --agents trae 可跑并标 plan-only preview（保持 Homes/AGENTS 集合守卫不变）；新增 agent 接线表驱动与守卫测试；OpenCode 等缓存孤儿清理；build_all 每 50 个会话批量 save_index、OversizedSessionError 归 skipped(too_large) 并打会话级 warning 日志。",
+      "next_action": "待 T20 提交后启动：读 materialize 各 finder 与 discover 物化/缓存表、viewer 数值展示组件"
+    },
+    {
+      "id": "T22",
+      "priority": "P1",
+      "title": "批次 5 修复：Viewer 深链精确取数与 Not found 态、moment Copy link、拖入文件刷新提示、扫描状态轮询自动刷新、retry/compaction/blindEdits 跳转、键盘焦点与 hook/图片原因码文案、20k 性能基线与大 map 预取/SVG 优化",
+      "status": "pending",
+      "notes": "待启动。覆盖 P1-6..P1-10 及低成本 P2 契约加固（ETag */cache key 带 store、zod .finite()）。注意每步配 Vitest/pytest 单测保持 viewer 覆盖率门槛 92/80/90/93。",
+      "next_action": "待 T21 提交后启动：先读 hooks.ts、SessionExplorer.tsx、usePlaybackWindow.ts、server 状态与 on-demand 错误码"
+    },
+    {
+      "id": "T23",
+      "priority": "P1",
+      "title": "批次 6：CI 矩阵（macOS、Python 3.11–3.14、Windows viewer）与 wheel smoke、Makefile 安装与 lock 锁文件约定、全量终检（Python coverage/Vitest coverage/真实 Chromium E2E/金标/压测）与文档同步收官",
+      "status": "pending",
+      "notes": "待启动。保持 context_gate --final 门禁绑定不拆（D-018，外部治理选项留给用户拍板）；CI 只改 YAML 与可本地验证的辅助脚本（离线不实跑 GitHub runner，如实标注）；Makefile setup 补 coverage 并支持 PNPM 变量覆盖；全量门禁在最终冻结代码提交实跑；同步更新 architecture-and-beta-review.md 标记各项修复落地状态。",
+      "next_action": "待 T22 提交后启动：完成 CI/Makefile/文档同步、冻结代码提交并在其上跑全量门禁，T23 标 done 后 context_gate --final PASS 本地提交"
     }
   ],
   "decisions": [
@@ -481,6 +529,12 @@
       "at": "2026-12-31T14:18:39+08:00",
       "decision": "清理无用文件只删自产生的 .remediation-work 临时库与可再生缓存，保留 _tpir/round-01（含 work/ 232MB 历史裁决引用现场）与工具链/构建产物；大规模临时目录清理采用纯 Python 不相交细粒度子目录多线程并行删除，禁止 cmd /c rd 无 DEVNULL stdin 调用",
       "rationale": "arbitration.md/telemetry.json 明确引用 work/ 内文件作证据，删除会破坏可追溯性；工具链与构建产物保留可保证清理后立即全量测试通过。实测沙箱环境下 cmd /c rd /s /q 无空格路径会误解析开关并退为交互式等待 stdin（0.2% CPU 挂起），而单线程对单大目录做 shutil.rmtree 在沙箱元数据延迟下吞吐极低；改为 32 线程并行处理互不重叠的子目录可提速约 10 倍以上且 0 错误完成。"
+    },
+    {
+      "id": "D-021",
+      "at": "2026-12-31T15:21:06+08:00",
+      "decision": "按用户“推进修复”指令启动公测前分级修复，取代仅限审查阶段的 D-017 不改代码决策；按可验证批次 T18–T23 逐批红绿测试并本地提交，外部事项（签名/合规/PyPI 后台）与需用户拍板的治理项（P0-4 是否拆公共 CI 台账门禁、默认是否关闭邮箱订阅）不擅自改，P0-3 Trae 采用默认 opt-in 方案但显式 --agents trae 可用",
+      "rationale": "用户明确推进修复，审查报告第 12 节给出了依赖顺序清晰的批次路线图；改动涉及 map 输出的批次用 contentHash 金标逐条审查，纯读/CLI/viewer 展示修复尽量不动 map 生成字段以控制回归面。外部不可逆操作与超出代码权限的治理取舍遵循 AGENTS.md 边界。"
     }
   ],
   "risks": [
@@ -1116,6 +1170,15 @@
       "strategy_review": "最终策略回顾：T14–T17 全部完成，沿用磁盘 LEDGER 与 checkpoint 机制直到收官。清理临时文件时曾因把数百万级小文件聚合在单个顶层目录任务里导致单线程吞吐极低，又叠加 cmd /c rd 子进程未设 stdin=DEVNULL 造成误解析后退交互等待管道而空耗时间；经逐步基准测试证实沙箱代理支持并发（8 线程 rmdir 总耗时 1.37s、细粒度子目录并行比单线程快 10 倍以上），最终纯 Python 不相交子目录并行 rmtree 零错误完成。全过程未改产品代码（git diff 自 9304cc9 对 src/tests/schema 为空）、未 push、未触碰沙箱外文件，历史 _tpir/round-01 因含裁决引用证据原样保留。",
       "git_head": "4d22d9e81e6260354228e546357d785e3fa34b92",
       "next_action": "T14–T17 已全部 done；若要推进公测，请先拍板 P0-4 CI 台账门禁解耦方式，再按 docs/architecture-and-beta-review.md 第 12 节批次 1（verb 参数泄漏、Windows 端口双绑、build --json 失败退出码）启动代码修复"
+    },
+    {
+      "id": "CP-031",
+      "at": "2026-12-31T15:21:06+08:00",
+      "stage": "T18-fix-batch-1-verb-port-exitcode",
+      "title": "Open T18-T23 remediation batches from verified beta-readiness review",
+      "strategy_review": "策略回顾：延续磁盘 LEDGER 唯一事实源与节点 checkpoint+本地提交纪律（绝不 push）。T14–T17 已全 done 并清理临时工作区（.remediation-work 仅保留小 JSON）。新教训写入本阶段执行约束：所有 pytest 运行显式 --basetemp 指向 gitignored 子目录并配合 -p no:cacheprovider、PYTHONDONTWRITEBYTECODE=1、COVERAGE_FILE 外置；清理临时目录用纯 Python 不相交细粒度子目录多线程 rmtree，绝不使用 cmd /c rd 继承 stdin；Python 脚本 print 非 ASCII 前 sys.stdout.reconfigure(encoding='utf-8', errors='replace')；并行工具调用每批不超过 2-3 个避免外部 PreToolUse 3s hook 超时。",
+      "git_head": "570ab510f556a67ef806e3d455da7817528dcd25",
+      "next_action": "编写并运行 T18 红测 -> 修 _builder_shell.py、server.py、cli.py -> 定向测试与金标审查 -> checkpoint + check_clean --strict + 本地提交"
     }
   ]
 }
