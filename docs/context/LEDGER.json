@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T12:10:28+08:00",
-  "stage": "T16-doc-align-and-archive",
+  "updated_at": "2026-12-31T12:18:46+08:00",
+  "stage": "T17-artifact-cleanup-and-final-gates",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "编写并归档 T16 正式评估与 subagent 报告到 docs/，对齐 README/install/CONTRIBUTING/format/layout 等文档，跑 check_clean --strict 与相关测试",
+  "next_action": "T17：安全清理项目无用临时文件与缓存（保留依赖环境、构建产物与评审证据），复跑全量门禁并过 context_gate --final 后本地提交",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T12:10:28+08:00",
+    "reviewed_at": "2026-12-31T12:18:46+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-027"
+    "last_checkpoint": "CP-028"
   },
   "tasks": [
     {
@@ -288,17 +288,27 @@
       "id": "T16",
       "priority": "P1",
       "title": "整理、归档、对齐文档（清理过时模块/参数引用，归档历史评审与过程文档，将核实后的功能地图与上线前评估结论落盘到正式文档）",
-      "status": "in_progress",
-      "notes": "T14/T15 结论已齐，正在编写 docs/architecture-and-beta-review.md（协调者核实的功能地图、架构判断、MVP 三档、上线距离分级清单与外部事项专章）、归档三份 subagent 报告到 docs/reviews/ 并加索引，同时按已核实行号对齐 README、install.md、CONTRIBUTING、layout.md、format.md（补参考 viewer zod 宽容规则说明，不动 Content hash 与 Signals 测试断言段）、RELEASING.md、viewer/README.md、python/README.md、AGENTS.md 范围说明与 STRATEGY.md 状态说明。",
-      "next_action": "完成文档编写与对齐后 git add 新文档，运行 check_clean.py --strict（含 ticket/隐私正则）与相关 pytest（format/context/license 测试）及 context_gate checkpoint + check"
+      "status": "done",
+      "notes": "完成文档整理、归档与对齐。新增协调者综合评估 docs/architecture-and-beta-review.md（中文详述功能地图达成度、架构未坍塌未溢出证据、subagent 结论交叉复核与去伪存真、需求拆解与 MVP 三档、核心流程断点、契约/安全/性能核查、统一 P0/P1/P2 上线距离清单与验收标准、外部事项专章含代码签名公证与下轮修复批次路线图）；三份 subagent 原始报告经隐私/工单门禁清洗后完整归档进 tracked docs/reviews/ 并加 README 索引（明确裁决优先级与归档来源）；原子脚本对齐 10 份现有文档的事实漂移。",
+      "evidence": [
+        "新增 tracked 综合报告 docs/architecture-and-beta-review.md：含逐项功能地图核对表、Python/TS LOC 与依赖环定量、Claude 双路径漂移表、热点模块拆/留裁决、增量/缓存/上限/索引规模分析、需求拆解与 MVP 三档、流程 A/B/C 断点、契约与安全/性能实测汇总、统一分级清单（公测阻断 P0-1..P0-5、上线前 P1-1..P1-13、后续 P2-1..P2-12，每条带证据、验收与工作量及 content_hash 金标影响提示）、外部事项独立章节（纯 Python wheel 无需 OS 代码签名公证、仅原生安装包需要；PyPI 归属/trusted publishing/release.yml、订阅合规、域名证书与 CTA、安全响应 PVR、供应链 Dependabot/Action SHA、静态 CSP 与 PNA）与协调者 9 项复核附录。",
+        "归档到 docs/reviews/：2026-12-product-manager-review.md、2026-12-architecture-review.md、2026-12-contract-security-perf-review.md 及 README.md 索引。归档脚本 .remediation-work/archive_subagent_reports.py 保留原报告全文结论（仅归一仓库路径前缀、将触发门禁的邮箱字符串改为 Markdown 等价 &#64; 转义、家目录用户名改为白名单 you），写入前逐行调用 check_clean.scan_line 断言 0 告警；索引与每份报告头部注明协调者综合评估优先（明确修正架构席关于端口已妥善处理的矛盾句、门禁中期 --final 失败的误读）。",
+        "对齐 10 份现有文档（.remediation-work/align_docs.py 原子脚本：内存中精确唯一匹配替换 + 全部 scan_line 预检通过后才一次性写盘）：README.md（27 处：build:bundled Windows 步骤、serve-first 说明、map 节点、5 lane 与 chips、键盘焦点、header 徽章、URL 局限、--agents 全部 13 个 ID、Kiro/Qoder/ZCode/Trae 行纠偏、子代理真实去向、--agents/端口/JSON 契约说明、import 已知边界、reindex 过时说法、独立 AGENTPLAY_HOME 分享命令与 dirs_only 可猜提示、coverage 安装说明、真实 CI 描述、非 Claude 桥/未知遥测显示 0/分享信息差/深链/Windows 端口 Known limitations）、install.md（DONE WHEN 有界重试防死循环、build 退出码提醒、Windows --port 0 绕过与 SSH -L/--no-open 指引）、CONTRIBUTING.md（make lint test 纯代码检查、make check 台账门禁说明、coverage 在 PEP 735 group 说明、新增 agent 真实遗漏接线点 materialize_all/_cache_dirs/AgentKind/raw_attr/parser 分派与守卫边界及端到端测试要求）、docs/layout.md（目录树补新文档/reviews/schema 差分文件、_core 描述、测试夹具全合成、make test 含 helper、gitignored 目录表补 .remediation-work/.audit/_tpir 及 Junction 警告）、docs/format.md（Contents 与末尾新增 Reader leniency 节说明 zod passthrough/开放枚举/t 默认 0/tasks 整块丢弃代价/skippedLines 反向差/有限数边界，不动 Content hash 与 Signals 测试锚点）、docs/RELEASING.md（打包前必须先 build:bundled 硬前提与 wheel 内容核查）、AGENTS.md（适用范围说明，保留全部强制门禁规则）、STRATEGY.md（risks 状态词、.remediation-work 临时目录定位与 Junction/孤儿进程纪律）、viewer/README.md（节点/URL 描述与真实 server API 契约）、python/README.md（PyPI 简介分层保真表述）。",
+        "本批次只改 Markdown 文档，未改任何产品代码、测试代码、schema 或 CI/Makefile（遵守 D-017/D-018）。"
+      ],
+      "verification": [
+        "python scripts/check_clean.py --strict -> clean（含全部新增 docs/reviews/*.md、docs/architecture-and-beta-review.md 及 10 份已改文档）",
+        "python/.venv/Scripts/python.exe -m pytest tests/test_remediation_outcome_index.py tests/test_check_clean.py tests/test_context_gate.py tests/test_license_copies.py -p no:cacheprovider -q -> 18 passed",
+        "自写代码块围栏配对检查（统计行首 ``` 行数为偶数）对 README/RELEASING/format/layout/CONTRIBUTING/viewer README 等全部通过；Read 人工复核 docs/RELEASING.md 与 viewer/README.md 插入段渲染格式正确"
+      ]
     },
     {
       "id": "T17",
       "priority": "P1",
       "title": "清理项目产生的无用文件与临时产物，复跑门禁与回归，完成最终台账收官",
-      "status": "pending",
-      "notes": "待启动。清理目标：临时复现脚本/压测库/basetemp、测试与 lint 缓存、孤儿临时文件；明确保留 .git、.venv、node_modules、构建产物与 bundled viewer（保证 CLI/viewer 可用）、.codebuddy 等 IDE 数据，以及台账证据引用的关键评审报告（先归档保全再清理大体积临时目录）。严禁 git clean -fdx 一刀切。",
-      "next_action": "在 T16 完成后盘点并安全清理无用文件（不穿透 junction），复跑 ruff、pytest/coverage、vitest、context_gate check --final，提交本地 git commit（不 push）"
+      "status": "in_progress",
+      "notes": "T16 文档批次已验证并即将本地提交。即将开始 T17 无用文件清理：先实测并记录待清理目录的安全体积（跳过 reparse point、不遍历 .venv/node_modules），把仍在 .remediation-work 中被台账引用的关键小型结果（如 t13_stress_summary.json 或协调者复核 JSON）确认已归档/或保留在合适证据目录，然后清理 .remediation-work 下临时沙箱/basetemp/压测库/子代理临时工作目录、各级 __pycache__/.pytest_cache/.ruff_cache/.coverage 等缓存与根目录散落 .coverage；明确保留 .git、python/.venv、viewer/node_modules、viewer/dist、python/src/agentplay/viewer（bundled viewer）、.workbuddy/.codebuddy、.audit/_tpir 核心审查台账证据（或按核实安全保留小型报告而清理其中巨型临时快照——先评估 _tpir 内部构成再决定）。",
+      "next_action": "盘点待删路径（无 junction 跟随的精确绝对路径白名单）并执行安全删除，删除后复跑 ruff、全量 coverage pytest（≥77%）、Viewer vitest 与 node-helpers、check_clean 双模式、context_gate checkpoint + check --final，本地提交（不 push）"
     }
   ],
   "decisions": [
@@ -482,7 +492,7 @@
       "id": "R05",
       "risk": "清理本地无用文件或移动归档文档时误删 IDE 数据、依赖环境、台账证据引用文件或穿透 Windows Junction。",
       "status": "mitigated",
-      "mitigation": "严禁 git clean -fdx；所有目录扫描/清理跳过 reparse point；保留 .git/.venv/node_modules/构建产物与 bundled viewer/.workbuddy/.codebuddy；三份 subagent 完整报告先清洗脱敏并归档进 tracked docs/reviews/ 后，才清理 .remediation-work 临时产物；清理后复跑全量 pytest、vitest 与 --final。"
+      "mitigation": "三份 subagent 正式报告已完整归档进 tracked docs/reviews/ 且协调者裁决在 docs/architecture-and-beta-review.md；清理脚本只允许精确白名单绝对路径、删除前确认非 reparse point、逐路径日志记录；保留 .git/.venv/node_modules/viewer dist 与 bundled viewer/.workbuddy；清理后跑全量 pytest/coverage、vitest 与 --final 证明功能无损。"
     }
   ],
   "verification": [
@@ -790,6 +800,16 @@
       "at": "2026-12-31T12:09:56+08:00",
       "command": "python/.venv/Scripts/python.exe -I .remediation-work/verify_subagent_claims.py",
       "result": "exit 0: 9/9 coordinator independent checks reproduced subagent key claims (verb leak, 0.5s mtime tolerance, Windows double-bind port, span bridge errClass/outcome, import vs zod, build rc=0 on failed=1, totals:{} hidden from /api/sessions)"
+    },
+    {
+      "at": "2026-12-31T12:18:46+08:00",
+      "command": "python scripts/check_clean.py --strict",
+      "result": "clean on T16 doc additions and edits"
+    },
+    {
+      "at": "2026-12-31T12:18:46+08:00",
+      "command": "pytest test_remediation_outcome_index.py test_check_clean.py test_context_gate.py test_license_copies.py",
+      "result": "18 passed in 2.26s"
     }
   ],
   "checkpoints": [
@@ -1044,6 +1064,15 @@
       "strategy_review": "策略回顾：CP-025 首次写入时 strategy_review 中用于举例的字面 token 触发了 check_clean，虽然后来 Edit 改了 spec，但历史 checkpoint 快照仍保留旧文本。按 AGENTS.md 纪律用脚本清洗 JSON 对应字段并立即 checkpoint 重建 LEDGER.md，保持历史 checkpoint 结构与时间戳不删除。后续任何 JSON/文档自检先直接调用 check_clean 的完整匹配函数查全文，而非凭肉眼挑单行。",
       "git_head": "e8e14262359e907e969ddeecfc028ca050d20bc8",
       "next_action": "编写并归档 T16 正式评估与 subagent 报告到 docs/，对齐 README/install/CONTRIBUTING/format/layout 等文档，跑 check_clean --strict 与相关测试"
+    },
+    {
+      "id": "CP-028",
+      "at": "2026-12-31T12:18:46+08:00",
+      "stage": "T17-artifact-cleanup-and-final-gates",
+      "title": "T16 done: comprehensive architecture/beta review written, subagent reviews archived, 10 docs aligned",
+      "strategy_review": "策略回顾：T16 全程将正式报告落在 tracked docs/ 与 docs/reviews/，因此随后清理 .remediation-work 临时脚本/沙箱不会造成审查结论丢失（只有临时复现脚本本体被删，报告中的复现步骤与实测输出已写入正文与归档报告）。持续遵守节点门禁：T14/T15 完成后 CP-025..CP-027 本地提交，T16 完成 CP-028 本地提交，未 push。check_clean 教训已固化：不在任何会被跟踪的文本（含 strategy_review 示例）里写出白名单外的大写字母加横线两位以上数字字面串；正式写盘前先内存中跑 scan_line 全量预检（本次文档原子脚本一次全过）。",
+      "git_head": "4b25e625c25eeff3127b9816117bda31a56a235e",
+      "next_action": "T17：安全清理项目无用临时文件与缓存（保留依赖环境、构建产物与评审证据），复跑全量门禁并过 context_gate --final 后本地提交"
     }
   ]
 }

@@ -1,0 +1,455 @@
+# agentplay 功能地图、架构健康与上线测试距离综合评估
+
+> **本文定位**：T14–T16 阶段的协调者综合裁决报告，回答两个前置核实问题——**当前功能地图是否达到设计目标**、**架构是否坍塌或溢出**——并汇总产品经理、架构/开发专家、数据契约/安全/性能专家三个独立 subagent 视角审查后**经协调者交叉复核**的结论。
+>
+> - **审查基线**：文档基线提交 `4b25e625c25eeff3127b9816117bda31a56a235e`；**被审产品代码冻结在 `9304cc95dee9cd66b35b60ff3afae9ccea52aff1`**（Python 包版本 `0.2.2`，`pyproject.toml` 标 `Development Status :: 3 - Alpha`）。本阶段**未修改任何产品代码行为**（决策 D-017），只修正文档事实漂移、归档报告与清理临时产物。
+> - **证据分级约定**：
+>   - **[协调者复现]**：协调者另写独立脚本亲自跑出相同结果（脚本结果存于 `coordinator_verify_results.json`，共 9 项关键复核全部 `ok=true`）。
+>   - **[已核实代码]**：协调者亲自 Read 源码/AST/配置文件核对行号与逻辑成立。
+>   - **[subagent 实测]**：某一 subagent 在隔离 HOME/TEMP 下用真实子进程/Node/Vitest 跑出结果，协调者核对了其报告、脚本路径与源码调用链，未逐项重跑压测。
+>   - **[配置推断 / 待外部验证]**：因本机未装构建后端且禁网，未执行真实 wheel 构建或线上核查，按配置语义与代码推定，明确标注不作虚假“已实测”声明。
+> - 三位 subagent 的完整原始报告（脱敏归档）见 [reviews/README.md](reviews/README.md)。
+
+---
+
+## 1. 两个核心核实问题的直接结论
+
+### 1.1 功能地图是否达到设计目标？——**部分达成：旗舰链路达成，横向宣传超出实现**
+
+- **达成且扎实的核心**：本地零运行时依赖、零遥测（除用户主动邮箱订阅外无网络调用）、map 脱敏主干契约、`agentplay/v1` 双 schema id 与三方差分框架、Claude Code 直读高保真回放（子代理 lane、逐请求 token/cost、hook、compaction、stop reason、按需读取图片与 hook 详情）、store 原子写与跨进程三方合并、import 冲突保护、`127.0.0.1` 本地服务多层安全门禁、viewer 纯 `core` 模型层与 `SessionMapSource` 插件边界。
+- **未完全达到设计目标的主要面**（详见第 3 节逐项核对表与第 5 节流程断点）：
+  1. **“12 品牌同等支持”名实不符**：`discover.AGENTS` 确有 13 个 `agentTool`（12 个品牌，Copilot 拆 CLI 与 `copilot-vscode`），CLI 有 7 个子命令；但除 Claude Code 外的 12 个 `agentTool` 全部汇入同一个 `build_map_from_spans` 桥（`builder.py:776-914`），该桥丢失错误分类 `errClass` 与 `exitCode`、把无结果 UNSET 当非错误、丢 Turn 级请求错误、截断后 prompt 长度少算、把正常收尾误判 `incomplete` [协调者复现]。无 token 的 agent 又被填 0 并部分显示 `$0.00`/`Tokens 0`。Trae 可读数据只有 `planItems` 却被标成成功完成的工具调用 [subagent 实测]。
+  2. **README 多处交互描述与代码漂移**（本轮已在 README 改正文案）：径向图不含普通 tool/shell verb 节点；“12 条 lanes”实际是 5 条 lane 加 Events 条上的类别 chips；会话 header 上没有能缩窄 timeline 的 error/subagent 徽章；“Every view is a URL”对播放时刻、超过第一页 50 条的深链和拖入文件刷新不成立。
+  3. **首次运行、分享与跨平台闭环有断点**：裸 `agentplay` 先起服务后台扫描、扫完浏览器不自动刷新；Windows 真 socket 下两个实例可绑同一端口（协调者实测 `same_port_rebound=true`）[协调者复现]；导出/分享后标题与任务标签静默退化为通用名与 `Prompt n` 且无说明；拖入文件刷新后内存丢失并可能静默切到本地第一条会话。
+
+### 1.2 架构是否坍塌或溢出？——**没有坍塌，也没有系统性溢出；属于“分层整体健康、局部热点清晰”**
+
+不需要推倒重写，不需要引入微服务、外部数据库或任何 Python 运行时依赖。
+
+| 核查维度 | 实测/统计结果 | 判断 |
+|---|---|---|
+| Python 代码体量趋势 | 产品 `src` 从整改前基线 `19b5bd7` 的 **70 文件 / 25,327 行**变为 **64 文件 / 22,724 行**，净减 **2,603 行**（删了 6 个死模块及死属性生产者，补偿性护栏只让 `store.py` +159 行、`cli.py` +71 行等）[协调者复现] | 未发生体量膨胀溢出 |
+| 运行时依赖与纯度 | AST 扫描全 `python/src` **第三方运行时 import 为 0**，`pyproject.toml` `dependencies = []`；`urllib.request` 只出现在 `account.py` | 依赖纪律完好 |
+| 模块循环依赖 | 计入函数内 lazy import 的完整依赖图上，强连通分量（SCC）仅 **1 个**：`builder ↔ _builder_claude`（`builder.py:37` 顶层导入；`_builder_claude.py:470` 函数内 `from .builder import MapBuilder`）。自环 0 个 | 仅一处小型局部环，S–M 可破，未蔓延 |
+| 跨层违规 | `_core` 对 `server`/`cli`/`store`/`pipeline`/`discover` **0 反向 import**；`materialize` 不反向 import `server`/`cli`；`pipeline` 只依赖 `builder/discover/store`。仅 `store.py:551` 在 `_scan_maps` 内 lazy `from . import builder` 用 `builder.summary/content_hash` 重建行壳（轻微反向分层，P2） | 分层主干健康 |
+| 私有符号跨用 | AST 统计 `from X import _foo` 共 124 项，**绝大多数是同包拆分模块之间的内部协作**（如 `source.py` 从同目录 `_head_scan`/`_local_support` 导 42 项，`builder.py` 从同组 `_builder_*` 导 19 项）；跨子包边界 from-import 私有符号很少（如 `account.py:37` 用 `store._atomic_write`） | 属 Python 包内 `_helper` 拆分惯例，非跨层腐化网 |
+| Viewer TS 依赖与边界 | TS 模块 import 图 **0 个循环 SCC**；`src/core` 无 React/DOM/上层依赖（有 `coreBoundary.test.ts` 强制守护） | 前端模块图无环 |
+| 大体量模块/函数 | Python：`source.py` 1534 行、`codex._group_into_turns` 508 行、`parse_claude_code` 479 行、`parse_copilot` 406 行；TS：`sessionMapModel.ts` 1933 行、`sessionLayout.ts` 1351 行、`SidePanels.tsx` 1332 行 | **局部内聚热点**，不是状态缠绕的上帝系统（拆解评估见 2.2 节） |
+| 纯模型性能缩放 | Viewer 核心模型/layout 纯函数在 3,000 → 20,000 事件区间实测为 **O(N) 线性**（20k 纯模型派生合计约几十毫秒）；全代码库 `except Exception` 显式仅 **11 处**（多数有日志或合理降级） | 无病态复杂度失控 |
+
+---
+
+## 2. 架构细节核查
+
+### 2.1 Claude 双路径的真实关系（纠正“两套重复 builder”的误判）
+
+- **已共享、没有重复的部分**：工具分类、`file_ops`、`target` 与 `path_mode` 脱敏、VCS/PR 意图、任务窗口切分、retry/delay 派生、`finish` 汇总和 `_clean_event_for_map` 脱敏出口，两条路径**共用同一个 `MapBuilder`**（`builder.py`）及其 `_builder_*` 规则模块。这也是功能语义没有完全撕裂的原因。
+- **真正漂移的是“原始记录 → map 事件”的抽取阶段**（`_builder_claude.py` 直读 vs `parsers/*.py` → `build_map_from_spans`）：
+
+| 语义维度 | Claude 直读路径 | 通用 span 路径（其余 12 个 `agentTool`） | 实测后果 |
+|---|---|---|---|
+| `errClass` / `exitCode` | `classify_tool_error` 写入（`_builder_claude.py:310-315`） | 只写 `ev["err"] = status_code == "ERROR"`（`builder.py:895`），从不写 `errClass`/`exitCode` | 协调者用 Codex 失败 `pytest` 实测：`errorsByClass={"other":1}`，失败事件 `errClass=None, exitCode=None`，与 `README` “error classes”承诺和 `errClass:"exit_code"` 示例不符 |
+| UNSET 无结果工具 | 区分 `no_result` / `truncated` | `status_code="UNSET"` 落成 `err:false` | 违反 `docs/format.md` 对 `no_result` 的约定（`format.md` Signals 段） |
+| Turn 级请求错误 | hook/API/refusal/interrupted 生成 `kind:"error"` 事件 | 完全不看 Turn span 的 `status_code` / `error.code`（`builder.py:817-864`） | subagent 实测 Copilot VS Code `error.code=quotaExceeded` 生成的 map `errorsTotal=0`（span 单测却全绿） |
+| `promptChars` / `chars` | 用完整 prompt 长度（`_builder_claude.py:291`） | 读已被 parser 截断到 2000 字符的 `input.value` 求 `len`（`builder.py:824`） | 协调者实测 **3000 字符 prompt 记成 2000** |
+| `outcome` 收尾判断 | 追加带 `textChars` 的尾部 `llm` 事件 | `llm` 在 Turn 起点发射（排在工具事件之前），不传 `textChars`/`last_agent_text`（`builder.py:830-863`） | 协调者实测 Turn 明明有 assistant 总结（“Fixed the failing test...”），只要最后是 Edit，map `events` 以 `edit` 结尾且 `outcome="incomplete"` |
+| `compaction` | 映射为 `kind:"compaction"` | span 桥无 compaction 映射 | 非 Claude `compactions` 恒 0 |
+| 其他差异（P2 级语义漂移） | `user_turns` 排序不按 uuid 去重 compact 重放；usage 用 `numeric_usage` 后行覆盖 | `_merge_replayed_turns` 去重；usage 清洗取 MAX（`claude_code.py:192-201`） | `claude_common.py` 并存两套 usage 清洗函数；跨路径边界样本不完全一致 |
+
+- **工程裁决**：**上线前不要合并两套 Claude 解析器，也不要重写 Claude 直读路径**（它与 D-007 决策一致，旗舰保真依赖它）。最小收敛方案（P1）是“给 span 补非文本元数据 + 投影层消费”：在 parser 共享工具构造器写 `prompt.chars`（未截断长度）、`err.class`/`err.exit_code`（或在 bridge 内存中对 `output.value` 跑 `classify_tool_error` 后丢弃文本）、`llm.text_chars`（回复长度布尔/数值）、compact 摘要属性，并让 `build_map_from_spans` 读取这些属性、调整收尾判定对事件排列位置的假设。同时增加“同一 fixture 走两条路径”的**语义差分测试**（只约束 `promptChars`/错误分布/收尾 outcome，不要求字节相等）。
+
+### 2.2 热点模块是否值得上线前拆分
+
+| 模块 | 体量与内部构成 [已核实代码] | 裁决 |
+|---|---|---|
+| `_sources/local/source.py` | 1534 行。`head_scan`（639 行）、`_local_support`（701 行）、manifest 已拆出；剩余主要是 `_build_index`（`255-498`，244 行 13 段手写 walker 循环）、13 个 `_index_*`（约 743 行）、`_parse_spans` 内联字典（`1469-1483`）与访问器 | **内聚度中偏高，上线前不大搬家**。优先补扩展守卫（P1）；GA 后把 13 个 `_index_*` 移入 `_indexers.py` 并把纯重复循环收成 walker 表（P2） |
+| `sessionMapModel.ts` | 1933 行纯函数/常量（无 React/DOM）：类型与 label 映射（约 1–394）、`buildTree`+`layoutTree`（395–671）、播放状态 walker（672–940）、计数索引（941–1077）、review/file 覆盖指标（1078–1224）、`recomputeTotals`/`classifyOutcomeEvents`/`deriveLensDoc`（1225–1728）、格式化与 `describeEvent`（1729–1933） | **不在上线前机械拆文件**。真正的隐患是 `recomputeTotals`/`classifyOutcomeEvents` 是 Python 汇总/outcome 规则的 **TS 平行重实现**（跨语言公式无自动数值差分）——建议先加 Python→TS 固定样本数值差分测试（S–M），纯拆文件留 P2 |
+| `SidePanels.tsx` | 1332 行，仅导出 `SidePanels`/`InsightsPanel` 两个 memo 组件（`:1331-1332`），内部 17 张 40–110 行的侧栏卡片 | **高内聚 UI，不需要拆**（遵循 D-008“文件长度本身不作为重构目标”） |
+| 超长 parser 状态机 | `_group_into_turns` 508 行、`parse_claude_code` 479 行、`parse_copilot` 406 行、`parse_cursor_store` 310 行 | 与各自文件格式强绑定的状态机/分派器，拆分主要改善局部可读性，上线前不重写 |
+
+### 2.3 增量构建、缓存、字节上限与索引存储的工程评估
+
+1. **增量新鲜度 `Store.is_fresh` 判据过宽 [协调者复现]**（`store.py:659-681`，由 `pipeline.py:198` 调用）：
+   - 第 671 行 `abs(built_mtime - source_mtime) > 0.5` 浮点容差：协调者直接调 `is_fresh` 实测源 mtime 前进 **0.2s、0.3s 均返回 `True`**（不重建），0.6s 返回 False；subagent 用真实 `pipeline.build_all` 复现“追加内容但 mtime 只 +0.3s”“同 mtime 原地截断”均为 `built=0, unchanged=1`。
+   - 第 675 行只比 `builtWith == __version__`：editable/源码安装或 beta 期同 `0.2.2` 覆盖安装时，builder/脱敏代码变更但版本号未 bump，存量 map **不会重建**（与 `store.py:673-674` 注释“脱敏修复必须到达存量 map”的初衷相悖）。
+   - `path_mode` 比较本身是正确的（第 679–680 行处理了 `hashed` 无 key 回退），不要误改。
+   - 严重性协调说明：PM 把它当 P2、架构席当 P0。对新装公测用户的**首次构建**无影响（首建没有旧行）；对**活跃会话最后一笔在扫描间隙 0.5s 内写入**、或**同版本升级/热修复后存量 map** 会真实产生陈旧数据。协调者将其定为 **P1 中的高优先数据正确性项**（公测开放真实用户日常使用前应修，但不必夸大为“新用户第一次打开就必现”）。
+   - 最小修复：索引行存 `sourceMtimeNs`（整数）与 `sourceSize`（或家族聚合 size/mtime_ns），`is_fresh` 严格相等比较（老行缺字段返回 False 自动重建一次完成迁移）；引入显式 `MAP_BUILD_REVISION` 常量写入索引行参与比较（改 map 生成规则/脱敏规则时递增）。
+2. **索引只在批末保存的中断窗口 [已核实代码]**：`pipeline.py` `build_all` 循环里 `store.put` 只原子写 `maps/<key>.json` 并改内存 index，直到循环结束才 `save_index`（`pipeline.py:225-233`）。中途 Ctrl+C（`main` 直接返回 130）或后台 daemon 扫描线程随进程退出时，孤儿 map 下次虽能被 `_reconcile_orphans` 找回，但 `_scan_maps` 重建的行壳缺 `sourceMtime`/`builtWith`/`taskTitles`，导致标题丢失且下一轮全部判不新鲜重解析。最小修复（S）：每处理 50 个会话批量 `save_index()` 一次，末尾仍保留最终一次。
+3. **materialize 缓存生命周期与成本 [subagent 实测 + 已核实代码]**：
+   - Trae 有 `.stamp` 短路和孤儿清理（`_trae.py:255-291`）；OpenCode（`_opencode.py:115-157, 177-204`）**每轮全库复制 + 全量会话拼 NDJSON** 再按 digest 决定是否重写，且**没有孤儿文件删除**。结果：源 DB 删掉的会话，其缓存 NDJSON 和 `.digest` 永久留在 `cache/` 里并继续被 `LocalSource` 索引展示到列表和 viewer 中；换 home 父路径产生的旧 `cache/<agent>/<home_label>` 目录也从不清理。Kiro/Cursor 系列物化器同样缺孤儿清理。
+   - 最小修复（P1）：物化完成后按本次源会话清单清理该缓存子目录内受管的孤儿 `*.jsonl`/`.digest`（仿照 `_trae.py` 限定缓存目录的安全写法）；给 OpenCode 加 DB+WAL stamp 快速短路。
+4. **字节上限双常量与可观测性 [已核实代码 + subagent 实测]**：
+   - `discover.py:94` `MAX_SOURCE_BYTES = 512 MiB`（`discover.py:368` 抛 `SkipSession("too_large")`，README:361 写的就是这一层）与 `_core/.../_sources/_base.py:13` `MAX_SESSION_BYTES = 1 GiB`（`source.py:1402` 读前预检等）并存。
+   - 实际后果：512 MiB–1 GiB 文件能进入候选和 `report.found`，再被 `build_map` 记为 `skipped(too_large)`（CLI 汇总打印 `N too large`，但**没有任何按会话定位的日志**，即使 `-v` 也不打，因为该分支没写 log）；若该会话以前 100 MiB 时已建过 map，长大后超 512 MiB 被跳过，**旧的小 map 仍继续展示且没有“已过期/超限”标记**。`OversizedSessionError`（1 GiB 层）在 pipeline 几乎不可达，一旦触发会被 `pipeline.py:208` 的泛化 `except Exception` 误计入 `failed` 而非 `skipped`；DB 物化阶段本身在写缓存前没有输出字节上限，超大 session 会先全量进内存拼 bytes 才被后面的 512 MiB 检查拦下。
+   - 最小修复（P1，S）：统一上限来源；`pipeline` 显式 `except OversizedSessionError` 归 `skip("too_large")`；`too_large` 分支加一条按 session_id 的 warning 日志；索引/本地列表提示旧 map 已落后于超限源。
+5. **单文件 `index.json` 规模天花板 [subagent 实测]**：构造 5,000 行（每行 80 条 `taskTitles`）索引，文件 **18.64 MiB**；`save_index(merge=True)` 在持有跨进程文件锁期间全量读、三方合并、全量写并 `deepcopy` 快照，实测耗时 **1.06s**；冷加载 `Store.index` 做两次全表深拷贝（`store.py:279,285`）实测 **1.92s**。之后 server 请求热路径只 stat 检查戳不重读，设计合理。
+   - 结论：**几千会话能正常工作，不要为此换 SQLite**；优化方向是去掉冷加载第二次全量深拷贝、给 `taskTitles` 设条数/字符预算、缩短批内 `save_index` 间隔，并注意多进程 `put` map 与 `save_index` 非同一事务的短暂交叉（下轮按源 mtime 差异自愈，P2）。
+
+---
+
+## 3. 功能地图逐项核对总表
+
+| 设计/文档承诺 | 代码与实测现状 | 达成度 | 对齐处置 |
+|---|---|---|---|
+| `uvx agentplay` 一条命令发现、构建并打开 viewer（README:5-9, 99-105） | `cmd_view` 先 `serve` 立即返回并打印 Viewer URL，再用 daemon 线程跑后台 `cmd_build`，完成后终端打 `Reload to see them`（`cli.py:241-280`）；viewer 查询无轮询/自动失效（`hooks.ts:22-29,72`），首屏停在 `No session maps yet` 需手动刷新；首次未回答订阅时先弹 `WelcomeGate` | **部分达成**（顺序与“打开即见”描述不符） | 文档改为 serve-first 如实描述；自动刷新列入 P1 |
+| 支持 12 品牌 / 13 `agentTool`（README:123-137） | `AGENTS` 13 项与表 13 行一致；但除 Claude Code 外全走有损 span 桥 | **部分达成**（“能解析出会话”不等于“同等排障价值”） | README 分档说明能力差异；MVP 三档建议见第 4 节 |
+| Claude Code 最高保真（子代理、逐请求 token、hook、compaction、stop、latency） | 走 `_builder_claude.py` 直读主 JSONL 与 `subagents/agent-*.jsonl`（跳过 `acompact-` 快照） | **达成** | 保持旗舰链路不动 |
+| 其余 agent “main lane only = 自己的工具调用都在，只是子代理没分 lane”（README:139） | 实际各异：Cursor/WorkBuddy `subagents/` 文件在索引时跳过（`source.py:971-975, 1161-1165`）；Copilot CLI 丢 `subagent.*`、`skill.*`（`copilot.py:395,721-722`）；Kiro 子执行合入 main Turn；ZCode 子 rollout（`model-io-sess_subagent_*`）以 `role:null` 作为**独立顶层会话**进列表（`source.py:1220-1225`，subagent 实测 `found:2, built:2`） | **未完全达成（定义失真）** | README 重写该段与各 agent 真实子代理去向；ZCode 孤儿治理列 P1 |
+| 径向 map 含 “shell verbs、MCP servers and tools、普通 tools...” | `NodeType`（`sessionMapModel.ts`）无普通 `tool` 或 shell verb 节点；有文件/repo/dir、MCP server/`mcptool`、`skill`、`agent`、`web`、`errsrc`/`errclass`、`model`、`output` | **部分达成** | 本轮已改 README/viewer README 的节点清单描述 |
+| Timeline lanes 展示 12 类内容并标 compaction | `LaneKey` 只有 `tasks/events/ctx/main/subs` 5 条（`sessionScope.ts:627`），其余是 Events 条上的 `CategoryChips` 高亮类别；Context lane 默认关（`useEventCategories.ts:28`），compaction 竖线画在 Context lane；span 路径根本不产 `compaction` | **部分达成** | 本轮已改 README 为 5 lane + chips 的真实描述 |
+| 快捷键 Space/方向键/Shift×10、`E/X/D/O/R` | `replayKeyAction` 实现完整，但容器 `tabIndex={-1}`，焦点在 `button`/`a` 等交互元素上时跳过（`usePlaybackWindow.ts:125-141`）。点击错误行后按字母键常被忽略 | **部分达成** | 快捷键焦点治理列 P1 |
+| Scopes（task/model/agent lens 全 explorer 重定域） | `deriveScopeDoc`/lens 重算并保留 `srcSeq`；Claude 子代理 lens 可用，其余 agent 因无子 agents 通常只有 main 可选 | **达成（受数据范围限制）** | 无需改代码 |
+| Tasks 按 prompt 分段、标签只存本地 index（README:116） | 默认 `tasks` 为 `source:"turns"`、`name=None`，server 仅对本机校验通过后合并 `taskTitles`；`tasks` 复杂 `segments` 分段器只在调用者传 `tasks=` 参数时可达，本地 `pipeline`/`discover` 从不传（仅单测直接传参覆盖）。`_claude_head_titles` 只扫前 4001 行，后段 prompt 标签可能缺失 | **达成基础形态；`segments` 叙事未接线** | README/`format.md` 说明本地任务即 prompt 分段、分享时标签不在 map 内 |
+| Errors tab 分组排序点击 seek；header error/PR/subagent 徽章缩窄 timeline（README:117） | Errors tab 分组与点击 seek 有；但 `SessionHeader.tsx:63-68` 只有 agent 徽章、outcome pill、PR 菜单与 filters；错误/PR/compaction 徽章在列表行且非点击过滤按钮；PR 菜单项是外链 | **前半达成，后半未达成** | 本轮已改 README 第 117 行描述；非 Claude 错误分组粗（全 `other`）归桥接 P1 |
+| “Every view is a URL... 链接到某一刻重开”（README:119） | scope/tab/axis 等入 URL；但 `?at=` 被消费后立即 `setAt(null)`（`SessionExplorer.tsx:509-525`），普通错误点击不写 URL；列表每页 50 条（`hooks.ts:32`），目标 session 不在已加载页时静默回退 `sessions[0]` 且不修正 URL（`:139-150`）；拖入文件只存内存 Map（`fileSource.ts:39`），刷新后文件消失且可能切到本地第一条会话 | **部分达成** | 本轮 README 改为准确表述并加 limitation；功能修复列 P1 |
+| 零遥测、无自动上传、viewer 无远程脚本/字体、外链只带固定来源 tag | 代码核实成立（仅 `account.py` 有 `urllib.request`；字体为本地 npm `@fontsource-variable`；Entelligence 链接集中在 `entelligence.ts` 且 `noopener noreferrer`） | **达成** | 核心资产保留 |
+| 唯一网络调用是 opt-in 邮箱注册/断开、字段与 DNT 开关符合 README | 客户端逻辑与披露一致；但 `docs/signup-endpoint.md` 示例脚本对 `disconnect` 也只 `appendRow`（靠人工删行，无自动删除/SLA/防滥用），UI 无隐私政策链接 | **客户端达成，服务端闭环未证实** | 列入外部阻断事项（见第 10 节） |
+| map 绝不包含 prompt/assistant/工具输入输出/文件内容/命令参数 | 正文与工具参数主线脱敏可靠；但 `_shell_verb` 在全局取值 flag 前置时把选项值写进 `verb`（如 `kubectl prod-database`）[协调者复现] | **主干达成，有 1 处动词槽位泄漏** | `verb` 修复列 P1 首批（工作量 S，涉金标审查） |
+| “A map does contain”披露清单（README:159） | 漏列了 PR/ticket 号与 URL、web host、hook 名、subagentType、commit 标识等（`format.md:41` 与事件字段列得更全） | **披露不完整** | 本轮已补全 README 披露清单 |
+| `--path-mode` 三种模式与分享建议（README:161-175） | 生成端三模式与无 key 回退正确；但 `export` 无 `--path-mode`（`cli.py:674-677`），提示用户先 `build --path-mode dirs_only` 会把本地默认 store 也改成 `•xxxxxx`；`dirs_only` 短哈希可猜解只在 `format.md:38` 写，分享段未提示 | **功能达成，分享工作流易误伤本地体验** | 本轮 README 给安全的独立 `AGENTPLAY_HOME` 导出步骤与残余元数据提示；`export --path-mode` 列 P1 |
+| `--no-titles` 每次运行生效并清/补标签 | `_sync_titles` 双向同步实现正确 | **达成** | 保留 |
+| 图片与 hook 详情本机按需读取、非标准 home 需配 env（README:171） | server 根目录白名单与 404/410 检查正确；但 UI `HookDetail.tsx:21-27` 和 `PromptImages.tsx` 未按错误码区分“本机未启用该 home”“原转录已删除”“导入文件不含原文”，统一显示“留在录制机器上”（在本人机器上因忘设 env 时误导） | **功能达成，降级文案误导** | 按错误码分流文案列 P1 |
+| Known limitations（Cursor 无 token/cost、20k/512MB、成本估算等） | Cursor 无 token/cost 属实，但列表行/任务详情等位置直接 `fmtUsd(costUsd)` 显示 `$0.00` 或 `0`（`SessionList.tsx:282`、`SidePanels.tsx:578`），latency 空值填 0 显示 `0.0s`（`sessionSignals.ts:215`）；Kiro 表写 per-turn token 而 parser 只记 credit 不记 token/model（`kiro.py:32-43`） | **部分达成** | Kiro 行与 limit 文案本轮修正；统一 `n/a` 与 `capabilities` 列 P1 |
+
+---
+
+## 4. 需求拆解与 MVP 划定
+
+### 4.1 需求拆解诊断
+
+1. **横向接入广度挤压了纵向语义闭环**：13 个 `agentTool` 各自有 parser（12 个非 Claude parser 主文件合计约 5,937 行），但共同下游 span→map 桥没有吃到 parser 已经识别的关键信号。测试体系又大量停在“span 属性断言”层（例如 Copilot VS Code 单测断言 Turn span `status_code == "ERROR"` 通过，但 map 的 `errors` 为 0），造成“测试全绿、用户指标错误”的假安全感。
+2. **“只写不读”的孤儿信号与半截结构**（[已核实代码]）：
+   - `session.kiro.total_credits`（`kiro.py:40-41` 注释直说还没有消费者）；
+   - WorkBuddy `session.workbuddy.ai_title`（`workbuddy.py:243` 提取了，本地标题仍用首条 prompt）；
+   - Qoder `-session.json` sidecar 的 `title`（README:137 说 sidecar 给 title/cwd，实测 sidecar 标题未进 `sessionTitle`，仍是首条 prompt）；
+   - Cursor `timestamps_observed=False`（标记了时间戳是合成的，但 map/UI 不展示“时间近似”，wall-clock 轴和延迟指标被当成真实间隔）；
+   - 任务 `segments` 分段能力（代码和单测都在，但本地产品链路从不传入 `tasks`）。
+3. **跨 agent 错误与重试口径过粗**：
+   - 除桥丢 `errClass` 外，retry 归组只看粗粒度两段 `verb`：协调者/subagent 实测 `_shell_verb("npm run build")` 与 `"npm run lint"` 都是 `"npm run"`，`gh pr view`/`gh pr create` 都可能退成 `"gh pr"`，导致不同 script/分支在 8 次窗口内被误判为同一失败的第 N 次重试（`builder.py:521-549`）。
+4. **hosted 商业预览与本地开源闭环混排**：右侧常驻 `Review` tab 内的样本评论是虚构 demo（`ReviewLoopBlock.tsx`），`Fix now` 弹窗里可选的 delivery 单选只是本地 state、底部写明不落盘，最终 `connectUrl` 全部指向 `https://entelligence.ai/` 首页（`entelligence.ts:31-36` 源码注释直说还没有专门 waitlist 落地页）。隐私上无问题，但对开源公测用户有“点了配置却没配置、跳去首页”的心理落差。
+
+### 4.2 MVP 重新划定（面向公开测试的产品建议；本轮未改默认扫描代码，见 D-019）
+
+**第一档：公测正式支持（放进 headline Supported 承诺）**
+- **Claude Code**：全保真（子代理 lane、token/cost、compaction、hook、图片/详情本机读取）。
+- **Codex**：承诺**主会话 lane** 的文件/工具/验证/PR 与 per-turn token 回放；明确不含子代理独立 lane。前置条件：修桥接错误分类/outcome 后转正更稳。
+- **Cursor（收窄承诺，或降为 Experimental 首位）**：仅承诺“可读取本地主会话的文件/工具/MCP 回放”，显著标注 `Tokens: not recorded`、`Cost: not recorded`、子代理内部过程不全、部分 transcript 时间为近似合成。若公测前不能完成桥接 P1 与 `n/a` 显示，宁可先放 Experimental 第一梯队。
+
+**第二档：Experimental（README 单独表格 + viewer 徽章/说明）**
+- `opencode`（最接近转正第一梯队）、`copilot-vscode`（修 Turn error 桥后优先转正）、`copilot`（需披露 `subagent.*`/`skill.*` 丢弃）、`kiro`（无 token，只 credit）、`zcode`（先修子 rollout 顶层孤儿）、`antigravity`、`zed`（旧记录时间均匀插值需标注）、`workbuddy`、`qoder`（部分格式社区样本、缺时间时 duration 塌缩为 0）。
+- **Experimental 的共同底线**：Experimental 表示“接口形状与边缘格式还在演进”，**不允许**把未知遥测伪装成实测 0、把已知漏掉的错误伪装成 `errors=0` 或把计划伪装成执行成功。
+
+**第三档：收敛宣传（移出 headline 品牌并列）**
+- **Trae**：SQLCipher 主库不可离线读，`state.vscdb` memento 可读部分只有 `planItems`，物化器把 `toolName`/`thought` 写成工具调用并强制 `status: "done"`（`_trae.py:219-220`），subagent 实测 fixture map 为 `calls=3, errors=0, files=[], fileTouches=0`。
+  - 推荐快速方案（S）：公测默认全量扫描与正式支持表不含 Trae；仅允许显式 `--agents trae` 运行并标明 `plan-only preview`。
+  - 完整方案（M）：map 增 additive `session.dataScope: "plan_only"` 且 viewer 固定显示醒目横幅“仅为计划项，不代表已执行”，并避免把计划项渲染成带正常完成状态的普通工具调用。
+- PyPI 短描述与 README 首段改为分层表述（例如：“Deep replay for Claude Code; main-session replay for Codex and Cursor; experimental parsers for more local coding agents”），不再平铺 12 品牌暗示同 fidelity。
+- 同步收敛宣传：hosted Review/Fix now 弱化为可折叠预览卡片并让 CTA 文案与真实落地页一致；“Every view is a URL”在修好前改为“Scopes and filters are URL-backed”；七级 `outcome` 标为“结束信号/启发式标签”并给 tooltip 规则说明，不当作绝对成败定论；`segments` 只作为外部 producer 格式能力写进 `format.md`，不当本地 CLI 内置功能宣传。
+
+**平台与 Python 版本 MVP**：
+- **Linux**：CI 覆盖最全，公测基线平台。
+- **macOS**：目标开发者常用平台，代码有大量 macOS 默认路径分支，但 CI **0 个 macOS job**——加 macOS CI 前正式承诺应降半格（加 CI 成本可控，见 P1）。
+- **Windows**：parser pytest 在 CI 跑，但存在真 socket 端口双绑/10013 缺陷（P0），且 Windows CI 不跑 viewer build/vitest/E2E。修好端口 P0 并补 Windows 真 socket 测试前标 beta；临时用户可用 `--port 0` 绕过固定端口冲突。
+- **Python 3.11–3.14**：本地全量测试在 Python 3.14.7 上 **1142 passed / 1 skipped**（三位 subagent 各自独立复跑结果一致）；CI 只有 3.11 floor 与未固定小版本的默认 Python，补齐 3.11/3.12/3.13/3.14 显式矩阵后再宣传四版本同等验证（`uv.lock` 经核对与 `pyproject` 当前依赖约束**已同步**，不要误改 lock）。
+
+**Agent 晋级正式档的可验证门槛**：至少 2 个标注 `agentVersion` 的**真实脱敏**转录 fixture（含正常 turn、工具失败与重试、最终总结，且过脱敏扫描；当前 `tests/fixtures/` 下 6 个文件 fixture **全部是合成**，`test_fixtures.py` 自述 fabricated）+ `parser → pipeline.build_all → JSON Schema → viewer zod` 端到端契约测试 + 公测观察期无未修 P1 数据正确性问题。
+
+**零遥测前提下收集兼容性反馈的可行机制（不违背隐私承诺）**：提供纯本地 `agentplay diagnose`（或导出诊断 JSON），只含版本/Python/OS、选定单一 `agentTool`、固定枚举的 skip 原因计数、`failed/skipped/built` 桶、schema 失败计数与异常**类名闭集**（绝不带异常 message，因为异常文本常含本地路径）。CLI 和 viewer 都先完整预览 JSON、由用户主动点击复制，然后自行粘贴到 GitHub issue；配合结构化 compatibility issue form 与公开“已验证 agent 版本矩阵”。绝不加后台崩溃上报或隐藏遥测。
+
+---
+
+## 5. 核心用户流程断点
+
+### 流程 A：首次运行（`uvx agentplay`）
+1. **顺序与空态断点**：实际是 serve-first，浏览器立刻打开时 store 往往还是空的；后台扫描完不推送、不轮询失效，用户看到空态要手动刷新，而浏览器内没有“扫描正在进行/已完成请刷新”的进度提示。
+2. **Windows 端口阻断 [协调者复现]**：
+   - `_Server` 未覆盖 `allow_reuse_address`（继承 HTTPServer 的 `True`），Windows 上 `SO_REUSEADDR` 允许两个进程绑同一端口。协调者实测两次 `serve()`：`s1_port=56696, s2_port=56696, same_port_rebound=true`。
+   - PM 真 socket 实测：普通无 reuse socket 占用某端口时，Windows 抛 `PermissionError` `WinError=10013` 而不是 `EADDRINUSE(10048)`，`server.py:818` 只捕 `EADDRINUSE` 不回退，直接退出 1。
+   - 后果：连续运行两次 `agentplay`，第二个实例打印“自己的 Viewer URL”，浏览器却可能被调度到第一个实例的 store。现有测试只 monkeypatch 假 server 抛 `EADDRINUSE`，Windows CI 又不跑 E2E，完全漏掉。
+   - **立即可用的用户绕过办法（本轮文档已补）**：启动时显式加 `--port 0`，让操作系统分配空闲端口并按终端打印的实际端口访问（协调者实测 `port=0` 正常）。
+   - 修复方案（M）：Windows 上 `_Server.allow_reuse_address = False` 并设置 `SO_EXCLUSIVEADDRUSE`（subagent 验证两者对双绑与非 reuse 占用都会给出标准 `10048`），再让回退同时正确处理 `10048`/`10013` 中可安全重试的占用类错误（保留对真正权限拒绝的错误上抛测试）；补不 mock 的真实 socket 回归测试。
+3. **Headless / SSH / WSL**：`webbrowser.open` 返回 False 被忽略，只打印 `http://127.0.0.1:<port>/`。SSH 到远程机器时 `127.0.0.1` 是远端回环，用户本地浏览器直接点打不开，README/install.md 没给 `ssh -L` 本地端口转发命令与 `--no-open` 提示。
+4. **首次物化成本前置**：`pipeline.build_all` 在应用 `--since`/`--limit` **之前**先跑 `materialize_all`（`pipeline.py:176`），即使用户只想看最近 10 个会话，首次也会先检查/解码全部 DB agent。且 `benchmark.py` 只测内存里 600 turn 的 parser，不覆盖目录扫描/DB 物化/写盘的端到端 pipeline。
+
+### 流程 B：排障 → 分享 → 他人查看
+- **原作者排障的三处“最后一公里”断裂**：
+  - `retryOf` 在详情里只是纯文本 `after #N`（`sessionSignals.ts:316`），点不回第一次失败；若 scope 排除了原失败，`deriveScopeDoc` 把 `retryOf` 置空也没有“清除 scope 并跳原失败”入口。
+  - `blindEdits`（编辑了从未读过的文件）只是一个不可点的汇总数字（`SidePanels.tsx:1282`），看不到具体是哪些文件/哪次 edit。
+  - `compaction` 在纯模型里已有 `JumpKind = 'compaction'`，但没有任何 UI 按钮或快捷键调用它，Context lane 又默认关闭，compaction 在 span 桥里还不产生——Claude 用户要找压缩点只能手动开 Context 开关肉眼找竖线。
+- **分享出去后的真实信息差**（map 内只有脱敏数据，本地标签在 `index.json`）：
+  - 同事 `import` 或拖入后：会话标题退化为 `<Agent> session in <repo>`（即使 `export` 前本机有标题），任务名退化为 `Prompt 1/2/...` 且**静默无原因说明**；`import --title` 只能补会话标题，不能补每个任务标签。
+  - hook 详情与粘贴图片在 map 里本就不含原文，同事端显示“留在录制机器上”是对的，但**导出端**没有提示“这些内容和标题/任务标签不会随文件分享”。
+  - 拖入的 `.json` 只在当前 tab 内存，刷新后若本机 `agentplay view` 有数据，会**静默显示本地列表第一条会话而 URL 还挂着旧 session 参数**。
+
+### 流程 C：安装与贡献者指引
+- `install.md` 的 `DONE WHEN` 写死 `/api/status` 的 `mapCount > 0`，`EXECUTE NOW` 写“until the DONE WHEN condition holds”。而 `server.py:622` 的 `_rows()` 过滤 `r.get("calls")` 真值——如果用户机器上的会话全是零工具调用（或全被跳过/导入的 `totals:{}` 会话 `calls=0`），`mapCount` 永远为 0，指引会让编码 agent 无限循环回去问用户要 home 路径。本轮已在 `install.md` 增加有限重试终止条件与跳过原因汇报分支。
+- `README.md` Windows 段落手写 `pnpm run build` + `Remove-Item`/`Copy-Item`，绕开了仓库现成的跨平台带字节校验的 `build:bundled`（本轮已改为 `corepack pnpm run build:bundled`）。
+- **贡献门禁与内部台账耦合（治理问题，协调者裁决如下）**：
+  - 事实：`Makefile:34` 的 `make check` 与 `ci.yml:89,123` 都会跑 `python scripts/context_gate.py check --repo . --final`（用户在前序明确要求把无限上下文机制设为强制门禁并接入 CI/Makefile，见 T01）。
+  - 去伪存真：subagent 报告中“当前 HEAD 跑 `--final` 返回 1，所以门禁坏了”的说法**不成立**——`--final` 的设计语义就是“台账还有 `pending`/`in_progress` 任务时拒绝交付”。T14–T17 正在进行时返回 1 是门禁正常工作；当本轮全部任务 `done` 后 `--final` 恢复 PASS。我们也从不 `git push` 中途台账状态。
+  - 真实的治理风险：这个绑定意味着未来一旦在 canonical 公开仓库跑外部贡献者 PR，若仓库里的 `LEDGER.json` 留有未完成任务，外部贡献者的纯代码 CI 也会变红；外部贡献者读根目录中文 `AGENTS.md` 还可能被要求改 `docs/context/LEDGER.json` 带进 PR，而 `CONTRIBUTING.md` 对此只字未提。
+  - 本轮处理（D-018）：**不拆除用户要求的门禁脚本与 `--final` 能力**，在本轮通过 `CONTRIBUTING.md` 和 `AGENTS.md` 顶部范围说明明确“`make check` 含内部上下文台账门禁；纯代码检查用 `make lint test`，外部贡献者不要修改 `docs/context/`”；同时把**开放外部 PR 前是否将 `--final` 从 PR CI 拆到维护者/main-only job（或改为非阻断检查）**列为公测前治理决策项 `P0-4`（改 CI/Makefile 绑定需用户明确批准）。
+
+---
+
+## 6. 数据模型与接口契约审查
+
+### 6.1 已经收敛且验证通过的底座
+
+- 事件 `kind` 在 JSON Schema（`schema/agentplay-v1.schema.json:658`）与 zod（`schema.ts:271`）中**都是开放字符串**（精确集合差为空），`docs/format.md` 的 23 个 kind 与 JSON Schema description 中的 23 个名字集合完全相等——这与 v1“字段只增不改、未知字段忽略”的演进策略一致。
+- `schema.ts` 所有 map 相关对象均为 `.passthrough()`：subagent 用 Node 实测 **8 层未知扩展字段在 zod parse 后全部保留**，`deriveScopeDoc`/`deriveLensDoc` 展开复制也不丢；`agentplay export` 直接读 store 原始 JSON 不经过 viewer zod，因此导出不会被 zod 默认值污染。入口 `withoutSrcSeq` 会剥掉外部 map 伪造的内部定位字段 `srcSeq`。
+- 195 条跨语言差分语料：195/195 的 `jsonSchemaValid` 与 zod 结果均与记录标记一致，11 条例外全部带 `note` 说明。
+- `errors`/`totals`/`outcome` 在 viewer 的主要详情卡、scope/lens 与播放头视图里从 `events` 用 `summarizeEvents`/`recomputeTotals`/`classifyOutcomeEvents` 重算，不盲信 zod 默认值（例外见下）。
+
+### 6.2 已核实的契约漂移与缺口
+
+1. **CLI `import` 校验宽于 viewer zod（[协调者复现]，P1）**：`cli.py:552-613` `_import_shape_problem` 只查少量字段，不查 `files[].id` 类型、`prs[].url` 类型、`targets` 数组类型、`totals.errorsBySource` 对象类型和 `t >= 0` 等。协调者端到端实测同时注入 `files[0].id="notint"` 与 `events[0].t=-50`：
+   - CLI `python -m agentplay import` 返回 **rc=0** 并输出 `Imported 1 map(s).`，文件落盘入库；
+   - 用 viewer 真实 `sessionMapSchema.safeParse` 校验落盘 map 返回 **`ok: false`**（`files.0.id: Expected number`、`events.0.t: Number must be >= 0`）。
+   - subagent 另测 `totals.errorsBySource="corrupted"`、`prs[0].url=123`、`targets` 为字符串共 5 例均同样“import 成功但 viewer 拒开”，而 viewer 报的是笼统的 `unsupported_schema`，用户会误以为“版本不支持”而非“文件字段损坏”。
+   - 注意 Python 运行时 `dependencies=[]` 是硬约束，不能在运行时 import `jsonschema`；应写一个**零依赖纯 Python 字段类型/非负/有限校验器**（与 zod 接受域对齐，包括允许已声明的开放字符串规则），使“import 成功”蕴含“viewer 可打开”。也可加“CLI 接受 ⟹ zod 接受”的随机变异跨语言测试（除明确 note 例外）。
+2. **`totals:{}` 最小 map 的连环口径扭曲（[协调者复现]，P1/P2 交界）**：
+   - `totals` 本身在两边都必填（schema 要求 `totals` 对象存在），`totals:{}` 合法。但 CLI `import` 会把缺失数值子键**写死填 0**（`cli.py:592-595`），索引行因此 `calls=0`。
+   - 协调者实测把含真实事件的 `totals:{}` map `import` 后：`import rc=0`、`index.json` 里有该 session（`calls=0`），但请求 `/api/sessions` 返回 **200 且列表不含该 session**（因 `server.py:622` `r.get("calls")` 真值过滤）。也就是说上一轮 R1-C-03 验证了“import 后入库、索引里有”，但没验证“viewer 列表里能看到”——实际在 viewer 主列表里它是隐形的（`agentplay list` 与直接 `map-doc` 仍可访问）。
+   - viewer 内还有几处直接读 zod 补 0 后的 `map.totals` 而非事件重算结果：`sessionLayout.ts:592-593` 的 Agent 下拉 “All agents” 行（`calls`/`costUsd`）、`:499` 的 `outcomeParts` 首项 `prsCreated`——subagent 实测一份含 78 次调用和 1 个 PR 创建的 `totals:{}` map，详情卡算出 78 calls，而 Agent picker 显示 0 calls/$0 且成果摘要不显示 PR created。
+   - 最小修复：import 遇到缺失/非数值 `totals` 子键时**按 `events` 计算补全**（或至少补 `calls` 等索引/列表依赖键，而不是一律写死 0）；viewer `agentOptions`/`outcomeParts` 改用统一的事件派生汇总口径。注意 `totals:{}` 的兼容测试要同步更新（R1-C-03 的 schema 最小形状仍可通过，但落库 index/列表行为应断言可见且计数真实）。
+3. **未纳入差分语料的 3 个枚举开放度差异（P2）**：`events[].cat`（14 类 enum）、`error` 事件 `source`（5 类 enum）、`delay` 事件 `cause`（4 类 enum）在 JSON Schema 中是封闭 `enum`，在 zod 中却是有意开放字符串（前向兼容，不会拒新 map）。方向安全（zod 宽、Schema 严，不会导致 viewer 拒开合法新 map），但差分测试的 parity policy 只检查已写进 JSON 的 case，自动抓不到漏写分歧——建议补 3 条带 `note` 的差分用例并在 `docs/format.md` 写明阅读器宽容规则（本轮先在 `format.md` 增加阅读器宽容说明小节，schema/语料改动列 P2）。
+4. **11 个刻意差异中的关键风险点**：
+   - **`session.skippedLines: -1` 是唯一反向差异**（JSON Schema 通过、zod 整份拒收）：zod `nonNegInt` 要求非负，而 JSON Schema `skippedLines`（`schema:69`）只写 `type:["integer","null"]` 没有 `"minimum": 0`。第三方 map 通过 JSON Schema 却被 viewer 整份拒开并报 `unsupported_schema`。修复方向是给 JSON Schema 加 `minimum: 0`（改 Schema + 更新差分语料分组，属代码/schema 改动列 P2；本轮文档已如实写明）。
+   - **缺 `t` 默认填 0**：`format.md` 规定 `t` 必填，zod 却给缺失 `t` 默认 `0`——不会改错误计数，但会把缺 `t` 事件静默压到会话起点、破坏时间单调。`format.md` 未披露这一 zod 行为（本轮已在 `format.md` 阅读器宽容小节写明，提醒 producer 必须写 `t`）。
+   - **坏 `tasks` 整块丢弃的代价**：51 个 task 里坏 1 个，`tasks` 整块 `.catch(undefined)` 丢掉全部 51 个（含 50 个原本合法的任务名），然后回退到按 user prompt 切分窗口。这**符合 `format.md` 已写的回退承诺**且窗口/outcome 核心计数不坏，但“任务名全丢”的代价值得在 `format.md` 写明白（本轮补充）。
+   - 未知 `op` `.catch(undefined)` 中性丢弃是安全的：`fileCoverage` 按 `targets[].touch` 统计、UI 有 `op ?` 守卫，不会伪造 create/delete。subagent 在 `perf.test.ts` 的合成数据里发现测试自己写了非法 `op: 'edit'` 被 `.catch` 静默吞掉而测试毫无察觉——正说明测试夹具本身也需要合法性断言。
+   - **`1e400` → `Infinity` 过 zod**：zod `z.number()` 接受 `Infinity`（`t`/`dur` 可成 `Infinity` 导致时间轴 `NaN`）。Python import 用 `allow_nan=False` 能拦住，但第三方 map 经 JSON `1e400` 可进 viewer。建议 zod 数值统一加 `.finite()`（P2，S）。
+5. **HTTP 接口契约细节（[subagent 实测]）**：
+   - `/api/sessions`：页大小静默钳制在 1–200（不报错，稳定）；游标是 base64 JSON `{"o": offset}`，**偏移量分页**在后台扫描插入新会话时会导致翻页错位（`dedupeSessions` 只能去重不能找回被挤漏的行），且 `int()` 接受 `{"o": true}`（→1）和 `1.9`（→1）不拒绝。建议 keyset 游标 `(startedAt, sessionId)` + 拒绝 bool/float。
+   - `/api/map`：超 20 个 `session_id` 静默截断到 20 且响应无 `truncated` 字段（产品内 `httpSource` 最多请求 3 个所以不触发，属对外 API 严格性问题）。
+   - `/api/map-doc` 与 `_map_doc_cache`：正常 `serve()` 每次新建匿名 Handler 子类，缓存 dict 挂在子类上，跨 Store **实测不串**；但缓存 key `ckey` 不含 store 路径，隔离完全依赖“匿名子类独立”这一隐式结构——subagent 模拟把缓存提到共享父类时**实测跨 Store 串读复现**。建议把缓存挂到 `_Server` 实例（随 store 生命周期）或 `ckey` 带 `store.maps_dir`（S 加固）。ETag 已验证支持 304，但不支持 `If-None-Match: *`，且与 `Cache-Control: no-store` 同发语义矛盾。
+   - 错误响应：`_error()` 统一输出 JSON `{"success": false, "code": "<str>", "error": ...}`；但未定义 HTTP 方法（PUT/DELETE/PATCH/HEAD）由基类 `send_error(501)` 返回 **HTML 页 501**（应为 405 JSON + `Allow` 头），`POST /api/status` 返回 404 而非 405，503 过载手写体的 `"code": 503` 是**数字**（前端检查 `typeof code === 'string'` 会忽略它回退 `internal_error`）。
+   - `list --json` 输出的是**完整本地索引行**（含 `taskTitles` prompt 片段与 `sourcePath` 本地路径），不像 `/api/sessions` 经 `_public_row` 剥离这些字段。对本机用户不是越权漏洞，但如果 CI/脚本把 `list --json` 当日志摘要外发会带出 prompt 片段与路径——本轮在 README 命令参考中明确说明。
+
+### 6.3 CLI 退出码与 `--json` 机器契约
+
+- **正面**：`build --json` 的 stdout 经真实子进程实测为**纯 JSON**（进度条、日志、store 修复提示全部写 `stderr`），可直接管道给 JSON 解析器。
+- **缺口 [协调者复现]**：`cli.py:734` 对任何 `BuildReport` 一律返回 0。协调者注入 `BuildReport(built=2, failed=1)` 实测 `cli.main(["build", "--json", ...])` **返回码为 0**；subagent 实测部分会话抛异常导致 `failed: 1` 时进程同样 exit 0。对比 `import` 部分失败返回 1、`list` 索引损坏返回 1，机器契约不一致，而 README 只写了 `machine-readable output` 没说明“失败也退出 0 需自查 JSON”。
+  - 修复建议（S）：区分语义并写进 README 退出码表——`rep.failed > 0`（会话构建抛异常）返回 1（`view` 后台 `quiet=True` 路径不受进程退出码影响）；`skipped`（如纯对话无工具调用等正常过滤）默认仍返回 0；`skipped_files` 的严格策略（正常忽略还是非零）在文档中明确约定，或提供 `--strict` 供 CI 选择非零。
+
+---
+
+## 7. 安全审查
+
+### 7.1 本轮未发现的安全 P0（已验证的防线）
+
+经安全专项席审计与协调者抽核，以下防线当前真实有效，修复其他问题时**不得回退**：
+
+- **无 XSS / 危险链接执行路径**：`viewer/src` 生产代码 `dangerouslySetInnerHTML`/`eval`/`new Function` 0 命中；`prs[].url` 唯一渲染 `<a>` 入口经 `safeLinkUrl`（`sessionLayout.ts:456-465`）强制 `http:`/`https:`，否则渲染纯文本 `<span>`（`javascript:`、`data:` 均不可点），合法链接带 `target="_blank" rel="noopener noreferrer"`；builder 侧 PR URL 正则也只允许 https/http 且限定托管域。`repos[].remote` 只作纯文本不作 `href`。
+- **本地 HTTP 多层门禁**：只绑 `127.0.0.1`（CLI 无 `--host`）；所有 GET 先过 `_from_this_machine`（对端 IP loopback + Host 精确属于 `{127.0.0.1, localhost, [::1]}` + Origin 若存在必须在白名单）再过 `Sec-Fetch-Site`（拒 `cross-site`/`same-site` 除非 Origin 被显式允许）+ 响应 `CORP: same-origin`、`nosniff`、`X-Frame-Options: DENY`。subagent 用 `http.client` 测 8 个端点带恶意 `Host`/`Sec-Fetch-Site: cross-site` 全部 403，并实测 `127.0.0.1.evil.example.com` 等绕过变体全部 403（DNS rebinding 防线成立）。现代浏览器跨站 `<script>`/`<img>` 因 Fetch Metadata、SOP、`nosniff` 和 CORP **读不到响应体**（不把普通 CSRF 夸大为数据泄露）。
+- **敏感原文读取边界**：图片/hook 详情只从 `store.index` 行取 `sourcePath`，拒绝 imported/非 Claude，resolve 后必须在 `discover.claude_roots()` 内且以 `.jsonl` 结尾；`Store.get` 校验行 `sessionId` 归属、`key` 正则与 `maps/` resolve containment、`doc.session.id == session_id`（T13 加固）。即使手改 `index.json` 也无法让它读任意私人 `.jsonl`。
+- **已知威胁模型边界（不是漏洞，如实说明）**：本服务无启动 token，本机上任意**非浏览器进程**（curl/脚本）直接连 `127.0.0.1`、带本地 Host、不带 `Sec-Fetch-Site` 即可读全部 API——这是防浏览器跨站/重绑定、不防“已在本机执行代码的进程”的既定本地模型。除非公测威胁模型改为防本机其它沙箱进程，否则不需要强加 token。
+- **SQL 与文件输入**：AST 扫描全库 SQL `execute` 仅 2 处 f-string，内容都是 `IN (?, ?, ...)` 的占位符串（参数走绑定值），其余全常量 SQL——**无 SQL 注入面**；SQLite 均在副本或 `mode=ro, uri=True` 打开（`as_uri()` 正确转义 `?`/`#`），纯 SELECT 不触发 trigger、不加载扩展。import 有 64 MiB 文件上限与 `gz.read(cap+1)` 流式解压截停（防 gzip bomb 无限读），显式捕获 `RecursionError`（实测 10 万层嵌套 JSON 返回 rc=1 无 Traceback）与 `EOFError`。
+- **脱敏与网络安全其它扎实点**：`RepoResolver._remote` 剥掉了 https remote 里的 `user:token@` 凭据和本地路径 remote；`_is_remote_path` 拦截 UNC/`\\host` 路径防止转录里的 SMB 路径触发系统去连攻击者共享（NTLM 凭据外泄防线）；非 ASCII/白名单标识符清洗在 `MapBuilder.add` 统一收口；`?server=` 参数强制 loopback（`isLocalBase`）防止钓鱼链接把外部服务器伪造成本地数据；CSP 在 `agentplay view` 下按内联脚本 sha256 生成强白名单。
+
+### 7.2 确认存在的安全/脱敏缺口（P1，工作量 S）
+
+**`_shell_verb` 把取值选项的参数写进 map `verb`（脱敏契约硬规则违规）[协调者复现 + 端到端 subagent 验证]**
+- 位置：`python/src/agentplay/_builder_shell.py:345-349`：子命令选择 `next((w for w in words[1:] if not w.startswith("-") and "/" not in w), "")` 没有跳过前置选项的**取值参数**；同项目的 `vcs_action` 已经正确使用 `GIT_VALUE_OPTS`/`GH_VALUE_OPTS` 与 `cli_positional_args` 跳过取值（`_builder_rules.py:590`），唯独生成 map `verb` 的 `_shell_verb` 没用。
+- 违反的规则：`docs/format.md:31` 硬规则第 2 条白纸黑字写着 **“Never flags, paths or values.”**，README 也承诺 map 不含命令参数。
+- 协调者直接调 `_shell_verb` 实测：
+
+| 输入命令 | 实际输出 `verb` | 泄漏的参数值 |
+|---|---|---|
+| `git -C customersecret log` | `git customersecret` | `-C` 目录名 |
+| `kubectl -n prod-database get pods` | `kubectl prod-database` | 命名空间名 |
+| `npm --prefix mysecretpkg install` | `npm mysecretpkg` | `--prefix` 目录/包名 |
+| `gh -R secretrepo pr list` | `gh secretrepo` | `-R` 仓库名（不含 `/` 时） |
+| `docker --context prodctx ps` | `docker prodctx` | `--context` 环境名 |
+
+  subagent 进一步把这些命令写进合成 Claude JSONL 跑 `build_claude_code_map`，确认在 **`relative` / `dirs_only` / `hashed` 三种 pathMode 下**序列化后的整份 map JSON 都包含这些 token——`pathMode` 只哈希 `files[].path`，管不到 `verb`。
+- **前置条件与影响边界（如实定级，不夸大为 P0）**：用户（或被提示注入诱导的 agent）在会话里执行过这类日常命令，之后**导出/分享 map**。泄漏的是符合 `[a-z][a-z0-9-]{0,24}` 形状的单个参数 token（如命名空间名 `prod`/`staging`、内部项目目录名、环境名），不会借它泄漏多词 prompt 全文、文件内容或工具输出；在本人本地 `agentplay view` 里看不构成跨人泄露。按项目 `SECURITY.md` 自定义的“command arguments 泄露”属安全隐私缺陷，定 **P1（公测前强烈建议第一批就修，工作量小）**；若团队把“分享文件零命令参数”定为公测硬承诺，可直接升级为公测硬门禁。
+- 修复方案（S）：`_shell_verb` 子命令提取改用与 `vcs_action` 一致的“跳过取值选项及其参数”的位置参数扫描（对 `git`/`gh` 复用 `GIT_VALUE_OPTS`/`GH_VALUE_OPTS`，为 `kubectl`/`npm`/`docker`/`uv` 等 `_MULTI_VERBS` 定义显式取值选项表，或通用跳过 `-X` 长选项后紧跟的非子命令 token 白名单匹配），并为上面 7 组命令在三种 `pathMode` 下补 builder 脱敏测试（**注意：`verb` 进 `content_hash`，受影响合成金标需逐一审查更新**）。
+- 顺带说明（P2/文档）：非 GitHub/GitLab/Bitbucket 的 scp 风格 SSH remote（如 `git&#64;internal.example.com:org/repo.git`）会保留 `git@host:` 前缀进入 `repos[].remote`。这是文档已声明保留的 remote 元数据而非隐藏泄漏，但 README 让用户“手工删 `remote` 字段”门槛偏高——建议 `export` 增加 `--strip-remote` 开关或在文档中给出一条现成的 `jq`/Python 剥离命令（本轮文档补充说明）。
+
+---
+
+## 8. 性能与规模上限审查
+
+### 8.1 Python 首次发现与构建（[subagent 实测]，200 个合成 Claude JSONL，共 3.94 MB）
+
+| 阶段 | 耗时 | 文件 `open` 次数（200 个 JSONL） | 原因 |
+|---|---:|---:|---|
+| `candidates`（含 `_build_index`） | 0.217 s | 200（1.0 次/文件） | 每文件 stat + 读头 `detect_agent` 嗅探一次 |
+| `build_map`（200 次 Claude 直建） | 3.182 s | 400（2.0 次/文件） | `_read_claude_transcript` 全行读 1 次 + **`_claude_role` 对 ≤64 MiB 文件 `read_bytes()` 整文件重读 1 次**（`_builder_rules.py:32`、`builder.py`/`_builder_claude.py` role 判定） |
+| `local_titles` | 0.214 s | 200（1.0 次/文件） | `_claude_head_titles` 再打开读前 4001 行 |
+| **冷 `build_all` 合计** | **5.464 s**（built=200, failed=0） | **800（平均 4.0 次/文件）** | 其余时间花在 JSON 序列化/写 map/索引合并/fixture 开销 |
+| **热 `build_all`（全 fresh）** | **0.259 s**（unchanged=200） | **200**（全在 `_build_index`） | `_build_index` 耗时约 0.210s，占热增量时间 **约 81%** |
+
+- **结论**：构建完全**单线程串行**（`pipeline.py:195` for 循环，GIL 下 CPU 密集 JSON 解析用线程池也难提速，除非多进程但会增加内存/复杂度——公测前不急着上并行，先做 IO 去重）。冷构建每个 Claude JSONL 被打开 4 次、其中一次把最多 64 MiB 整文件再读进内存；即使全部 fresh，每次 `build`/`view` 启动仍要打开并解析全部文件头来重建内存索引（无跨进程 head 索引缓存）。真实转录远大于测试小样本时，重复读取成本会显著放大。
+- **非 Claude 路径的额外开销 [已核实代码]**：`LocalSource.get_spans_by_session`（`source.py:1371-1398`）每次命中缓存也 `copy.deepcopy` 整棵 span 树、容量仅 2 槽且满时全 `.clear()`；一次非 Claude build 中 `build_map` 与 `local_titles` 先后调它导致**深拷贝 2 遍**。`MapBuilder` 默认每会话新建一个 `RepoResolver`，`.git` 解析缓存不跨会话复用。优化方案（P2，M）：主扫描/索引复用头部记录减少 `_claude_role` 全读、构建期共享一个 `RepoResolver`、缓存改小 LRU 并在确认调用方只读后减少无谓深拷贝、跨会话持久化基于 `mtime_ns+size` 的轻量发现缓存（谨慎处理正确性后再做）。
+- **性能门禁盲区**：`scripts/benchmark.py --check` 只测内存 600 turn parser；建议补一个 1,000–2,000 个合成会话的冷/暖 `pipeline.build_all` 目录级基准与峰值 RSS 记录（不设脆弱硬秒数，设合理上限或记录基线趋势）。
+
+### 8.2 Viewer 大 map：3,000 → 20,000 事件缩放（[subagent 实测]，Vitest Node 环境多次取最小值）
+
+builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,000** 事件且阈值 `totalMs < 2000ms`（宽松一个数量级，且夹具里混入了非法 `op: 'edit'` 被 `.catch` 吞掉）。专项席补测了 3k / 6k / 12k / 20k（固定 200 文件与比例文件 `N/15` 两组）：
+
+| 指标（20,000 事件实测） | 固定 200 文件 | 比例文件（1,333 个文件） | 复杂度判断 |
+|---|---:|---:|---|
+| zod `sessionMapSchema.parse`（同步） | **569.0 ms** | **642.5 ms** | O(N) 线性（3k 约 89 ms），但是单次重主线程阻塞 |
+| `buildTree` + `layoutTree` | 13.1 ms | 16.0 ms | O(N) 线性 |
+| `eventNodeRefs` | 10.9 ms | 14.1 ms | O(N) 线性 |
+| 模型派生 extras（cost/review/coverage/signals 等） | 13.1 ms | 14.8 ms | O(N) 线性 |
+| scope + lens + `recomputeTotals` | 14.1 ms | 18.6 ms | O(N) 线性 |
+| 播放到 80% 处单步纯计算均值 | 约 0.13 ms（3k） | **约 0.74 ms** | 远低于 16.7 ms/帧（60fps）预算 |
+
+- **真正的卡顿风险不在核心数学模型**（它扩展良好），而在三处主线程与 DOM 层：
+  1. **主线程同步 zod parse × 自动预取放大**：20k map 单次 `parse` 约 0.6s 且同步不可中断；`hooks.ts:173-185` 会自动预取当前选中项后面的 **2 个邻居**（`prefetchQuery` 切换选中后也不会立即取消），快速切换/首屏时最多 3 份 20k map 叠加，可能造成 **1.5–2.5s 的主线程卡顿窗口**。同时 `staleTime: Infinity` 让它们驻留 Query cache（`gcTime` 10 分钟），大 map 多占内存。
+  2. **`SessionMapSvg` 每播放步的全量 SVG 协调**：`SessionMapSvg.tsx:388,433,471` 每步对 `nodes` 完整 `.map` 三遍，为每个非根节点生成 `<path>` 并 inline 重算 `edgePath`（`:403,415`），即使非活跃边也参与 React 元素创建与 key 协调。实测 1,333 文件时 `layoutTree` 节点数从 3k 时的 264 涨到 **1,397**——文件树大时每个 tick 要协调上千个 SVG 元素并维护大量常驻 DOM 节点（此条为代码可证的 DOM 复杂度，未在真实 Chromium 里测帧耗时，标注【代码推断，待浏览器 E2E 实测】）。
+  3. **`createStateWalker.at` 每次 `new Map(cur)` 复制整份状态 Map**：播放单步均值很小（<1ms），但从 0 连续走到 N 的全量累计耗时在比例文件下 3k=55ms → 20k=2,783ms（近似随已触达节点数平方增长），带来 GC 分配压力；大幅倒退 seek 会从 0 重扫到目标（几十毫秒级，可接受）。
+- **最小改进（P1，M）**：`perf.test.ts` 增加 20,000 事件（含 zod parse 单列预算与合法 `op` 词表断言）性能基线；大 map（如 `events.length > 10_000`）把预取深度降为 0 或放到 `requestIdleCallback` 空闲期；静态边几何层做 `memo`（不随播放 `p` 重算 `edgePath`）或合并非活跃边 `<path>`，把每步变化收敛到样式 class/CSS 变量。
+
+---
+
+## 9. 距离上线测试的统一分级总清单
+
+> **统一分级口径（协调者合并三方标准）**
+> - **P0（公测阻断项）**：不解决就不应对外开放公开测试（分“代码/产品硬阻断”与“治理/外部条件阻断”，外部条件同步在第 10 节单列）。
+> - **P1（上线公开测试前强烈建议完成）**：明显影响数据可信度、脱敏承诺、核心流程闭环或首屏口碑；若在邀请制极小范围内测可酌情排入首轮修复，但公开开放前应清零或明确降级宣传承诺。
+> - **P2（GA 前或下一轮迭代）**：结构清洁、接口严格性、规模与性能进一步优化；不阻断第一轮受控测试。
+>
+> **工作量口径**：S ≈ 0.5–1 人日，M ≈ 2–4 人日，L ≈ 5 人日以上（均含测试）。**金标提示**：标有 **[影响 content_hash]** 的改动会改变生成 map 的内容从而改变 `content_hash`，实施时必须跑 `test_map_contenthash_baseline.py` 逐条审查哈希变化原因、确认只有预期样本变化，不可盲目批量更新金标。
+
+### 9.1 P0 — 公测阻断项
+
+| 编号 | 事项与类型 | 证据与影响 | 最小方案与验收标准 | 工作量 |
+|---|---|---|---|---|
+| **P0-1** | **Windows 端口冲突回退失效、双实例同端口共存**（代码，协调者真 socket 复现） | `server.py` `_Server` `allow_reuse_address=True`，`serve` 只认 `EADDRINUSE`（`server.py:810-820`）。实测 `serve(P)` 第二实例返回同端口 `P`（`same_port_rebound=true`）；非 reuse 占用时抛 `WinError=10013` 直接退出（PM 实测）。重复运行 `uvx agentplay` 用户可能打开到另一个实例的 store | Windows 禁 `allow_reuse_address` 并设 `SO_EXCLUSIVEADDRUSE`，回退覆盖真实占用 errno（同时保留真权限错误不误吞测试）。验收：Windows 与 Linux 用**未 mock 的真 socket** 验证第二实例拿到不同端口且 `/api/status` 返回各自 store 数据；打印 URL、`webbrowser.open` URL 与实际端口一致；结束无监听残留（临时用户绕过 `--port 0`） | M |
+| **P0-2** | **打包链路可能静默不含 viewer，且 CI/sdist 无法验证可安装产物**（发布工程；配置推断 + 静态实证） | `git ls-files python/src/agentplay/viewer` 为 0（gitignore），`pyproject.toml:43,47` `artifacts` 只豁免忽略、不生成也不强制存在目录 [配置推断：hatch 语义，本机未装 hatchling 未实际构建]；`server.viewer_root()` 缺 `index.html` 时 `/` 返回 404 JSON，而 `cmd_view` 只打一行暗提示照样开浏览器（`server.py:78-84,429-432`、`cli.py:270-275`）；`ci.yml` 只跑 editable 的 `--version`（`ci.yml:91-93`）从不构建安装 wheel。sdist `include` 带 `tests` 却不带 `scripts/`、`schema/`、`docs/`，导致解压 sdist 跑 pytest 时 `test_context_gate.py:11-16` 顶层 `exec_module` 找不到脚本直接收集崩溃 [协调者静态核实] | 固化唯一打包入口（先 `corepack pnpm run build:bundled` 再构建 wheel/sdist）并加打包前硬检查脚本（缺 `viewer/index.html` 或 `THIRD_PARTY_LICENSES.txt` 非零退出）；sdist 去掉 `"tests"`（或补齐 `schema/docs/scripts` 并修相对路径），并给 `test_context_gate.py` 加与 `test_check_clean.py` 一致的 `is_file()` 模块级 skip；CI 增加构建 wheel 到隔离临时 venv 安装后断言 zip 内含 viewer 文件、`GET /` 返回 200 `text/html` 的 smoke job。验收：在移走预构建 `python/src/agentplay/viewer` 的干净目录上测试“未 build viewer 打包明确失败、走打包入口后安装可打开 viewer” | M（外加第 10 节 `release.yml` 外部核实） |
+| **P0-3** | **Trae 把计划项当已执行成功工具展示并混入 headline Supported**（产品数据诚信，subagent 实测确认） | 可读 memento 只有 `planItems`，`_trae.py:219-220` 强制 `status:"done"`，fixture map 实测 `calls=3, errors=0, files=[]`；违背“See what your coding agent actually did”核心承诺 | 选 A（推荐 S）：公测默认全量扫描与 Supported 主表/PyPI 品牌并列移除 Trae，仅显式 `--agents trae` 可跑并标 `plan-only preview`；或选 B（M）：`session.dataScope: "plan_only"` + viewer 固定不可忽略横幅。验收：默认 `build_all` 不产生未标记为计划预览的 Trae 执行型 map；UI/文档明确区分 | S–M |
+| **P0-4** | **治理决策：公共 CI/`make check` 是否继续硬绑内部台账 `--final`**（治理阻断，仅当对外开放 PR/公测分支时需要拍板） | `ci.yml:89,123` 与 `Makefile:34` 强制执行 `context_gate.py check --repo . --final`；该门禁在台账有未完任务时按设计返回非零（本轮中期实测返回 1 属正常）。外部贡献者 PR 不应因维护者内部任务未完而失败，也不应被中文 `AGENTS.md` 引导去改内部台账 | **需用户拍板**（本轮按 D-018 不改门禁绑定）。可选方案 A（推荐用于开源公测）：保留 `context_gate.py` 和 `make context-check`，PR CI 只跑非 `--final` 的台账一致性检查（或把 `--final` 放到仅 `push` 到 main/tag 且由维护者管理的 job），外部贡献者本地用 `make lint test`。可选方案 B：维持绑定但 PR CI 不跑 `--final`（同 A 的 CI 部分）并在 `CONTRIBUTING.md`/PR 模板写明（本轮已写明边界）。验收：在含任意 `in_progress` 任务的测试分支上模拟外部 PR CI 命令序列，确认外部代码检查不被内部台账进度误伤（若用户选保持强绑，则明确接受外部 PR 与台账同步提交的约束并写进贡献指南） | S（治理决策另需确认） |
+| **P0-5** | **条件性外部阻断：默认开启邮箱订阅卡时的服务端退订/隐私合规** | `account.py` 默认 `enabled=True`（未设 `DO_NOT_TRACK`/`AGENTPLAY_NO_NETWORK` 时首屏弹订阅 modal），硬编码真实 Apps Script URL；`docs/signup-endpoint.md` 示例脚本对 `disconnect` 仅 appendRow 靠人工删除，无防滥用/double opt-in/隐私政策链接 | 若公测包**默认关闭订阅端点/卡片**（`DEFAULT_SIGNUP_URL` 留空或默认 `enabled=False`），本地回放公测不被此外部项阻断；若默认开启，必须先完成第 10 节“订阅与隐私合规”全部外部闸门（服务端自动删除与 SLA、suppression、限流防滥用、隐私政策链接与退订合规） | 外部 M |
+
+### 9.2 P1 — 上线公开测试前强烈建议
+
+| 编号 | 事项（金标影响 / 工作量） | 证据位置与影响 | 最小修复与验收标准 |
+|---|---|---|---|
+| **P1-1** | **`_shell_verb` 选项值泄漏进 `verb`** [影响 content_hash]（S） | `_builder_shell.py:345-349`；5 组命令协调者实测泄漏，`format.md:31` “Never values”硬规则违约，跨 3 种 `pathMode` 存在 | 复用选项感知位置参数提取（`GIT_VALUE_OPTS`/`GH_VALUE_OPTS` 及各多动词工具取值选项表）；7 组命令在 3 种 `pathMode` 下断言 map 全文不含参数值；14 组金标逐条 diff 审查 |
+| **P1-2** | **收紧 `is_fresh`：精确 `mtime_ns`+size + `MAP_BUILD_REVISION`**（S–M；不改 map 公式，老行自动迁移重建一次） | `store.py:659-681` 0.5s 容差与仅 `__version__` 指纹；协调者实测 +0.2s/+0.3s 返回 fresh=True | 索引行增 `sourceMtimeNs`/`sourceSize`/`buildRevision`，严格相等判断，老行缺字段重建一次；测试覆盖 +0.2s 追加重建、同 mtime 变 size 重建、bump revision 重建、完全不变第二次 unchanged |
+| **P1-3** | **span→map 桥错误/请求错误/UNSET 与 outcome、`promptChars` 对齐** [影响非 Claude map 的 content_hash]（M） | `builder.py:824,830-863,895`；协调者实测 Codex 失败 `pytest` 落 `other`、3000 字 prompt 记 2000、Edit 后有总结仍 `incomplete`；Copilot `quotaExceeded` 变 0 错误（PM 实测） | parser 写 `prompt.chars`、`err.class`/`err.exit_code`/`text_chars`（或 bridge 内存分类后丢文本）与 compact 摘要属性；bridge 消费之并修正 outcome 尾部判定；Turn `error.code` 映射为闭集 `errClass`；retry 内存规范化指纹比对（不落 map）消除 `npm run build/lint` 碰撞。验收：12 个 `agentTool` 参数化端到端 bridge 契约测试 + Claude 双路径语义差分测试 + 金标逐项审查 |
+| **P1-4** | **对齐 CLI `import` 与 viewer zod，消除 `totals:{}` 列表隐形**（M；不改 producer 金标） | `cli.py:552-613` 与 `:592-595`、`server.py:620-622`、`sessionLayout.ts:499,592-593`；协调者实测 `t=-50`/`id` 错类型 import rc=0 但 zod 拒开、`totals:{}` 进 index 却不在 `/api/sessions` | 写零依赖纯 Python 结构校验器覆盖 zod 强制类型/非负/有限约束；`totals` 缺失计数键按 `events` 补算而非一律填 0（或至少保证真实 `calls` 等索引口径）；viewer `agentOptions`/`outcomeParts` 用统一事件派生口径。验收：5 个反例 import 全部非零 rc、不写 map/index 且 stderr 指明字段；`totals:{}` 含真实事件的 map import 后在 `/api/sessions` 可见且计数与事件一致；保留随机变异“CLI 收 ⟹ zod 收”跨语言测试 |
+| **P1-5** | **未知遥测与实测 0 分离（`capabilities` + UI 统一 `n/a`）** [若写新 map 字段则影响对应 map content_hash]（M） | `builder.py:830-863` 全 0 llm 事件、`_builder_outputs.py:533` latency 填 0、`SessionList.tsx:282`/`SidePanels.tsx`/`sessionSignals.ts:215` 显示 `$0.00`/`0`/`0.0s` | map 增 additive `session.capabilities`（标明 `tokens/cost/latency/model/compactions` 是否采集）并同步 `format.md`、JSON Schema、zod 与差分用例；viewer 所有卡片/列表统一 helper：未采集显示 `n/a`；Kiro credits 若要展示用独立标签（本轮 README Kiro token 行已纠正）。验收：无 token agent 组件全树文本不出现误导性 `$0.00`/`Tokens 0`/`0.0s` 作为遥测值，Claude/Codex 数值正常 |
+| **P1-6** | **20,000 事件真实性能基线与大 map 主线程/SVG 防护**（M；不改 map） | `perf.test.ts:22,188` 只测 3k/2000ms 且夹具 `op` 非法；`hooks.ts:173-185` 预取 2 邻居；`SessionMapSvg.tsx:388-480` 每 tick 三遍 map 与 `edgePath`；subagent 实测 20k zod parse 0.57–0.64s | 修 `perf.test.ts` 夹具合法 `op` 并加 20k（files≈1.3k）基线（含 zod parse 单列阈值）；大 map 预取降为 0 或空闲时段调度并缩短大 map `gcTime`；静态边几何/非活跃边层 `memo` 与播放 `p` 解耦。验收：vitest 20k 基线过阈值；spy/渲染计数断言播放步进不重算全部边几何；条件允许时在 Chromium E2E 测一次长 map 播放帧时间 |
+| **P1-7** | **URL 深链与 moment 分享、拖入文件刷新确定性**（M；不改 map） | `SessionExplorer.tsx:139-150,509-525`（前 50 条回退 `sessions[0]`、`at` 消费即删）、`fileSource.ts:39`、`App.tsx` | server/数据源支持按精确 session id 拉取（不受当前 50 条页限制），找不到显示明确 Not found 视图而绝不改开别的会话；提供“Copy link to this moment”（写入规范化 `at` 或复制包含 `at` 的 URL）；拖入文件 URL 带 `src=files` 标记，刷新提示重新选择文件。验收：第 75 个会话深链打开目标 id；不存在 id 不显示 `sessions[0]`；复制 moment 链接新开会话 playhead 一致；拖入文件 URL 刷新显示重选提示而非本地别的会话 |
+| **P1-8** | **首跑扫描完成自动刷新/进度可见与无 GUI/SSH 体验**（M；不改 map） | `cli.py:241-280`（serve-first + daemon scan）、`hooks.ts:22-29,72`（无轮询）、`webbrowser.open` 返回值忽略 | 增加只读 `/api/build-status`（扫描状态、found/built/skipped/failed 计数与耗时）并在扫描进行中轮询、结束后失效 sessions/status 查询；viewer 空态显示实时扫描进度与错误提示；`webbrowser.open` 失败或检测 SSH/无显示环境时终端打印 `--no-open` 与 `ssh -L` 提示。验收：空 store + 合成 home 裸 `agentplay view` 在限定时间内浏览器**无需手动 F5**自动出现 map；扫描异常时 UI 显示扫描失败；headless 环境打印可操作转发说明 |
+| **P1-9** | **子代理范围治理（ZCode 孤儿）与 `pathMode`/Cursor home 覆盖边界**（S–M；视方案影响局部 map） | `source.py:971,1161,1220`（Cursor/WB 跳过、ZCode 子 rollout 顶层 `role:null` 进列表）；`discover.py:257-258`（Cursor composer 无视 `AGENTPLAY_CURSOR_HOMES` 固定读默认全局 `state.vscdb`） | MVP 快速方案：把 `sess_subagent_` 的 ZCode rollout 标 `subagent`/`subagent_component` 排除出顶层默认列表（与 Cursor 处理一致）或关联 parent；Cursor 显式设 home/新增明确 `state.vscdb` override 时不无条件追加默认库（或文档明确 cursor composer 独立库环境变量并遵守“override 即不读默认”原则）。验收：合成主 + 子 rollout 目录构建后顶层 viewer 列表只含主会话；隔离测试中设自定义 override 时禁止访问真实默认 `state.vscdb` 只解码自定义库 |
+| **P1-10** | **排障最后一公里（retry/compaction/blindEdits）与键盘焦点、错误详情文案分流**（M；不改 map） | `sessionSignals.ts:316`、`SidePanels.tsx:1282`、`JUMP_TEST` 无 compaction UI 入口、`usePlaybackWindow.ts:125-141`、`HookDetail.tsx:21-27`/`PromptImages.tsx` | retry 详情行加跳原失败按钮（scope 外提供“清除 scope 并跳转”）；把 compaction 跳转接到可点计数/快捷键（如 `C`）；Review 卡的 blind edits 可点开对应 edit 事件列表并 seek；非文本输入焦点时字母快捷键可用（Space 保留按钮激活语义并做焦点管理）；hook/image API 区分 `outside_configured_home`/`transcript_gone`/非本地来源的 code 并渲染三条不同恢复文案。验收：组件测试覆盖“点击 error 行后按 X/R 仍跳转”“点 retry 回原失败 seq”“点 compaction 跳压缩点”“3 种缺失原因文案互不混淆且含恢复动作” |
+| **P1-11** | **CI 矩阵补齐、端到端 parser→map 测试与真实脱敏 fixture**（CI 部分 M；全量 fixture 与语料治理 L；不改产品 map） | `.github/workflows/ci.yml:16-149`（无 macOS、无 3.12–3.14 显式矩阵、Windows 无 viewer build/vitest/node-helpers）；`test_fixtures.py` 6 文件全合成 | 加 `macos-latest` job（至少 pytest，预算允许加 viewer build/typecheck）；Python 测试 matrix 显式跑 `3.11/3.12/3.13/3.14`（固定主 job Python 版本不靠默认解析）；Windows 加 pnpm 10.33.0 安装、`typecheck`、`vitest`、`test:node-helpers` 与 P0-1 真 socket 测试；打包 wheel smoke job（与 P0-2 合并）。正式支持 agent 各补 ≥2 个带版本 manifest 的真实脱敏 fixture 与 `parse→pipeline→schema→zod` 契约测试。验收：CI 新 job 全绿；故意在 macOS 路径或 Windows 分隔符引入小错能被对应 job 捕获；`npm run` 下 pnpm 锁版本。另将 `pyproject.toml` optional dev 补上 `coverage[toml]>=7.18.0`（需在有网环境同步更新 `uv.lock` 或核对 lock 后提交）并让 `Makefile` `pnpm install` 改为 `corepack pnpm install --frozen-lockfile`（S，防 `make setup` 装不出 coverage） |
+| **P1-12** | **materialize 孤儿缓存清理、索引分批保存与字节上限归类统一**（S–M；缓存/索引行为，不改已建 map 哈希） | `_opencode.py:115-157,177-204`（无孤儿删除、全库每轮复制）；`pipeline.py:176,205-233`（materialize 先于 limit、末尾一次 save_index、`OversizedSessionError` 落 failed）；`discover.py:94,368` vs `_base.py:13` | 物化后按源会话集合清理各 home 缓存目录内受管孤儿 `.jsonl`/`.digest`（复用 `_trae.py` 安全模式），OpenCode 加 stamp 快速短路；`build_all` 每 50 个会话批量 `save_index()`；统一字节上限来源，`pipeline` 单独捕获 `OversizedSessionError` 计 `skipped(too_large)` 并按 session_id 记 warning。验收：DB 删除 1 个 session 重跑物化+构建后缓存孤儿文件删除且列表不再出现旧会话；模拟第 60 个会话中断时前 50 个索引行已持久化且含 `sourceMtime/builtWith` 下轮判 fresh；patch 小上限测试超限计入 skipped 而非 failed 且日志含 session id |
+| **P1-13** | **新增 agent 扩展静默断点表驱动与守卫、`tool`/parser 失败诊断透明**（S–M；不改现有 map 行为） | `CONTRIBUTING.md` 漏列 `materialize_all`/`_cache_dirs`；`discover.py:242-263,275-287` 硬编码 `if` 与 `_cache_dirs` 默认 `[]`；`source.py:1469-1493` `_parse_spans` 每次建字典且漏 parser 只 debug 返回 `[]` 显示成 `"no messages"`；现有守卫只校验 `_LS_HOME_SOURCES` 第 0 列 | 把物化 finder/`_cache_dirs` 收敛为一张声明式表；`_PARSER_BY_AGENT` 提为模块级常量；扩展守卫测试断言 `_LS_HOME_SOURCES` `raw_attr` 合法且唯一、`_build_index` AST 引用全部 `_LOCAL_HOME_ATTRS`、缓存行与物化表对齐、所有 fixture 交叉喂 `detect_agent` 返回自身 `AgentType`（防规则顺序截胡）；缺 parser 区分 `no_parser` 标签；非 `-v` 也打印前 3 条 `report.errors` 摘要并给 3 处无日志 `except Exception`（`builder.py:201`、`_builder_rules.py:86,658`）补 `logger.debug` | 注入故意漏 parser/错 `raw_attr`/`detect_agent` 截胡的测试夹具，新守卫全部变红；正常全量测试与 14 组 `content_hash` 金标不变（证明纯接线加固无行为漂移） |
+
+### 9.3 P2 — GA 前或后续迭代（可进 backlog）
+
+| 编号 | 事项（工作量） | 简要方案与验收要点 |
+|---|---|---|
+| **P2-1** | 破 `builder ↔ _builder_claude` 环与 `store` → `builder` 分层反向引用（S–M） | `MapBuilder` 移入 `_builder_engine.py`（`builder` 与 `_builder_claude` 均从它导入，`builder` 保留 re-export 兼容）；`summary`/`content_hash`/`canonical_bytes` 下沉纯文档模块供 `store` 与 `builder` 共用；`account.py` 改用公开 `atomic_write` 别名或 `_util` 原语。验收：AST 断言 0 模块 SCC、14 金标哈希零变化 |
+| **P2-2** | `source.py` walker 表驱动与 `_indexers.py` 拆分（M） | 13 个 indexer 纯移动 + 重复 rglob 循环抽表（保留 Claude/ZCode 特例函数），不动 public 签名。验收：全量 pytest 与 discovery stats 测试通过 |
+| **P2-3** | `sessionMapModel.ts` 按既有段拆分 + Python/TS `recomputeTotals`/`classifyOutcomeEvents` 数值差分库（S–M 起） | 先做 10–20 组 Python 生成期望 totals/outcome 的 JSON 样本让 Vitest 核对（优先于搬文件）；GA 后再按段纯移动拆 `treeLayout`/`lensTotals`/`eventDescribe` 并 re-export。验收：跨语言样本全相等、覆盖率门槛不破 |
+| **P2-4** | HTTP 状态码与错误体严格化（S–M） | 覆写 `send_error` 输出 JSON `{success:false, code:<str>, error:<str>}`；不支持方法返回 405 + `Allow` 头、`POST /api/status` 返回 405；503 体 `code` 改字符串（如 `"overloaded"`）；`If-None-Match` 支持 `*`（并理顺 `no-store`/304 策略）；`/api/map` >20 ids 返回 400 或显式 `truncated` 标记并同步 zod。验收：全 HTTP 方法矩阵测试无 HTML 501 |
+| **P2-5** | `_map_doc_cache` 挂到 `_Server` 实例并在 key 中纳入 store 身份（S） | 消除“靠匿名 Handler 子类隔离缓存”的隐式依赖（协调者采信 subagent 共享父类 dict 时跨 Store 串读复现结果）。验收：强制共享 Handler 类配不同 Store 也不串数据，正常 ETag/304 不变 |
+| **P2-6** | 分页改 keyset 游标并拒绝非整数游标（S–M） | `(startedAt, sessionId)` keyset cursor（处理同 `startedAt` 稳定性）；拒绝 `{"o": true}`/`1.5`。验收：翻页中后台插入新会话，翻完所有页不漏原列表项不重复；非法游标 400 |
+| **P2-7** | 跨源 dev/`?server=` 下粘贴图片 `<img>` 403/CORP 误伤修复（S–M） | `server.py:508-515` 与 `_bytes` CORP：对 `/api/prompt-image` 的 `Sec-Fetch-Dest: image` 跨源请求结合允许 `Referer` origin（或精确 CORS + `<img crossorigin>`）放行配置过的 dev/允许 origin，非授权来源仍 403。验收：模拟 `<img>` 头矩阵 + 一次真实 Chromium dev-origin E2E |
+| **P2-8** | 前端 `fetch` 超时保护与 zod 数值 `.finite()`、Python 序列化 `allow_nan=False`（S） | `httpSource` 用 `AbortSignal.any([options.signal, AbortSignal.timeout(...)])`（区分用户切换 AbortError 不触发重试）；`schema.ts` 数值加 `.finite()`；`store._canonical`/`builder`/`server` `json.dumps` 显式 `allow_nan=False`。验收：`1e400` 输入 zod 拒绝，挂起 mock 请求按时超时且可切 session |
+| **P2-9** | JSON Schema `skippedLines` 补 `minimum: 0`、补 3 个开放枚举差分用例（S） | 消掉唯一反向差异 `skippedLines_negative`（移入正常 parity 组，同步改 2 个差分测试期望）；补 `cat`/`source`/`cause` 带 `note` 的 divergence case；zod `t` 缺失默认 0 行为继续文档化（本轮 `format.md` 已写）。验收：差分测试双侧全绿 |
+| **P2-10** | import 内存放大与构建重复读文件/缓存效率优化（M） | `MAX_IMPORT_DOC_BYTES` 从 256 MiB 下调到与 viewer 相近的 64–96 MiB（或流式预校验）；`_claude_role` 复用主读取已见记录不再整文件重读、`local_titles` 合并一次流式读取（目标冷构建每 JSONL `open` 4 → ≤2）；`RepoResolver` 在 `build_all` 级共享；`get_spans_by_session` 改有界 LRU。验收：审计 `open` 次数测试与 200 会话计时对比 |
+| **P2-11** | 索引锁内开销与多进程旧写保护（M） | 去掉冷加载第二次全表 `deepcopy`；`taskTitles` 设条数/字符预算并文档注明；`Store.put` 前若盘上 row 源 mtime 更新则跳过旧 map 覆盖；跨进程 materialize 文件锁单飞。验收：5,000 行冷加载/保存耗时下降基准、乱序并发测试旧行不覆盖新行 |
+| **P2-12** | 元数据版本、缓存/脱敏分享便利 CLI（S–M） | `viewer/package.json` private `version` 与 Python 对齐（或写明私有版本策略）；提供 `agentplay cache status/clear --agent`（只清 `cache/` 不动 maps/index/account）；`export` 增加 `--strip-remote` 与 `--path-mode`（在临时内存生成脱敏副本，不改本地 store；若加 `--path-mode` 优先级高可升 P1 与分享流一起）及非 GitHub scp remote 前缀清洗或说明。验收：对应 pytest/vitest 覆盖 |
+
+---
+
+## 10. 外部事项清单（与代码改造分开；全部标注线上核实状态）
+
+> 本节事项需要在 GitHub、PyPI、DNS/官网、Apple/Microsoft 开发者后台、Google Apps Script/邮件发送系统或法务层面处理。本次审查**遵守禁网纪律，未访问任何外部 URL**，因此所有线上状态均标 **[待外部验证]**；仅本地文件可以直接证实的内容标 [已核实代码/文档]。
+
+### 10.1 代码签名与公证（用户点名单独补列的事项）
+
+- **当前发布形态**：纯 Python wheel（`pyproject.toml` hatchling 构建，`dependencies = []`，无 C 扩展），通过 `uvx agentplay` / `pipx run agentplay` / `pip install agentplay` 分发；入口脚本由安装器在本地生成。**这种纯 Python wheel 公测不需要 Windows Authenticode 代码签名，也不需要 Apple notarization（公证）或 stapling**——不要把桌面安装包的流程提前背到 Python 包上。
+- **什么时候升级为必做**：如果未来另外分发 PyInstaller/自研打包的 Windows `.exe`/`.msi` 或 macOS `.app`/DMG 桌面壳，或提供浏览器插件/原生 CLI 二进制，则 Windows 代码签名证书（OV/EV）与 macOS Developer ID 签名 + Apple 公证必须纳入发布流水线 **[待外部验证：当前 canonical 是否另有原生安装包下载入口]**。
+- **Python 包对应的供应链签名（替代 OS 代码签名）**：PyPI 生态应使用 **Trusted Publishing（GitHub OIDC，免长期上传 token）+ PEP 740 attestations / Sigstore provenance**，并确认 PyPI 项目开启强制 2FA **[待外部验证]**。
+
+### 10.2 发布、包管理与仓库外部事项
+
+| 外部事项 | 本地可见事实依据与 [待外部验证] 核查点 | 公测前是否必需 |
+|---|---|---|
+| **PyPI 包名 `agentplay` 归属、发布权限与 attestations** | `pyproject.toml:6,30` 包名 `agentplay`、项目 URL 指向 `Entelligence-AI/agentplay`，README 置顶 `uvx agentplay` 安装命令。**[待外部验证]**：(a) PyPI `agentplay` 项目是否确属 Entelligence 控制（若被他人抢注，用户照 README 运行会安装第三方代码，属最高优先供应链阻断）；(b) PyPI Trusted Publisher 绑定的 repo、workflow 文件名（`release.yml`）、environment（`pypi`）是否与真实 workflow 完全一致；(c) `id-token: write`/`attestations: write` 权限与 PyPI provenance 展示；(d) 已发布版本 wheel 内是否实际含 `viewer/index.html`（可在有网机器 `pip download` 后 `unzip -l` 检查） | **绝对必需**（先于对外公布 `uvx agentplay` 安装方式） |
+| **canonical 仓库的 `release.yml` 与预发布演练** | 本地 `git remote -v` 实为 `https://github.com/Aber2210/agentplay-audit.git`（审查镜像），`.github/workflows/` 只有 `ci.yml` [已核实]；`docs/RELEASING.md:3-7` 已注明 `release.yml` 位于 canonical 仓库，但 `:12-15` 仍写推 tag 即自动走全套流程。**[待外部验证]** canonical 是否真有 `release.yml`、是否先 `build:bundled` 再构建 sdist/wheel、是否从 sdist 二次构建 wheel 并验证 wheel 含 viewer、tag 版本与 `pyproject.toml`/`__init__.py` 是否强一致校验、是否也调用了带 `context_gate --final` 的 CI 导致 tag 发布被台账卡红 | **必需**：在 canonical 用一个预发布 tag（如 `v0.3.0b1`）演练发布，并在干净机器 `uvx --from <预发布源>` 实跑验证 |
+| **GitHub 仓库公开性、保护与分支检查** | 本地 `LICENSE`/`NOTICE`/`THIRD_PARTY_NOTICES.md`/`CODE_OF_CONDUCT.md` 与 `python/` 副本齐全且 `test_license_copies.py` 通过 [已核实]。**[待外部验证]** canonical `Entelligence-AI/agentplay` 是否 public、GitHub License 识别为 Apache-2.0、Issues 是否开启（`pyproject` 链接依赖它）、`v*` tag 保护（防未授权 tag 触发发布）、默认分支保护 required checks 是否包含/同步新增 CI matrix job（改 job 名不更新 ruleset 会导致合并门禁失效或永久 pending） | **必需** |
+| **GitHub Actions runner 配额与计费** | 新增 `macos-latest` 与多 Python matrix 的本地配置建议。**[待外部验证]** 上游账号套餐对 macOS runner 的分钟倍率/并发额度（公开开源仓库 hosted runner 通常免费，私有或镜像仓库可能有配额与 10x 计费） | 加 CI 前核对一次即可 |
+| **安全扫描与 Action 供应链固定** | 本地 `.github/` 下只有 `workflows/ci.yml`，无 `dependabot.yml`、无 Renovate、无 dependency-review/CodeQL [已核实]；`ci.yml` 使用 `actions/checkout@v4`、`astral-sh/setup-uv@v5` 等浮动 tag（顶层 `permissions: contents: read` 是缓解因素）[已核实]。**[待外部验证/外部后台]** 开启 GitHub Dependabot alerts 与 security updates（或加 `.github/dependabot.yml` 覆盖 pip/uv、npm 与 github-actions 三个生态），将第三方 Action 固定到完整 commit SHA（注释标版本） | 公测前建议开启（S–M） |
+
+### 10.3 邮箱订阅、隐私合规与域名/安全渠道外部事项
+
+| 外部事项 | 本地可见事实依据与 [待外部验证] 核查点 | 公测前是否必需 |
+|---|---|---|
+| **邮件订阅/退订服务端逻辑、滥用防护与隐私政策（GDPR / CAN-SPAM）** | `account.py:43-46` 硬编码 Apps Script URL 且默认开启订阅卡；`docs/signup-endpoint.md:28-42,77-78` 示例 `doPost` 对 `signup` 和 `disconnect` 都只是 `sheet.appendRow`，靠人工看到行后删数据（无自动删除、无处理 SLA、无持久 suppression 防误重新发信）；脚本无身份验证/共享密钥/限流/double opt-in，源码公开后任何人可批量提交他人邮箱或伪造退订行（虽已有邮箱格式正则与防 CSV 公式注入）；`AccountGate.tsx` 无隐私政策链接；全仓库无 unsubscribe/GDPR/CAN-SPAM 文案 [已核实代码/文档]。**[待外部验证]**：线上实际部署的 Apps Script 版本是否比文档新（若线上已自动删除，也必须把文档同步成真实脚本）；是否已有隐私政策 URL | **若公测默认开启订阅卡：公测前外部阻断**（服务端真正自动处理退订与 SLA、suppression、限流/防冒充与必要验证、UI 可访问隐私政策链接、营销邮件含一键退订 `List-Unsubscribe` 与实体地址并符合 CAN-SPAM 10 个工作日/法规时限）。**若公测默认关闭订阅卡：可与本地回放解耦，在启用订阅前完成** |
+| **发信域名 SPF / DKIM / DMARC 与邮件模板** | 客户端只把邮箱写入表格，不直接发邮件；真正发信方在 Entelligence 后端。**[待外部验证]** 实际发信域名的 SPF/DKIM/DMARC、退订页 HTTPS 可达性、退订后全局 suppression 同步 | 默认开启订阅且实际发营销邮件前必需 |
+| **官网/Entelligence 落地页、HTTPS 证书与 CTA 一致性** | `entelligence.ts:16-35` 外链只有 `https://entelligence.ai/research/self-improving-coding-agents` 与统一首页 `https://entelligence.ai/?src=...`，且 `:31-33` 注释明确“还没有 waitlist，所有 CTA 落同一个地方”。**[待外部验证]** 两个 URL 当前 HTTP 200、证书链与 HSTS 正常、research 页存在、带 `src/from` 参数落地后能看到与 CTA 文案相符的内容（现在 `Connect your PRs`/`Fix now` 文案暗示配置 PR，实际落通用首页）；确认官网隐私政策页面 URL 供订阅卡链接 | **公测前必需做链接与文案一致性核对**（人工或有网 link check，S；文案改对齐是本地代码小改） |
+| **安全响应渠道（`SECURITY.md`）有效性** | `SECURITY.md:11-19` 主渠道为 GitHub Private Vulnerability Reporting（PVR），备用邮箱 `info@entelligence.ai`（`check_clean` 官方白名单内的项目公开邮箱），承诺 3 个工作日确认、30 天目标修复 [已核实，不是假占位域名]。**[待外部验证]**：(a) canonical 公开仓库 Settings 里 **Private vulnerability reporting 已开启**并试走一次报告流程；(b) `info@entelligence.ai` 能收外部邮件且有安全工单路由和值守满足 3 工作日 SLA。长期建议增设限制知悉范围的 `security` 专用邮箱别名（写成 `security` 别名 + 域名说明即可），避免 PoC 细节进通用市场/客服共享信箱 | **公测前必需确认可用**（纯外部开关与邮箱核查，本地代码无需改） |
+| **静态托管 CSP / 安全头与浏览器 Private Network Access（PNA）** | `agentplay view` 提供动态脚本 hash 强 CSP（含 `connect-src 'self'`）；但静态托管 `viewer/dist` 的 `index.html` 无 `<meta>` CSP，仓库也没有 `_headers`/静态托管安全头配置 [已核实]。`connect-src 'self'` 会拦截在 `agentplay view` 页面上使用 `?server=http://localhost:<另一端口>`（viewer README 已如实说明跨端口受限）。**[待外部验证]** 若提供公开在线静态 viewer（如 GitHub Pages）供用户 `?server=http://127.0.0.1:<port>` 连本机：Chrome 公网 HTTPS → loopback HTTP 会触发 Private Network Access 预检，当前 `do_OPTIONS` 不发 `Access-Control-Allow-Private-Network: true`，需专项在浏览器里实测并决定是否支持该部署模式（不支持则在在线 viewer 文档明示只能拖入文件或静态部署同源反代） | 公测若提供在线 viewer 演示则必需核查；纯本地 `agentplay view` 不受 PNA 影响（同源） |
+
+---
+
+## 11. 不应推倒重做的优势资产
+
+三方审查和协调者复核在“保留清单”上高度一致，后续上线前整改应**只做局部收敛、不破坏这些资产**：
+
+1. **零运行时 Python 依赖与单一网络面**：stdlib-only 让 `uvx`/`pipx` 冷启动快、安装成功率高；`urllib.request` 单文件约束有测试守护。
+2. **map 脱敏骨架与双语言契约体系**：`agentplay/v1` 只增不改演进、双 schema id、`_clean_event_for_map` 统一收口、JSON Schema 与 zod `.passthrough()` 及 195 例跨语言差分框架，是难得的基础治理资产（修桥接时用 additive 可选字段，不需要搞 `v2`）。
+3. **Claude Code 直读 builder 与 `MapBuilder` 公共内核**：不要为了消灭目录环或统一形式而强改高保真路径；只需抽 `MapBuilder` 到无环引擎模块（P2）和给 span 桥补元数据。
+4. **Store 持久化原语**：原子 `os.replace` 写 map、独立 `index.lock` 锁文件（避免 replace 丢锁）、锁内字段级三方合并与 `_scan_only` 行壳补缺、Windows `FILE_SHARE_DELETE` 读、损坏索引备份重建与空 maps 防误清（`ReindexRefused`）、import 内容 hash 冲突保护与 `imported` 防 `--rebuild` 覆盖、`Store.get` 三重归属/路径校验。
+5. **本地 HTTP server 的应用层安全模型**：Host/Origin/`Sec-Fetch-Site` 多重校验、精确 loopback 白名单、`CORP`/`nosniff`/强 CSP hash、连接数信号量上限与慢 body 超时、`claude_roots()` 转录读取白名单。
+6. **DB 物化只读与原子写纪律**：复制 DB+WAL 后 `mode=ro` 保留未 checkpoint 数据、`mkstemp` 唯一临时文件、`0600`/`0700` 私有权限、mtime pin 防 look-back 抖动、SQL 全参数化。
+7. **Viewer 纯 `core` 层、`SessionMapSource` 数据源接口与高效派生模型**：无 React/DOM 纯净边界、`deriveScopeDoc`/lens 的 `srcSeq` 保留与单遍聚合、缓存索引查表、TanStack Query `AbortSignal` 全链路传递、文件拖入本地解析的 64MB/96MB 流式上限。实测 3k→20k 核心模型线性扩展，只需处理主线程 parse/预取/SVG DOM 层，不换状态管理框架。
+8. **测试基建与隔离**：`conftest.py` autouse 隔离 HOME/AGENTPLAY_HOME 与 `AGENTPLAY_NO_NETWORK=1`、14 组 `content_hash` 金标（保护重构与规则变更可审查）、viewer 高覆盖率门槛与真实 Chromium `smoke.mjs` 字节同步 preflight。
+
+---
+
+## 12. 下一轮修复建议批次顺序（供进入整改阶段直接采用）
+
+按“依赖最少、先堵泄露与启动阻断、再修数据可信度、后做体验与平台扩容”的顺序，建议拆为四个独立可回滚批次（每个批次都走红绿测试、14 组 `content_hash` 金标逐条审查、全量 pytest + coverage ≥77%、Vitest 覆盖率门槛、真实 Chromium E2E、`check_clean.py --strict` 与台账 checkpoint）：
+
+- **批次 1（快赢阻断与隐私，约 S–M）**：
+  - `P1-1` `_shell_verb` 跳过取值选项参数（S，先补红测再修，逐条审金标中 `verb` 合理变化的样本）；
+  - `P0-1` Windows socket 独占绑定与真 socket 端口回退测试（M，不涉 map 哈希）；
+  - `P1` `build --json` 在 `failed > 0` 时非零退出并写 README 退出码表（S，不涉 map 哈希）。
+- **批次 2（发布与契约底座，约 M）**：
+  - `P0-2` 打包入口先 `build:bundled` + 打包前硬检查 + sdist 布局清理与 `test_context_gate.py` 守卫 + CI wheel 隔离安装 HTTP 200 smoke（M）；
+  - `P1-2` `is_fresh` 精确 `mtime_ns`/size + `MAP_BUILD_REVISION`（S–M，不涉 map 内容公式）；
+  - `P1-4` 纯 Python import 校验对齐 zod + `totals` 按事件补全消除 `/api/sessions` 隐形与 UI 局部口径不一（M）；
+  - 顺手做 P2 低风险的 `.finite()`/`allow_nan=False`、`_map_doc_cache` 挂 `_Server` 实例、405 JSON 统一（S 级加固）。
+- **批次 3（跨 agent 数据可信度与 MVP 收敛，约 M–L，需产品确认 D-019 分档）**：
+  - `P1-3` span→map 桥 `errClass`/`exitCode`/UNSET/Turn error/`promptChars`/`textChars`/outcome 收敛与双路径语义差分（M，金标审查重点批次）；
+  - `P1-5` `session.capabilities` 与 viewer 未知维度 `n/a` 统一（additive schema 同步，M）；
+  - `P0-3` Trae 默认范围收敛为 opt-in plan-only preview + MVP 三档文档/UI 徽章落地（S–M）；
+  - `P1-9` ZCode 子 rollout 顶层孤儿治理与 Cursor override 一致性（S–M）。
+- **批次 4（核心流程体验与平台门禁，约 M–L）**：
+  - `P1-8` 扫描进度/完成自动刷新与 headless/SSH 指引（M）；
+  - `P1-7` URL 深链精确取数、moment Copy link、拖入文件刷新确定性（M）；
+  - `P1-10` retry/compaction/blindEdits 跳转与键盘焦点、hook/image 原因码文案分流（M）；
+  - `P1-6` 20k 性能基线与预取/SVG memo（M）；
+  - `P1-11`/`P1-12`/`P1-13` CI 矩阵（macOS/Python 3.11–3.14/Windows viewer）、真实脱敏 fixture 与端到端契约测试、缓存孤儿清理/分批 `save_index`/字节上限统一、扩展守卫与诊断摘要（M–L，与 CI 外部配额核对同步）。
+- **公测放行前最后一步**：完成第 10 节外部事项中适用的硬闸门（PyPI 归属与 trusted publishing 预发布演练、canonical `release.yml` 与仓库保护/PVR 开启、订阅外部项若默认开启则合规达标、外链落地核对），并在干净机器对预发布包做一次 Windows/macOS/Linux 真实安装冒烟。
+
+---
+
+## 附录：协调者独立复核脚本结果摘要（9/9 复现确认）
+
+协调者脚本独立编写并在隔离 HOME/TEMP（仓库内 `.remediation-work`）下运行，未读取真实用户数据，本地 server 测试后全部关闭：
+
+| 复核编号 | 复核对象 | 协调者独立实测值 |
+|---|---|---|
+| 1 | `_shell_verb` 泄漏 | `git -C customersecret log` → `"git customersecret"`；`kubectl -n prod-database get pods` → `"kubectl prod-database"`；`npm --prefix mysecretpkg install` → `"npm mysecretpkg"`；`gh -R secretrepo pr list` → `"gh secretrepo"`；`docker --context prodctx ps` → `"docker prodctx"`；对照 `git log --oneline` → `"git log"` |
+| 2 & 9 | `Store.is_fresh` 判据 | 源码 `abs(built_mtime - source_mtime) > 0.5`；`+0.2s` → `True`、`+0.3s` → `True`、`+0.6s` → `False`、`wrong_version` → `False`（直接调用 `is_fresh`） |
+| 3 | Windows `serve()` 端口重绑 | `s1_port = 56696`，第二次 `serve(56696)` 的 `s2_port = 56696`，`same_port_rebound = true`，`s2_err = None`，`allow_reuse_address = True`（测后 `server_close`） |
+| 4 | Codex parser → span map 桥 | 事件序列 `[user, llm, exec(err=True, errClass=None, exitCode=None), edit]`；`errorsByClass={"other":1}`；`outcome="incomplete"`（尽管 turn 尾部有 assistant 文本总结）；`prompt_chars_sum=2000` 对原 prompt `3000` |
+| 5 | CLI import vs viewer zod | 注入 `files[0].id="notint"` 和 `t=-50`：CLI 子进程 `import` `rc=0`、stdout `Imported 1 map(s).`、落盘 doc 非空；viewer `sessionMapSchema.safeParse` 返回 `ok:false`（报上述两个字段类型/非负错误） |
+| 6 | `build --json` 失败退出码 | patch `pipeline.build_all` 返回 `BuildReport(built=2, failed=1)` 时，`cli.main(["build", "--json", "--agents", "codex"])` 返回码为 **0** |
+| 7 | `totals:{}` import 后列表可见性 | `import` `rc=0`，索引行存在且 `calls=0`；`GET /api/sessions` HTTP 200 但 `in_sessions_response = false`（被 `_rows()` 的 `calls` 过滤排除） |
+| 8 | 打包与 sdist 静态事实 | `python/src/agentplay/viewer` git 跟踪文件数为 **0**；`test_context_gate.py:11-16` 顶层无 `is_file()` 保护执行 `spec.loader.exec_module(gate)`；venv 内 `hatchling` 未安装（故未本机执行 wheel 构建） |

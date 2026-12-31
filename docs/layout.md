@@ -16,19 +16,22 @@ for the session-map contract see [format.md](format.md).
 ├── CONTRIBUTING.md                 # ground rules, setup, adding an agent, changing the format
 ├── LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
 ├── Makefile                        # setup / test / check / viewer / run / clean
-├── AGENTS.md                       # mandatory infinite-context gate rules (see docs/context/STRATEGY.md)
+├── AGENTS.md                       # agent session-continuity ledger rules (human contributor code rules: CONTRIBUTING.md)
 ├── README.md                       # overview, install, privacy, CLI, configuration, development
 ├── SECURITY.md
 ├── install.md                      # step-by-step setup instructions written for a coding agent
 ├── docs/
 │   ├── format.md                   # agentplay/v1 spec and redaction contract
 │   ├── layout.md                   # this file
+│   ├── architecture-and-beta-review.md  # feature-map, architecture health & pre-beta gap assessment
+│   ├── reviews/                    # archived independent review reports + index
 │   ├── RELEASING.md
 │   ├── signup-endpoint.md          # the optional email signup endpoint
 │   ├── context/                    # durable context ledger: STRATEGY.md, LEDGER.json/.md
 │   └── images/                     # explorer-light.png, explorer-dark.png
 ├── schema/
-│   └── agentplay-v1.schema.json    # JSON Schema for a map document
+│   ├── agentplay-v1.schema.json    # JSON Schema for a map document
+│   └── differential-cases.json     # cross-language JSON Schema vs zod differential cases
 ├── scripts/
 │   ├── benchmark.py                # synthetic 600-turn parse benchmark (--check gate)
 │   ├── check_clean.py              # hygiene guard: private refs, credentials, personal paths
@@ -85,13 +88,13 @@ never uploads session data, and the only network call is the optional signup in
 | `prompt_images.py` | Reads pasted prompt images on demand from Claude Code transcripts; never persisted. |
 | `_util.py` | Small shared helpers. |
 | `materialize/__init__.py` | Public facade for DB-backed agent decoders. |
-| `materialize/_common.py` | Cache root, monotonic timestamps, permissioned writes, digest and warning de-duplication. |
+| `materialize/_common.py` | Cache root, source-pinned cache mtimes, permissioned atomic temp writes (`mkstemp` + `os.replace`), digest and warning de-duplication. |
 | `materialize/_opencode.py` | OpenCode (`opencode.db`) to per-session NDJSON cache. |
 | `materialize/_cursor_store.py` | Cursor CLI/agent `store.db` to per-session NDJSON cache. |
 | `materialize/_cursor_composer.py` | Cursor IDE composer `state.vscdb` to per-chat NDJSON cache. |
 | `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
 | `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
-| `_core/` | Pure compute: `pricing.py` (model rate card and model-key normalization). |
+| `_core/` | Pure compute: `pricing.py` (model rate card and model-key normalization) plus the `ingestion/` tree below. |
 | `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
 | `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | `_base.py`: session byte cap and `OversizedSessionError`; `_jsonl_utils.py`: shared JSONL decode, record anchoring, timestamp/count cleaning and turn grouping helpers. |
 | `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py`, `_head_scan.py` | Local filesystem walkers for the agent transcript directories; `_head_scan.py` owns per-agent head metadata extraction and `_local_support.py` owns index/manifest bookkeeping. |
@@ -102,7 +105,7 @@ never uploads session data, and the only network call is the optional signup in
 | Path | Covers |
 |---|---|
 | `tests/core/` | Per-agent parser tests and pure-model regressions (tool taxonomy, discovery stats, cursor usage, PR creation, skill call attributes, robustness). |
-| `tests/fixtures/<agent>/` | Small transcript fixtures for antigravity, qoder, trae, workbuddy, zcode and zed. |
+| `tests/fixtures/<agent>/` | Small **synthesized** transcript fixtures for antigravity, qoder, trae, workbuddy, zcode and zed (fabricated text; other agents use inline synthetic fixtures). |
 | `tests/test_builder*.py` | Builder redaction, shape, stage-2 behaviour and PR outcomes. |
 | `tests/test_local_tool.py`, `test_cli_output.py`, `test_launch_regressions.py` | CLI, pipeline, server and store end to end. |
 | `tests/test_store_processes.py` | Cross-process concurrent saves. |
@@ -161,8 +164,9 @@ Useful flags: `--since 30d`, `--agents claude-code,codex`, `--rebuild`,
 
 ```bash
 make setup        # python/.venv + viewer/node_modules
-make test         # pytest + vitest
-make check        # ruff, tsc, tests, strict hygiene guard
+make test         # pytest + vitest + E2E helper node tests
+make lint test    # code-only lint, typecheck and tests
+make check        # lint + tests + strict hygiene guard + final context-ledger gate
 make viewer       # build viewer/dist (with licenses) and sync cross-platform to python/src/agentplay/viewer
 make run          # run the CLI from the checkout
 make clean        # remove venv, node_modules, build outputs and test caches
@@ -212,6 +216,8 @@ page. Use the dev server or serve the built `viewer/dist/` over HTTP
 | `viewer/coverage/`, `python/.coverage`, `.pytest_cache/`, `.ruff_cache/`, `__pycache__/` | Test and lint caches (safe to delete). |
 | `python/dist/`, `*.egg-info/` | Packaging output. |
 | `.workbuddy/` | Local workspace notes; not part of the project. |
+| `.remediation-work/` | Local scratch scripts, repro logs and temporary test/stress directories (gitignored). Safe to clean once needed reports are archived into tracked `docs/`; never recurse into directory junctions when deleting. |
+| `.audit/`, `_tpir/` | Local phase review ledgers and evidence (gitignored, not task state; see `docs/reviews/` for archived review summaries). Warning: `_tpir/round-01/work/` may contain Windows Junctions to `node_modules` — do not run recursive deletion or unguarded recursive scans through them. |
 
 ## Where to look next
 
@@ -219,3 +225,4 @@ page. Use the dev server or serve the built `viewer/dist/` over HTTP
 - Contributing and adding an agent: [CONTRIBUTING.md](../CONTRIBUTING.md).
 - Viewer development and embedding: [viewer/README.md](../viewer/README.md).
 - Releases: [RELEASING.md](RELEASING.md); signup endpoint: [signup-endpoint.md](signup-endpoint.md).
+- Feature-map fidelity, architecture health and launch-readiness review: [architecture-and-beta-review.md](architecture-and-beta-review.md).

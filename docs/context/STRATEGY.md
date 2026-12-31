@@ -14,7 +14,7 @@
 | `docs/context/LEDGER.json` | 唯一机器事实来源；人工/agent 只改 JSON，随后立即 `checkpoint` |
 | `docs/context/LEDGER.md` | 由 `scripts/context_gate.py` 渲染；`check` 强制校验与 JSON 同步，禁手改 |
 | `scripts/context_gate.py` | 门禁脚本：`init` / `check [--final]` / `checkpoint` |
-| `.remediation-work/` | 本机临时脚本、复现证据 JSON、压测日志（gitignored，位于仓库内，兼容开启的沙箱） |
+| `.remediation-work/` | 本机临时脚本、复现证据 JSON、压测日志（gitignored，位于仓库内，兼容开启的沙箱）。属临时目录：正式报告应先归档进 tracked `docs/reviews/` 或评估文档，清理时严禁穿透 Junction |
 | `.audit/`、`_tpir/` | 审查证据目录（gitignored，不是任务状态来源） |
 
 ## 3. 状态模型与字段要求
@@ -26,7 +26,7 @@
 - 顶层 `next_action`：只要存在非终态任务，就必须非空，`checkpoint --next-action` 在每次节点显式刷新。
 - `decisions`：追加式记录（`id/at/decision/rationale`），不删旧决策，改主意时新增决策说明取代关系。
 - `verification`：追加每次关键命令验证结果（`at/command/result`）。
-- `risks`：记录风险、缓解与状态（`open`/`closed`）。
+- `risks`：记录风险、缓解与状态（台账实际使用 `open`/`mitigated`/`closed`；外部环境无法本机闭环的风险保持 `mitigated` 并写明边界）。
 
 ## 4. 节点与压缩协议（强制）
 
@@ -64,5 +64,5 @@
 - 外部 `PreToolUse` hook 偶发 3s 超时：并行工具调用控制在 2–3 个以内；单发重试即可；不要并发 5 个以上 hook 互相争抢。
 - 不要在 Bash 双引号 `python -c "..."` 字符串里写反引号（会被 shell 当命令替换）；复杂脚本一律先用 Write 写成 `.py` 文件再执行。
 - Windows 中文环境下子进程捕获输出显式 `encoding="utf-8"`（不要裸 `text=True` 默认 GBK）；脚本打印特殊符号前 `sys.stdout.reconfigure(encoding="utf-8", errors="replace")`（`python -I` 会忽略 `PYTHONIOENCODING`）。
-- 自定义脚本放 `.remediation-work/` 并用 `python -I` 运行；清理目录 junction（如 node_modules 链接）只能用 `os.rmdir`/`fs.unlink` 删链接本身，禁止递归删除穿透链接目标。
+- 自定义脚本放 `.remediation-work/` 并用 `python -I` 运行；清理目录 junction（如 node_modules 链接）只能用 `os.rmdir`/`fs.unlink` 删链接本身，禁止递归删除穿透链接目标。禁止对 `_tpir/round-01/work`（含指向 `node_modules` 的 Windows Junction）做无保护的 `rglob`/递归体积统计（会导致遍历不收敛）；体积统计应跳过 `FILE_ATTRIBUTE_REPARSE` 且默认不逐文件遍历 `.venv`/`node_modules`。后台命令被 `TaskStop` 后，外层 shell 死了不代表子进程 python 已退出，须用 `Win32_Process.CommandLine` 精确匹配脚本名核查并结束残留孤儿进程。
 - 每完成一个可验证批次且测试全绿可做本地 git commit（便于按 commit 回滚与做 delta 对账），但不 `git push`（除非用户明确要求）。

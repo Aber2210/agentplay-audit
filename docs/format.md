@@ -22,6 +22,7 @@ One map is one JSON object. Its machine-readable definition is [`schema/agentpla
 - [Outcomes](#outcomes)
 - [Content hash](#content-hash)
 - [Writing a producer](#writing-a-producer)
+- [Reader leniency in the reference viewer](#reader-leniency-in-the-reference-viewer)
 
 ## Redaction contract
 
@@ -231,3 +232,16 @@ To make your agent's sessions work with the viewer:
 2. Validate your maps against the JSON Schema.
 3. Keep to the redaction contract. If your agent's own logs contain text, drop it at the producer. Readers assume maps are safe to show.
 4. Open a map by dragging the file onto the viewer, or add it to your local store with `agentplay import map.json.gz` so it shows in your session list. For a new agent, the better path is a parser in this repo; see [CONTRIBUTING.md](../CONTRIBUTING.md#adding-an-agent).
+
+Note that `agentplay import` is a separate local command from schema validation: it applies lightweight built-in shape checks (the Python runtime has zero dependencies and does not run `jsonschema`) and fills missing numeric `totals` counters with `0`. Its checks are currently narrower than the viewer's schema parser for some nested field types and negative `t`, and `totals` counters filled with `0` hide a session from the viewer's session list (which lists sessions with non-zero `calls`). Producers should compute `totals` consistently from `events` and validate against the JSON Schema before shipping maps to others.
+
+## Reader leniency in the reference viewer
+
+The normative rules above apply to producers. The bundled viewer's zod parser (`viewer/src/core/schema.ts`) is deliberately more forgiving in a few places so forward-compatible maps still open. Knowing where it is lenient helps producers avoid silent data distortion:
+
+- **Unknown keys are kept, not stripped:** map objects in zod use `.passthrough()`, so unknown fields survive parsing and in-browser scope/lens derivation. Entry code removes any external `srcSeq` key because that name is reserved for the viewer's internal sequence mapping.
+- **Some enums are closed in JSON Schema but open strings in zod:** `session.pathMode`, `agents[].kind`, `tasks[].source`, `events[].cat`, the `source` of `error` events and the `cause` of `delay` events accept future string values in zod so newer maps still open in an older viewer. Conversely, unknown `op` values on `files[]` or `targets[]` are normalised to `undefined` by `.catch(undefined)` (coverage counts use `touch`, so they are unaffected; the original unknown `op` string is not recovered inside the parsed object).
+- **Missing `events[].t` defaults to `0` in zod:** the specification requires `t`, but the viewer's schema fills a missing `t` with `0` instead of failing. That does not change event-derived error counts, but it can place undated events at the session start and break monotonic ordering. Always write `t`.
+- **A malformed `tasks` block is dropped as a whole:** if any `task` has a non-integer, missing or `null` `n` (or another schema-violating field), the `tasks` array becomes `undefined` — **including otherwise valid tasks and their names** in the same array. The viewer then falls back to one task per user turn (`source: "turns"`, labels like `Prompt n`), as specified in [`tasks`](#tasks). Core event-derived `totals` and `outcome` calculations do not depend on `tasks`.
+- **`session.skippedLines` non-negative check asymmetry:** zod requires `skippedLines` to be a non-negative integer when present, whereas the current `schema/agentplay-v1.schema.json` does not yet declare `minimum: 0` for it. A negative `skippedLines` passes JSON Schema but causes viewer zod to reject the whole map (reported as an unsupported/invalid map error). Never emit negative `skippedLines`.
+- **Finite numbers are a producer responsibility:** JSON Schema numeric fields and Python `import` (`allow_nan=False`) reject non-finite values, but JSON `1e400` parses to `Infinity` in JavaScript and plain `z.number()` accepts it. Producers must only emit finite numbers within sensible ranges.

@@ -1,8 +1,9 @@
 # agentplay viewer
 
-The Session Explorer as a standalone single-page app: a radial map of every
-file, tool, MCP server, subagent, model and output a coding-agent session
-touched, a replayable timeline, and the details panels beside them. It reads
+The Session Explorer as a standalone single-page app: a radial map of the
+files, MCP servers and tools, skills, subagents, web hosts, error classes,
+models and outputs a coding-agent session touched (other tool calls appear
+on the timeline and event details), a replayable timeline, and the details panels beside them. It reads
 `agentplay/v1` map documents (the older `entelligence.session-map/v1` name
 is the same shape and is accepted too).
 
@@ -10,8 +11,9 @@ is the same shape and is accepted too).
 ![Session Explorer, dark](../docs/images/explorer-dark.png)
 
 Vite + React 19 + TypeScript + Tailwind 3. Data through TanStack Query, URL
-state (selected session, scope, tabs, timeline chips) through nuqs, so every
-view is a shareable link.
+state (selected session, scope, tabs, timeline chips and axis) through nuqs,
+so those view settings are shareable links (playback position after a deep
+link and in-memory dropped files are not fully persisted in URLs yet).
 
 ## Develop
 
@@ -79,8 +81,21 @@ All answers are camelCase JSON, validated by the zod schemas in
   `{success, sessions: [row], nextCursor, hasMore}`
 - `GET /api/map?session_id=A&session_id=B` -> `{success, expiresIn, maps:
   [{sessionId, url, schemaVersion, contentHash, bytesGz} | {sessionId, status:
-  "not_found"}]}`
-- `GET <url>` -> the map document (plain or gzipped JSON)
+  "not_found"}]}` (up to 20 `session_id` values per request; extras are currently
+  silently ignored, `bytesGz` is currently `null` and `url` points to `/api/map-doc`)
+- `GET <url>` (`/api/map-doc?id=...`) -> plain JSON map document
+  (`Content-Type: application/json; charset=utf-8`), with `ETag` (matching
+  `If-None-Match` returns 304 with an empty body), `Cache-Control: no-store` and
+  `Cross-Origin-Resource-Policy: same-origin`. The local server merges task
+  labels from its local index into this response for local loopback viewers
+  only; the stored map and `agentplay export` never contain them.
+
+Two additional local-only endpoints serve Claude Code transcript extras on
+demand (never from imported maps, and only for transcripts under configured
+Claude homes for a loopback client passing the Host/Origin/Fetch-Site gates):
+`/api/prompt-images` and `/api/prompt-image`, and `/api/hook-detail`.
+`/api/account` (`GET` state, `POST` signup/disconnect with JSON content type
+and allowed Origin) manages the optional email signup.
 
 ## Embedding
 

@@ -16,9 +16,9 @@ agentplay is maintained by Entelligence on a product roadmap. Parsers for new ag
 ## Setup
 
 ```bash
-make setup        # python/.venv (pytest, ruff, jsonschema) + viewer/node_modules
-make test         # everything
-make check        # lint + typecheck + tests + hygiene guard (CI adds coverage gates, a benchmark and the E2E smoke)
+make setup        # python/.venv (pytest, ruff, jsonschema) + viewer/node_modules (uses bare pnpm; corepack pnpm recommended)
+make lint test    # code-only checks: ruff + tsc + pytest/vitest + E2E helper tests
+make check        # lint + tests + strict hygiene guard + final context-ledger gate (CI adds coverage gates, a benchmark and E2E)
 ```
 
 **On Windows**, `make` works under Git Bash or MSYS2, or in WSL. Without `make`, follow the PowerShell steps under "Windows" in the [README](README.md#install). To run the Python tests directly:
@@ -27,6 +27,11 @@ make check        # lint + typecheck + tests + hygiene guard (CI adds coverage g
 cd python
 .venv\Scripts\python -m pytest -q
 ```
+
+Notes on `make setup` and `make check`:
+
+- `make setup` runs `pip install -e "python[dev]"`. `coverage` is declared in `[dependency-groups].dev` (PEP 735, installed by `uv sync`), not in the `python[dev]` extra, so after `make setup` install it explicitly into the venv (`python -m pip install coverage`) or use `cd python && uv sync --frozen --extra dev` before running coverage commands. `make setup` runs `pnpm install` without `--frozen-lockfile` and via bare `pnpm`; prefer `corepack pnpm install --frozen-lockfile` in `viewer/` when your global `pnpm` is not the pinned version (`10.33.0`).
+- `make check` (and `.github/workflows/ci.yml`) also runs `python scripts/context_gate.py check --repo . --final`. That final check passes only when every task in `docs/context/LEDGER.json` is `done` or `deferred`; during an active maintainer/agent batch it intentionally fails. For external code-only PRs use `make lint test` plus `python3 scripts/check_clean.py --strict` (and `python3 scripts/context_gate.py check --repo .` for non-final ledger consistency if the ledger is untouched). `docs/context/` and `AGENTS.md` are maintainer/agent session-continuity files — do not edit them in an unrelated code PR.
 
 Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md). For the full tracked directory tree, per-module responsibilities and every command, see [docs/layout.md](docs/layout.md).
 
@@ -40,17 +45,17 @@ A parser turns one agent's transcript into the shared span shape: a root Session
 
 1. **Get real transcripts.** Use two or three real sessions from the agent, and include one with a failed tool call if you can. Strip any personal content before committing them as fixtures. Keep them small.
 2. **Write the parser** as `python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/<agent>.py`, exposing `parse_<agent>(data, trace_id, user_id=None, project_name=None) -> (TraceData, list[SpanData])`. [`codex.py`](python/src/agentplay/_core/ingestion/coding_agent/_sources/local/parsers/codex.py) is a good one to copy. Map the agent's tool names onto the canonical taxonomy in [`tool_taxonomy.py`](python/src/agentplay/_core/ingestion/coding_agent/tool_taxonomy.py) so that reads, edits and shell calls are classified correctly.
-3. **Register it:**
-   - add a value to `AgentType` and a sniffing rule to `detect_agent` in `parsers/base.py`;
-   - export it from `parsers/__init__.py`;
-   - add an indexer for the agent's home layout in `_sources/local/source.py`.
-4. **If the agent stores sessions in a database** rather than files, add a decoder module to the [`materialize/`](python/src/agentplay/materialize) package (one module per agent, following [`_opencode.py`](python/src/agentplay/materialize/_opencode.py)) and re-export its `find_*_candidates` finder from `__init__.py`. It must write one NDJSON transcript per session into the cache. Copy a live WAL-mode database together with its `-wal`/`-shm` files to a temporary directory and open the copy with `mode=ro` **without** `immutable=1` (`_opencode.py` does this so uncheckpointed WAL rows are not missed); static snapshots may be opened `mode=ro`.
+3. **Register it in the parser/index layer:**
+   - add a value to `AgentType` and a sniffing rule to `detect_agent` in `parsers/base.py` — **order matters**: earlier broad rules can claim your format and return an existing `AgentType`, which the indexer then silently drops as `different_agent`;
+   - import and export it in `parsers/__init__.py` (`__all__`) and import it at the top of `source.py`;
+   - add the home attribute to `_LOCAL_HOME_ATTRS` and the explicit `*_homes` parameter to `LocalSource.__init__` in `source.py` (in addition to the walker below).
+4. **If the agent stores sessions in a database** rather than files, add a decoder module to the [`materialize/`](python/src/agentplay/materialize) package (one module per agent, following [`_opencode.py`](python/src/agentplay/materialize/_opencode.py)) and re-export its `find_*_candidates` finder from `__init__.py`. It must write one NDJSON transcript per session into the cache. Copy a live WAL-mode database together with its `-wal`/`-shm` files to a temporary directory and open the copy with `mode=ro` **without** `immutable=1` (`_opencode.py` does this so uncheckpointed WAL rows are not missed); static snapshots may be opened `mode=ro`. Also add an `AgentKind` value in `materialize/_common.py`, and wire the finder and cache directory into **`discover.materialize_all` and `discover._cache_dirs`** in `discover.py` (these are still explicit `if` ladders today, not covered by the home table — forgetting them silently produces zero sessions with no error). Where practical, clean stale per-session NDJSON files for sessions deleted from the source DB (only Trae currently prunes orphans; leaving them makes deleted sessions keep reappearing).
 5. **Tell discovery where it lives.** Home lists are table-driven so a new agent cannot be silently omitted from one parallel list:
    - add the `<field>` list field to `Homes` and its default / `AGENTPLAY_<AGENT>_HOMES` override in `Homes.default()` in [`discover.py`](python/src/agentplay/discover.py), and add `("<field>", "<agent-label>")` to `_AGENT_HOME_FIELDS` (this single table drives `AGENTS` and `Homes.present()`);
    - add the `<ls_kwarg>` `*_homes` keyword parameter to `LocalSource.__init__` and its name to `_LOCAL_HOME_ATTRS` in `source.py` (optional params are assigned in one loop; keep the explicit signature for keyword compatibility), and add a row to `_LS_HOME_SOURCES` in `discover.py` describing whether `local_source()` feeds it raw `Homes` dirs, decoded cache dirs, or both;
    - add an index walker call and parser entry for the new home in `LocalSource._build_index()` and `LocalSource._parse_spans()` (`source.py`), and update the agent tables in the README;
-   - `test_agent_home_tables_cover_all_homes_fields_and_local_source_params` asserts set equality between `Homes` fields, `_AGENT_HOME_FIELDS`, `LocalSource` `*_homes` signature params and `_LS_HOME_SOURCES`, so any missed registration fails immediately (count-agnostic set-equality guard).
-6. **Test it.** Add parser tests in `python/tests/core/`. Also add one test that builds a map from your fixture and asserts that no text from it appears in the map (see `test_builder_never_leaks_free_text`).
+   - `test_agent_home_tables_cover_all_homes_fields_and_local_source_params` asserts set equality between `Homes` fields, `_AGENT_HOME_FIELDS`, `LocalSource` `*_homes` signature params and the **first column** of `_LS_HOME_SOURCES`. It does **not** check whether `_LS_HOME_SOURCES`'s `raw_attr` points to the right `Homes` field, whether `_build_index()` actually walks each home attribute, whether `_parse_spans()` maps the `AgentType` to a parser, or whether `detect_agent` routes fixtures to it: omitting those currently fails **silently** (zero sessions, or `no_spans` reported as `"no messages"` in the CLI).
+6. **Test it end to end, not only at the parser.** Add parser tests in `python/tests/core/` **and** an integration test that runs `detect_agent` on your fixture (expecting your own `AgentType`) and builds through `LocalSource` / `pipeline.build_all` into a map validated by `schema/agentplay-v1.schema.json`. Assert on map-level `totals.errors`, `errClass`, `outcome` and event kinds (unit tests on span attributes alone can pass while the span-to-map bridge drops errors or outcomes — see [docs/architecture-and-beta-review.md](docs/architecture-and-beta-review.md)). Also add one test that asserts no transcript free text appears in the map (see `test_builder_never_leaks_free_text`). Keep golden `content_hash` changes reviewable: run `tests/test_map_contenthash_baseline.py` and inspect which goldens moved and why.
 
 ## Changing the format
 
@@ -63,7 +68,7 @@ A parser turns one agent's transcript into the shared span shape: a root Session
 ## Pull requests
 
 - Keep each PR to one change, and include tests.
-- Run `make check` before pushing.
+- Run `make lint test` and `python3 scripts/check_clean.py --strict` before pushing (or `make check` if the context ledger is all `done`/`deferred` so the final ledger gate passes).
 - For UI changes, attach before and after screenshots in light and dark (`pnpm screenshots` in `viewer/`).
 - By contributing, you agree that your contribution is licensed under the Apache License 2.0.
 

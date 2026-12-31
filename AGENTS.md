@@ -2,6 +2,8 @@
 
 本仓库用磁盘保存可恢复的长期工作上下文。对话只是可随时丢弃的缓存；任何关键判断、证据、决策、风险与下一步，只有写入磁盘台账并通过门禁后才算成立。
 
+> **适用范围**：本文件约束在本仓库中执行任务的 AI agent 会话与维护者上下文延续工作流。人类贡献者的代码提交规范见 `CONTRIBUTING.md`：外部贡献者做纯代码验证可运行 `make lint test` 与 `python3 scripts/check_clean.py --strict`，非任务本身需要时不应在代码 PR 中改动 `docs/context/`。`make check` 与 CI 目前仍按第 5 条执行最终台账门禁（在任务未全部 `done`/`deferred` 时按设计返回非零）。
+
 ## 权威文件
 
 - 策略：`docs/context/STRATEGY.md`

@@ -1,6 +1,6 @@
 # agentplay
 
-**See what your coding agent actually did. Replay every session as a map and a timeline: what it read, what it edited, what failed, and what it shipped. Local, open source, works across Claude Code, Codex, Cursor, Copilot, OpenCode, Kiro, Antigravity, Zed, WorkBuddy, ZCode, Trae and Qoder.**
+**See what your coding agent actually did. Replay sessions as a map and a timeline: what it read, what it edited, what failed, and what it shipped. Local, open source, with deep replay for Claude Code and main-session replay for Codex, Cursor, Copilot, OpenCode, Kiro, Antigravity, Zed, WorkBuddy, ZCode, Trae and Qoder (depth varies by agent — see [Supported agents](#supported-agents)).**
 
 ```bash
 uvx agentplay
@@ -77,12 +77,10 @@ The default session folders (`C:\Users\<you>\.claude`, `.codex`, and so on) are 
 git clone https://github.com/Entelligence-AI/agentplay
 cd agentplay
 uv venv python\.venv
-uv pip install --python python\.venv\Scripts\python.exe -e "python[dev]" jsonschema
+uv pip install --python python\.venv\Scripts\python.exe -e "python[dev]" jsonschema coverage
 cd viewer
 corepack pnpm install --frozen-lockfile
-corepack pnpm run build
-Remove-Item -Recurse -Force ..\python\src\agentplay\viewer -ErrorAction SilentlyContinue
-Copy-Item -Recurse dist ..\python\src\agentplay\viewer
+corepack pnpm run build:bundled
 cd ..\python
 .venv\Scripts\agentplay view
 ```
@@ -105,20 +103,24 @@ Built 412 new, 0 unchanged, 0 skipped in 9.4s. Nothing left this machine.
 Viewer → http://127.0.0.1:7317/   (Ctrl+C to stop)
 ```
 
-<sub>Illustrative counts. Builds are incremental, so later runs only rebuild sessions whose transcript changed.</sub>
+<sub>Illustrative counts. Builds are incremental, so later runs only rebuild sessions whose transcript changed (within freshness checks).</sub>
+
+The default `agentplay` (`view`) command actually starts the server and opens the viewer **first**, then runs the build in a background thread; when it finishes, the terminal prints `Scan done: ... Reload to see them.` and the browser currently needs a manual refresh. To open the viewer with maps already built (the order shown above), run `agentplay build` first and then `agentplay view --no-build`. On Windows, if port 7317 is already in use, port fallback currently has a known issue — start with `agentplay --port 0` (or `agentplay view --port 0`) to get an OS-assigned free port and use the URL printed on stdout.
 
 In the viewer:
 
-- **The map** is a radial tree of everything the session touched: repos, directories and files (seen, read or edited), shell verbs, MCP servers and tools, skills, subagents, web hosts, error classes, models, and the outputs it produced (commits, PRs, tickets).
-- **The timeline** plays the session back at 1x, 4x or 16x. Scrub it, or switch between step axis and wall-clock time. Its lanes show prompts, errors, delays, outputs, edits, exploration, MCP, skills, tools, model, cost, tokens, subagents and context size, with compactions marked.
-- **Keyboard:** Space plays and pauses. Arrow keys step, Shift steps by 10. `E`, `X`, `D`, `O` and `R` jump to the next edit, error, delay, output or retry.
+- **The map** is a radial tree of what the session touched: repos, directories and files (seen, read or edited), MCP servers and their tools, skills, subagents (Claude Code), web hosts, error sources and error classes, models, and the outputs it produced (commits, PRs, tickets). Shell commands and other tool calls appear on the timeline and in event details rather than as separate radial nodes.
+- **The timeline** plays the session back at 1x, 4x or 16x. Scrub it, or switch between step axis and wall-clock time. It has Tasks, Events, Main agent, plus toggleable Context and Subagents lanes. Category chips (prompts, errors, delays, outputs, edits, exploration, MCP, skills, tools, model, cost, tokens) highlight matching points on the Events bar. Compaction markers are drawn on the Context lane (turn on the Context toggle to see them).
+- **Keyboard:** Space plays and pauses. Arrow keys step, Shift steps by 10. `E`, `X`, `D`, `O` and `R` jump to the next edit, error, delay, output or retry. Shortcuts are ignored while a button or link has focus, so click a neutral spot in the player after clicking a row or chip.
 - **Scopes:** pick a task, a model, or a single subagent ("agent lens"). The whole explorer re-scopes to it.
 - **Tasks:** a session is split into tasks, usually one per prompt you gave it, each labelled with the start of that prompt. Labels live only in your local index, are added when the viewer loads a session, and are never written into a map (see [Privacy](#privacy)).
-- **Errors:** the Errors tab lists every error in the session, grouped by class and ranked by the longest run of the same failing command. Click a row to seek the replay to it. The error, PR and subagent badges on the session header narrow the timeline the same way.
+- **Errors:** the Errors tab lists every error in the session, grouped by class and ranked by the longest run of the same failing group. Click a row to seek the replay to it. Error, PR and compaction badges also appear on session rows in the sidebar list; the session header itself shows the agent badge, outcome pill, PR links menu and scope filters.
 
-Every view is a URL, so a link to a moment in a session reopens it for anyone who runs the viewer on the same data.
+Scopes, filters, timeline axis and panels are stored in the URL, so a link to that view can be reopened by someone running the viewer on the same data. Playback position is not kept in the URL after a deep link is applied, and links to sessions beyond the first loaded page (50 rows) or to dropped files are not yet reliable (see [Known limitations](#known-limitations)).
 
 ## Supported agents
+
+The IDs accepted by `--agents` (comma-separated) are `claude-code`, `codex`, `cursor`, `copilot`, `copilot-vscode`, `opencode`, `kiro`, `antigravity`, `zed`, `workbuddy`, `zcode`, `trae` and `qoder`, in the row order below.
 
 | Agent | Reads from (defaults) | Subagent lanes | Tokens | Notes |
 |---|---|---|---|---|
@@ -128,17 +130,19 @@ Every view is a URL, so a link to a moment in a session reopens it for anyone wh
 | **GitHub Copilot CLI** | `~/.copilot/session-state/**` | main lane only | per turn | |
 | **GitHub Copilot in VS Code** | VS Code `User/workspaceStorage/*/chatSessions` | main lane only | per turn, where recorded | Code, Code Insiders, VSCodium |
 | **OpenCode** | `~/.local/share/opencode/opencode.db` | main lane only | per turn | SQLite, decoded locally |
-| **Kiro** | `~/.kiro/sessions/*/*` | main lane only | per turn, where recorded | Sub-executions merged into the session |
+| **Kiro** | `~/.kiro/sessions/*/*` | main lane only (sub-executions merged) | not recorded (credits recorded internally, not shown in maps) | Sub-executions merged into the session; models are often absent |
 | **Antigravity** (Google) | `~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl` | main lane only | not recorded | `transcript_full.jsonl` preferred when present (untruncated); editor, `agy` CLI and IDE roots all scanned |
 | **Zed** (Agent Panel) | Zed data dir `conversations/*.json` + `threads/*.json` | main lane only | not recorded | One JSON document per conversation, read in place |
 | **WorkBuddy** | `~/.workbuddy/projects/**/*.jsonl` (also `~/.workbuddy-ai`) | main lane only | not recorded | OpenAI-Responses-style records |
-| **ZCode** | `~/.zcode/cli/rollout/model-io-*.jsonl` (+ its `slim/` mirrors) | main lane only | per request | `request.messages` is a tail window, so turns split on `turnId`; a `slim/` copy is used only when its full rollout has been pruned |
-| **Trae** | Trae `User/workspaceStorage/*/state.vscdb` (`memento/icube-ai-agent-storage`) | main lane only | not recorded | Decoded locally; the SQLCipher `ModularData/ai-agent/database.db` is not readable offline |
-| **Qoder** (CLI + IDE) | `~/.qoder/projects/**/*.jsonl` + IDE `SharedClientCache/cli/projects/*.jsonl` | main lane only | not recorded | `-session.json` sidecars give title/cwd; flat IDE layout supported |
+| **ZCode** | `~/.zcode/cli/rollout/model-io-*.jsonl` (+ its `slim/` mirrors) | main lane only | per request | `request.messages` is a tail window, so turns split on `turnId`; a `slim/` copy is used only when its full rollout has been pruned. Subagent rollout files (`sess_subagent_...`) can currently appear as separate top-level sessions |
+| **Trae** | Trae `User/workspaceStorage/*/state.vscdb` (`memento/icube-ai-agent-storage`) | main lane only | not recorded | Decoded locally; the SQLCipher `ModularData/ai-agent/database.db` is not readable offline. Readable memento data holds plan items only, which are currently mapped as done-looking calls — treat Trae maps as unverified plan previews, not execution history |
+| **Qoder** (CLI + IDE) | `~/.qoder/projects/**/*.jsonl` + IDE `SharedClientCache/cli/projects/*.jsonl` | main lane only | not recorded | `-session.json` sidecars help identify sessions and provide cwd (their `title` is not used for the session title yet); flat IDE layout supported |
 
-"Main lane only" means the session's own tool calls are all there, but subagent work is not split out into separate lanes on the map.
+Only Claude Code currently gets full-fidelity replay. Codex provides main-lane replay with per-turn tokens. For the remaining parsers, expect **experimental / varying fidelity** until cross-agent map projection catches up (error classes, request-level failures and `outcome` labels are less reliable outside Claude Code today; see [Known limitations](#known-limitations)).
 
-Run `agentplay agents` to see which of these were found on your machine. Every location can be overridden (see [Configuration](#configuration)). A parser for another agent is the most useful contribution you can make; see [CONTRIBUTING.md](CONTRIBUTING.md).
+"Main lane only" means subagent work is not shown in separate lanes on the map — what happens to subagent records differs by agent: Claude Code reads child transcripts into subagent lanes; Kiro merges sub-executions into the main turn; Cursor and WorkBuddy skip `subagents/` transcript files and Copilot CLI does not emit `subagent.*` events (child tool calls are omitted rather than folded into main); ZCode subagent rollout files can appear as separate top-level sessions.
+
+Run `agentplay agents` to see which folders exist on your machine (a filled dot means the folder exists, not that it contains mappable sessions). Most locations can be overridden (see [Configuration](#configuration)); note that Cursor IDE composer decoding currently still reads the default global IDE `state.vscdb` in addition to `AGENTPLAY_CURSOR_HOMES`. A parser for another agent is the most useful contribution you can make; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Privacy
 
@@ -156,7 +160,7 @@ agentplay was designed so that you can show a map to someone else without worryi
 - subagent prompts or descriptions. Only their type and model are recorded;
 - user message text. Only its length and counts of images and links are recorded.
 
-**A map does contain:** repo names and remotes, repo-relative file paths, tool, MCP server and skill names, model names, token counts, timings, error classes, and exit codes. Paths outside any repo collapse to coarse buckets such as `/tmp (scratch)`, `~/Downloads` or `outside-repo`.
+**A map does contain:** repo names and remotes, repo-relative file paths (per path mode), tool, MCP server and skill names, subagent types, model names, web host names (which can include internal domains), hook names, PR and ticket numbers and URLs, commit identifiers, token counts, timings, error classes, and exit codes. Paths outside any repo collapse to coarse buckets such as `/tmp (scratch)`, `~/Downloads` or `outside-repo`. Review these before sharing a map publicly.
 
 **Path modes** control how file paths are stored. Pass them with `--path-mode` on `build` or `view`:
 
@@ -166,13 +170,24 @@ agentplay was designed so that you can show a map to someone else without worryi
 | `dirs_only` | `src/billing/•a1b2c3` |
 | `hashed` | every segment HMAC-SHA256'd with the key in `AGENTPLAY_HMAC_KEY` (falls back to `dirs_only` without one) |
 
-Repo names and remotes are kept in every path mode, so a reader can tell which project a map is about. Remove the `repos[].remote` field before sharing if that is sensitive.
+Repo names and remotes are kept in every path mode, so a reader can tell which project a map is about. Remotes normally come out as `org/repo` without credentials, but SCP-style SSH remotes on non-GitHub/GitLab/Bitbucket hosts can retain a `git`-user-at-host prefix (exposing an internal hostname). `dirs_only` uses a 6-hex-character unsalted hash of each path: common filenames in known directories can be guessed by hashing candidates (see [docs/format.md](docs/format.md#redaction-contract)).
 
 **Local-only extras.** The session list shows a title for each session: Claude Code's own title, or else the first 90 characters of your first prompt. Task labels in the viewer are the start of each prompt. Both live only in `~/.agentplay/index.json`, are never written into a map, and are only served to a viewer on the same machine; turn them off with `--no-titles`, which also clears what is already stored for the sessions that run sees. The flag is per run, not a saved preference, so a later build without it puts them back — that build re-reads those session files to recover the titles, which is why it takes longer than an ordinary incremental run. The session list is a replay list, so it hides sessions with no tool calls; `agentplay list` still lists them. Images you pasted into Claude Code prompts are read from the original transcript on demand by the local server, for a viewer on this machine only, and are never stored in a map, the index or an export. The same goes for the message and command of a failed hook: the map keeps which hook failed and what it ran after, and the viewer reads the text from the transcript only on this machine. Because that path comes from the local index, the server only reads transcripts under a Claude Code home (`~/.claude`, or the directories in `AGENTPLAY_CLAUDE_HOMES`); if Claude Code lives elsewhere, declare it there, or those images and hook details answer 404.
 
 **Decoded caches.** For agents that keep sessions in a database (OpenCode, Cursor, Kiro, Trae) the decoder writes one NDJSON transcript per session under `~/.agentplay/cache/`. Those files contain the session text as the database holds it — the same content as the agent's own store, in the same place on this machine, written 0600 inside a 0700 directory. They exist so a second run does not decode the database again; delete `~/.agentplay/cache/` to remove them, and the next run recreates them.
 
-**Sharing.** `agentplay export <session>` writes a single map file and tells you which repo names and how many paths it contains. For anything you post publicly, rebuild with `--path-mode dirs_only`.
+**Sharing.** `agentplay export <session>` writes the stored map file as-is and tells you which repo names and how many paths it contains. A map never carries session titles, task prompt labels, pasted images or hook message text: a recipient sees generic session titles and `Prompt n` labels, and the local extras panels explain that original details stay on the recording machine.
+
+`export` itself has no `--path-mode` flag, and running `build --path-mode dirs_only` rewrites maps in your main local store too. To make a redacted copy **without** changing your own viewer's filenames, build into a separate temporary store and export from it:
+
+```bash
+# macOS / Linux (on PowerShell set $env:AGENTPLAY_HOME and $env:AGENTPLAY_HMAC_KEY first)
+export AGENTPLAY_HMAC_KEY="choose-a-private-key"   # needed so hashed mode does not fall back to dirs_only
+AGENTPLAY_HOME=/tmp/agentplay-share agentplay build --path-mode hashed
+AGENTPLAY_HOME=/tmp/agentplay-share agentplay export <session-id> -o share.json.gz
+```
+
+For public posts prefer `hashed` with a private key over `dirs_only` (guessable filenames), and still review the repo names, remotes, PR URLs and web hosts listed above. Known producer caveat before sharing: with certain leading value flags (such as `kubectl -n <namespace>` or `git -C <dir>` with a plain single-word value), the command's `verb` field can include that flag value despite `pathMode`; inspect `events[].verb` if command metadata must not leave the machine.
 
 The full contract, and the tests that enforce it, are described in [docs/format.md](docs/format.md#redaction-contract).
 
@@ -191,7 +206,7 @@ agentplay reindex     rebuild the index from maps/ (use when list looks wrong)
 | Flag | On | Meaning |
 |---|---|---|
 | `--since 30d` | build, view | only sessions changed in the window (`12h`, `2w`, `2026-09-01`) |
-| `--agents claude-code,codex` | build, view | limit to these agents |
+| `--agents claude-code,codex` | build, view | limit to these agents (all 13 IDs are listed under [Supported agents](#supported-agents)) |
 | `--rebuild` | build, view | rebuild even unchanged sessions |
 | `--path-mode dirs_only` | build, view | see [Privacy](#privacy) |
 | `--limit N` | build, view, list | newest N sessions |
@@ -199,8 +214,8 @@ agentplay reindex     rebuild the index from maps/ (use when list looks wrong)
 | `--title "from a teammate"` | import | label an imported session in `list` |
 | `--force` | import, reindex | `import`: replace a session that already exists (different content, or a map with no index row); `reindex`: rebuild even when `maps/` is empty and the index is not |
 | `-o`, `--output PATH` | export | write the exported map to a specific path (`.json` or `.json.gz`; default `<session-id>.json.gz`) |
-| `--port 7317`, `--no-open`, `--no-build` | view | server options (default port `7317`) |
-| `--json` | build, list | machine-readable output |
+| `--port 7317`, `--no-open`, `--no-build` | view | server options (default port `7317`; `--port 0` binds an OS-assigned free port and prints the actual URL) |
+| `--json` | build, list | machine-readable JSON on stdout (progress/logs go to stderr). `build --json` currently exits `0` even when `failed > 0`, so scripts must check the JSON `failed` field; `list --json` dumps full local index rows including `taskTitles` (prompt snippets) and `sourcePath`, so do not forward it to public logs |
 | `-v`, `--verbose` | top-level or any subcommand | debug logging on stderr and failed-session details in `build` |
 | `--version` | top-level | print the `agentplay` version and exit |
 
@@ -223,14 +238,22 @@ An import never replaces an existing session silently. If the file carries a
 came from another machine may be the only copy. Delete the map file or re-import
 it if you really want it replaced.
 
+Known import caveats (tracked for fix): the CLI's shape checks are currently looser than
+the viewer's schema parser, so a hand-edited file with wrong nested field types or a
+negative event `t` can import with exit 0 and then be rejected by the viewer. Also, a
+map with `totals: {}` gets zero-filled index counters on import: `agentplay list` shows
+it, but the viewer's session list (which lists sessions with non-zero tool `calls`)
+hides it. Producers should fill `totals` consistently with `events`.
+
 ### When `list` looks wrong
 
-`reindex` rebuilds `index.json` from what is actually in `maps/`. It is the escape
-hatch for a store whose index has been edited or half-written: the repair paths that
-run on every command are deliberately cheap, so a few shapes of damage (a row whose
-key points at another session's file, with the counts balanced) can leave a session
-invisible. A rebuild takes the files as the truth, so any row without a map file is
-dropped.
+`reindex` rebuilds `index.json` from what is actually in `maps/`. Lazy index loading
+already drops malformed rows and rows whose explicit `sessionId` disagrees with their
+key, and `get` refuses a map whose own `session.id` does not match the requested id.
+`reindex` is still the escape hatch for rows pointing at missing map files, orphaned
+map files not recovered by the cheap startup scan, or stale hand-edited metadata. A
+rebuild takes the files as the truth, so any row without a map file is dropped (and
+malformed maps missing `totals` are skipped by the rebuild scan).
 
 ## The session map format
 
@@ -326,10 +349,13 @@ Requirements: Python 3.11+, and Node 22+ with pnpm for the viewer.
 ```bash
 make setup      # python/.venv with dev deps, viewer/node_modules
 make test       # python tests (pytest) + viewer tests (vitest)
-make check      # ruff, tsc, tests, hygiene guard, and the final context-ledger gate (when all ledger tasks are done)
+make lint test  # code-only checks: ruff + tsc + pytest/vitest + E2E helper tests
+make check      # lint + tests + hygiene guard, and the final context-ledger gate (context_gate.py check --final, passes when all ledger tasks are done/deferred)
 make viewer     # build viewer/dist and copy it to python/src/agentplay/viewer
 make run        # run the CLI from the checkout
 ```
+
+`make setup` uses `pip install -e "python[dev]"`, which installs `pytest`, `ruff` and `jsonschema` but **not** `coverage` (that is declared in the PEP 735 dependency group installed by `uv sync`). To run coverage after `make setup`, install it into the venv (`python -m pip install coverage`) or use `uv sync --frozen --extra dev` in `python/` as below. `make setup` also runs bare `pnpm install`, so make sure your `pnpm` on PATH matches `package.json` (`10.33.0`), or run `corepack pnpm install --frozen-lockfile` in `viewer/` yourself.
 
 For the viewer's dev server, run `AGENTPLAY_DEV_ORIGINS=http://localhost:5173 agentplay view --no-open` in one terminal and `AGENTPLAY_SERVER=http://127.0.0.1:7317 pnpm dev` in `viewer/` in another. The local server only takes posts (the signup card) from its own origin, so the dev server's origin has to be listed.
 
@@ -341,7 +367,7 @@ Test suites and gates:
 - **E2E helper unit tests**: `cd viewer && pnpm run test:node-helpers` runs Node's built-in `node --test` suites for smoke visibility/process-lifecycle helpers and the cross-platform bundle sync script.
 - **Browser smoke**: `cd viewer && pnpm run e2e:full` is the single cross-platform command (Windows/macOS/Linux) that builds `dist`, syncs it into `python/src/agentplay/viewer` via `scripts/sync-bundled-viewer.mjs` and runs headless Chromium smoke (server, static hosting and cross-origin `?server=` modes; needs `python/.venv`). If you already built with `make viewer` or `pnpm run build:bundled`, `pnpm e2e` reruns just the smoke — its preflight byte-compares the bundled copy against `viewer/dist` and refuses to run a stale bundle, and assertions check genuine visibility (never blurred `aria-hidden` preview text) plus `panel=review` and the active Review tab.
 
-CI runs ruff, both coverage gates, the benchmark, the viewer typecheck/build, the E2E smoke and the hygiene guard on Ubuntu, plus ruff and pytest on Windows.
+CI runs ruff, both coverage gates, the benchmark, the viewer typecheck/coverage/node-helper tests, `build:bundled` (with bundle diff check), the E2E smoke, the hygiene guard and the context-ledger gate on Ubuntu; Windows CI runs ruff and pytest (plus the hygiene and ledger guards, not viewer tests or E2E), and a separate Ubuntu job runs pytest on Python 3.11. There is currently no macOS CI job and no explicit Python 3.12/3.13/3.14 CI matrix.
 
 ## Contributing
 
@@ -358,9 +384,15 @@ Contributions are very welcome. The most valuable ones are:
 - **Cursor sessions have no token or cost figures.** Cursor does not write billed usage to disk, and agentplay will not call Cursor's API to fetch it.
 - **Whole-file writes and "created vs modified".** A map is built after the session, so the builder cannot always tell whether a `Write` created a file or overwrote one. The map records such a write as an edit only when the session had already seen the file.
 - **Costs are estimates** from public list prices in `_core/pricing.py`. Plan, enterprise and batch pricing are not modelled.
-- **Large sessions** are capped at 20,000 events per map (flagged `truncated`). Transcripts over 512 MB are skipped.
+- **Large sessions** are capped at 20,000 events per map (flagged `truncated`). The build pipeline skips sources (main plus Claude subagent files, or materialized text) over 512 MiB and counts them as `too large` in the skip summary without logging which session they were (a lower-level parser API cap of 1 GiB also exists). If a session already had a map and later grows past 512 MiB, its older map stays on disk and in the viewer without a stale marker.
+- **Non-Claude map fidelity is uneven.** Outside Claude Code, events come through the shared span bridge, which today omits `errClass`/`exitCode` on failed tool events (so errors mostly fall into `other`), treats no-result (`UNSET`) tool calls as non-errors, drops Turn-level request error details (for example a quota error can produce `errors: 0`), measures prompt `chars` after the parser's 2,000-character span truncation, emits no `compaction` events, and can label sessions that ended with a normal assistant reply as `incomplete` because no `textChars` is passed. Retry grouping uses a coarse two-word `verb` (for example `npm run build` and `npm run lint` both give `npm run`), which can link different commands as retries. Tracked in [docs/architecture-and-beta-review.md](docs/architecture-and-beta-review.md).
+- **Unrecorded metrics render as zero in some places.** For agents without token/cost/latency data (Cursor, Kiro, Trae and others), totals and some events default to `0`, and several cards/list rows render `$0.00`, `0` tokens or `0.0s` latency rather than `n/a`.
+- **Shared copies omit local-only context.** Session titles, task labels, pasted images and hook text never travel in a map. After `import` or drag-and-drop, the recipient sees `<Agent> session in <repo>` titles and `Prompt n` labels without an inline explanation of why; `import --title` sets only the session title. Some viewer spots also read zero-filled `totals` inconsistently for minimal `totals: {}` files.
+- **Links and dropped files are not fully persistent.** Deep links to a session id beyond the first 50 loaded sessions can open the newest session instead; applying an `at` link consumes and clears the parameter. Dropped files live only in tab memory — refreshing a dropped-file URL can fall back to showing your local store's newest session. Hook/image 404 messages also use the same "stays on the machine that recorded it" wording even when the file is on this machine but outside `AGENTPLAY_CLAUDE_HOMES`.
 - **Titles are local index data, not map data.** If `index.json` is damaged and the store rebuilds it from `maps/`, every session's title comes back empty (the map never carried it). The sessions themselves are intact; `agentplay build` re-derives titles it can still find in a transcript.
-- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows as well. Building, the viewer, `list`, `export` and `import` have been run end to end from a source install on Windows 11 with Python 3.12 (see the Windows notes under [Install](#install)). Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, are exercised less.
+- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows as well. Windows port-conflict handling has a known bug (`SO_REUSEADDR` lets two instances bind the same port, or a non-reuse listener causes `WinError 10013` without fallback) — use `--port 0` when the default port may be busy. Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, and macOS (which currently has no CI job), are exercised less. Over SSH/headless sessions `127.0.0.1` URLs are not reachable from your laptop without port forwarding (`ssh -L <port>:127.0.0.1:<port> user@host`, plus `--no-open`).
+
+For the full code-verified assessment of architecture health, cross-agent fidelity, MVP tiering, pre-beta gaps and external release items, see [docs/architecture-and-beta-review.md](docs/architecture-and-beta-review.md) and the archived sub-reviews in [docs/reviews/](docs/reviews/README.md).
 
 [Entelligence](https://entelligence.ai), which maintains agentplay, offers a hosted team edition. It adds review comments traced back to the session edit that caused them, cross-engineer views, team-level recommendations, and measured adoption. The open-source tool does not depend on it and will not be degraded to sell it.
 

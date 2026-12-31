@@ -6,7 +6,7 @@ I want you to set up agentplay on this machine and open it with my sessions mapp
 
 OBJECTIVE: the agentplay viewer is running locally and shows the coding-agent sessions on this machine.
 
-DONE WHEN: `/api/status` on the port the viewer printed (for example `http://127.0.0.1:7317/api/status`) returns JSON with `"available": true` and a `mapCount` above 0, and you have given me the URL.
+DONE WHEN: `/api/status` on the port the viewer printed (for example `http://127.0.0.1:7317/api/status`) returns JSON with `"available": true` and a `mapCount` above 0, and you have given me the URL. Bounded retry rule: `mapCount` only counts sessions that have tool calls (zero-tool sessions and imported files whose index `calls` is 0 are hidden from it, though `agentplay list` shows them). Never loop indefinitely on this condition — stop after at most two rounds of re-checking home paths and report the `agentplay build` summary (found/built/skipped/failed and skip reasons) if `mapCount` stays 0.
 
 ## TODO
 
@@ -47,11 +47,13 @@ If no agent is marked, or the build finds no sessions, ask me where my sessions 
 
 ## Build the session maps
 
-Run `agentplay build` and summarise its output: how many sessions were found, built, unchanged and skipped. If it found none, go back to the previous step and ask me where my sessions live. Then run `agentplay list --limit 5` and show me the newest sessions.
+Run `agentplay build` and summarise its output: how many sessions were found, built, unchanged and skipped. If it found none, go back to the previous step **at most once more** and ask me where my sessions live; if sessions were found but skipped, read the skip labels (add `-v` for failure details) and report them instead of looping. Note that `agentplay build` can currently exit 0 even when `failed` is non-zero, so always check the failure/skip counts in its output. Then run `agentplay list --limit 5` and show me the newest sessions.
 
 ## Start the viewer
 
-Start it in the background, because it keeps running: `agentplay view --no-build`. It serves on `http://127.0.0.1:7317` and opens my browser. If port 7317 is busy, it picks a free port and says so; either way it prints the URL it is serving on (`Viewer → http://127.0.0.1:<port>/`). Use that URL from here on.
+Start it in the background, because it keeps running: `agentplay view --no-build`. It serves on `http://127.0.0.1:7317` and tries to open my browser. On macOS/Linux if port 7317 is busy it picks a free port and says so; on Windows port-busy handling currently has a known bug (it can bind the same port as another instance or fail with permission error 10013), so if another agentplay instance may already be running or startup fails, run `agentplay view --no-build --port 0` to get an OS-assigned free port instead. Either way it prints the URL it is serving on (`Viewer → http://127.0.0.1:<port>/`). Use that printed URL from here on, and track the server process so you can stop it cleanly later.
+
+On SSH, containers or headless machines there may be no browser to open: add `--no-open` and, if you reach the machine over SSH, forward the printed port from your local machine with `ssh -L <port>:127.0.0.1:<port> <ssh-target>` and open `http://127.0.0.1:<port>/` locally. Also note: `agentplay view` (without `--no-build`) scans in a background thread and its first page load can be empty until you refresh.
 
 ## Verify it and hand over
 
