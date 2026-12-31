@@ -6,7 +6,10 @@ Run with no arguments to build maps for your sessions and open the viewer.
 from __future__ import annotations
 
 import argparse
+import copy
 import gzip
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -379,6 +382,28 @@ def cmd_export(args: argparse.Namespace) -> int:
     if doc is None:
         print("agentplay: map file missing; run `agentplay build --rebuild`.", file=sys.stderr)
         return 1
+    doc = copy.deepcopy(doc)
+    cur_mode = doc["session"].get("pathMode") or "relative"
+    req_mode = getattr(args, "path_mode", None)
+    if req_mode and req_mode != cur_mode:
+        if cur_mode != "relative":
+            print(
+                f"agentplay: stored map is in {cur_mode} mode; cannot convert it to {req_mode} "
+                "without rebuilding from its local source transcript.",
+                file=sys.stderr,
+            )
+            return 2
+        key_str = os.environ.get("AGENTPLAY_HMAC_KEY", "")
+        key = key_str.encode("utf-8") if key_str else None
+        eff = "dirs_only" if req_mode == "hashed" and not key else req_mode
+        for item in doc.get("files", []):
+            if isinstance(item, dict) and isinstance(item.get("path"), str):
+                item["path"] = _export_redact_rel(item["path"], eff, key)
+        doc["session"]["pathMode"] = eff
+    if getattr(args, "strip_remote", False):
+        for item in doc.get("repos", []):
+            if isinstance(item, dict):
+                item.pop("remote", None)
     body = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     out = Path(args.output or f"{re.sub(r'[^A-Za-z0-9._-]+', '_', sid)}.json.gz")
     try:
@@ -389,10 +414,10 @@ def cmd_export(args: argparse.Namespace) -> int:
         # exit. A missing parent directory used to escape as a traceback (F-02).
         print(f"agentplay: can't write {out}: {exc}", file=sys.stderr)
         return 1
-    labels = (r.get("remote") or r.get("name") for r in doc.get("repos", []))
+    labels = ((r.get("name") if getattr(args, "strip_remote", False) else (r.get("remote") or r.get("name"))) for r in doc.get("repos", []))
     repos = ", ".join(label for label in labels if label) or "none"
     mode = doc["session"].get("pathMode")
-    hint = "" if mode in ("dirs_only", "hashed") else " Rebuild with --path-mode dirs_only to hide file names."
+    hint = "" if mode in ("dirs_only", "hashed") else " Rebuild with --path-mode dirs_only to hide file names, or pass --path-mode / --strip-remote to export to redact only the copy."
     # Size from the bytes we just wrote: `out.stat()` after a successful write can
     # still fail if something else removes the file in between (N-08).
     print(f"Wrote {out} ({len(payload) // 1024} KB). It contains no prompt or output text, but it does "
@@ -567,10 +592,84 @@ def _read_imported_map(path: Path) -> object:
 
 
 _TOTAL_NUMERIC_KEYS = ("calls", "requests", "subagents", "errors", "filesTouched", "costUsd", "tokens", "userTurns")
+_TOTAL_OPT_NUM_KEYS = (
+    "retries", "delays", "delayMs", "maxContext", "compactions", "llmLatencyP50", "llmLatencyP95",
+    "outputTokens", "prsCreated", "filesCreated", "filesDeleted", "tasks", "commits", "prsMerged",
+    "prsClosed", "prComments", "ticketsCreated", "ticketsUpdated", "artifacts", "skillsCreated",
+    "skillsUpdated", "modelSwitches", "promptChars", "promptImages", "promptUrls",
+)
+_EVENT_OPT_STR = (
+    "tool", "verb", "cat", "server", "skill", "subagentType", "model", "child", "host", "errClass",
+    "stop", "source", "hook", "hookEvent", "srcUuid", "cause", "trigger", "url", "tracker", "action",
+    "id", "title", "from", "to", "repo", "sha", "name",
+)
+_EVENT_OPT_NUM = (
+    "outBytes", "dur", "in", "cw", "cr", "out", "cost", "chars", "exitCode", "latency", "toolCalls",
+    "textChars", "ms", "preTokens", "postTokens", "files", "ins", "del", "number",
+)
+_EVENT_OPT_INT = ("seq", "retryOf", "attempt", "ref", "task", "images", "urls")
+_TOUCHES = frozenset({"hit", "read", "edit"})
 
 
 def _num_field(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _int_field(value: Any) -> bool:
+    return _num_field(value) and float(value).is_integer()
+
+
+def _nonneg_int_field(value: Any) -> bool:
+    return _int_field(value) and value >= 0
+
+
+def _opt_str_ok(container: dict, key: str) -> bool:
+    return key not in container or container[key] is None or isinstance(container[key], str)
+
+
+def _opt_num_ok(container: dict, key: str) -> bool:
+    return key not in container or container[key] is None or _num_field(container[key])
+
+
+def _opt_bool_ok(container: dict, key: str) -> bool:
+    return key not in container or container[key] is None or isinstance(container[key], bool)
+
+
+def _derived_totals(doc: dict) -> dict[str, Any]:
+    from ._builder_rules import _NON_CALL_KINDS
+
+    evs = [e for e in doc.get("events", []) if isinstance(e, dict)]
+    llm = [e for e in evs if e.get("kind") == "llm"]
+    agents = [a for a in doc.get("agents", []) if isinstance(a, dict)] if isinstance(doc.get("agents", []), list) else []
+    touched = {
+        t["file"]
+        for e in evs
+        for t in (e.get("targets") if isinstance(e.get("targets"), list) else [])
+        if isinstance(t, dict) and "file" in t
+    }
+    tokens = sum(
+        (e.get("in") or 0) + (e.get("cw") or 0) + (e.get("cr") or 0) + (e.get("out") or 0)
+        for e in llm
+        if all(e.get(k) is None or _num_field(e.get(k)) for k in ("in", "cw", "cr", "out"))
+    )
+    return {
+        "calls": sum(1 for e in evs if e.get("kind") not in _NON_CALL_KINDS),
+        "requests": len(llm),
+        "subagents": max(0, len(agents) - 1) if agents else 0,
+        "errors": sum(1 for e in evs if e.get("err") is True),
+        "filesTouched": len(touched),
+        "costUsd": round(sum(e.get("cost") for e in llm if _num_field(e.get("cost"))), 4),
+        "tokens": tokens,
+        "userTurns": sum(1 for e in evs if e.get("kind") == "user"),
+    }
+
+
+def _export_redact_rel(rel: str, mode: str, key: bytes | None) -> str:
+    """Same formula as builder.MapBuilder._redact_rel, without instantiating a builder."""
+    parts = rel.split("/")
+    if mode == "dirs_only" or not key:
+        return "/".join(parts[:-1] + ["•" + hashlib.sha256(rel.encode()).hexdigest()[:6]])
+    return "/".join(hmac.new(key, p.encode(), hashlib.sha256).hexdigest()[:10] for p in parts)
 
 
 def _import_shape_problem(doc: dict) -> str | None:
@@ -614,9 +713,36 @@ def _import_shape_problem(doc: dict) -> str | None:
     ]
     if bad_totals:
         return f"has totals without numeric {', '.join(bad_totals)}"
+    # Fill missing/null numeric totals from actual events (never write authoritative
+    # zeros over real events, which would also hide the session from /api/sessions).
+    computed = _derived_totals(doc)
     for key in _TOTAL_NUMERIC_KEYS:
         if totals.get(key) is None:
-            totals[key] = 0
+            totals[key] = computed[key]
+    for rkey in ("errorsBySource", "errorsByClass"):
+        if rkey in totals and (
+            not isinstance(totals[rkey], dict)
+            or not all(_num_field(v) for v in totals[rkey].values())
+        ):
+            return f"has malformed totals.{rkey} (expected an object of numeric counts)"
+    for okey in _TOTAL_OPT_NUM_KEYS:
+        if not _opt_num_ok(totals, okey):
+            return f"has non-numeric totals.{okey}"
+
+    # session fields strict in the viewer's zod schema
+    for skey in ("durationMs",):
+        if not _opt_num_ok(session, skey):
+            return f"has non-numeric session.{skey}"
+    if "models" in session and (not isinstance(session["models"], list) or not all(isinstance(m, str) for m in session["models"])):
+        return "has non-array or non-string session.models"
+    if "skippedLines" in session and session["skippedLines"] is not None and not _nonneg_int_field(session["skippedLines"]):
+        return "has negative or non-integer session.skippedLines"
+    for skey in ("pathMode", "outcome", "role", "parentSessionId", "cliVersion"):
+        if not _opt_str_ok(session, skey):
+            return f"has non-string session.{skey}"
+    if not _opt_bool_ok(session, "truncated"):
+        return "has non-boolean session.truncated"
+
     if not isinstance(doc.get("events"), list):
         return "has no events array"
     for ev in doc["events"]:
@@ -625,15 +751,58 @@ def _import_shape_problem(doc: dict) -> str | None:
             or not isinstance(ev.get("kind"), str)
             or not ev["kind"]
             or not _num_field(ev.get("t"))
+            or ev["t"] < 0
         ):
-            return "has malformed events entries (each event needs a string kind and numeric t)"
+            return "has malformed events entries (each event needs a string kind and non-negative numeric t)"
+        for ikey in _EVENT_OPT_INT:
+            if ikey in ev and ev[ikey] is not None and not _int_field(ev[ikey]):
+                return f"has non-integer events[].{ikey}"
+        for nkey in _EVENT_OPT_NUM:
+            if not _opt_num_ok(ev, nkey):
+                return f"has non-numeric events[].{nkey}"
+        for skey in _EVENT_OPT_STR:
+            if not _opt_str_ok(ev, skey):
+                return f"has non-string events[].{skey}"
+        if "agent" in ev and ev["agent"] is not None and not isinstance(ev["agent"], str):
+            return "has non-string events[].agent"
+        if not _opt_bool_ok(ev, "err") or not _opt_bool_ok(ev, "thinking") or not _opt_bool_ok(ev, "retry"):
+            return "has non-boolean events[] flag"
+        # zod declares targets: z.array(...).optional() — explicit null also fails zod.
+        if "targets" in ev:
+            targets = ev["targets"]
+            if not isinstance(targets, list):
+                return "has non-array events[].targets"
+            for t in targets:
+                if not isinstance(t, dict) or t.get("touch") not in _TOUCHES:
+                    return "has malformed events[].targets (each needs touch hit/read/edit)"
+                if "file" in t and t["file"] is not None and not _nonneg_int_field(t["file"]):
+                    return "has invalid target file index"
+                if "scope" in t and t["scope"] != "outside":
+                    return "has invalid target scope"
+                if not _opt_str_ok(t, "label"):
+                    return "has non-string target label"
+
     repos = doc.get("repos", [])
     prs = doc.get("prs", [])
-    if not isinstance(repos, list) or not isinstance(prs, list):
-        return "has non-array repos/prs"
-    if not all(isinstance(r, dict) and isinstance(r.get("name"), str) for r in repos):
+    files = doc.get("files", [])
+    if not isinstance(repos, list) or not isinstance(prs, list) or not isinstance(files, list):
+        return "has non-array repos/prs/files"
+    if not all(isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("id"), str) for r in repos):
         return "has malformed repos entries"
-    if not all(isinstance(pr, dict) for pr in prs):
+    if not all(isinstance(f, dict) and _int_field(f.get("id")) and isinstance(f.get("repo"), str) and isinstance(f.get("path"), str) for f in files):
+        return "has malformed files entries (each file needs integer id, string repo and path)"
+    for f in files:
+        for nk in ("reads", "edits", "hits"):
+            if not _opt_num_ok(f, nk):
+                return f"has non-numeric files[].{nk}"
+    if not all(
+        isinstance(pr, dict)
+        and isinstance(pr.get("provider"), str)
+        and _num_field(pr.get("number"))
+        and isinstance(pr.get("url"), str)
+        and _int_field(pr.get("seq"))
+        for pr in prs
+    ):
         return "has malformed prs entries"
     return None
 
@@ -698,6 +867,13 @@ def parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export", parents=[common], help="write one session's map to a file you can share or open elsewhere")
     e.add_argument("session", help="session id (or a unique suffix of one)")
     e.add_argument("-o", "--output", help="output path (.json or .json.gz)")
+    e.add_argument(
+        "--path-mode",
+        choices=["relative", "dirs_only", "hashed"],
+        default=None,
+        help="redact file names in the exported copy (does not change your local store)",
+    )
+    e.add_argument("--strip-remote", action="store_true", help="omit repos[].remote from the exported copy")
     e.set_defaults(fn=cmd_export)
 
     im = sub.add_parser("import", parents=[common], help="add map files (someone else's, or another machine's) to your local store")

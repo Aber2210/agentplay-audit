@@ -136,6 +136,11 @@ def _clean_event_for_map(ev: dict[str, Any]) -> None:
         vcs["action"] = clean_vcs_action(vcs.get("action")) or "other"
 
 
+# Bump when map extraction, redaction or outcome/totals rules change so existing
+# stores rebuild once even when the package version string is unchanged.
+MAP_BUILD_REVISION = 2
+
+
 class MapBuilder:
     """Accumulates events for one session (main agent plus subagents) and emits the map."""
 

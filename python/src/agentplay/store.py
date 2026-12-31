@@ -199,7 +199,7 @@ class ReindexRefused(RuntimeError):
 # turns every session into "needs rebuilding" and re-reads the whole store (R-4 / N-03).
 INDEX_ONLY_FIELDS = (
     "sessionTitle", "taskTitles", "sourcePath", "sourceMtime",
-    "builtWith", "bytesGz", "pathMode", "updatedAt", "endedAt",
+    "builtWith", "bytesGz", "pathMode", "updatedAt", "endedAt", "buildRevision",
 )
 
 class Store:
@@ -657,7 +657,12 @@ class Store:
             self._index_stamp = self._disk_stamp()
 
     def is_fresh(
-        self, session_id: str, source_mtime: float, built_with: str | None = None, path_mode: str | None = None
+        self,
+        session_id: str,
+        source_mtime: float,
+        built_with: str | None = None,
+        path_mode: str | None = None,
+        build_revision: int | None = None,
     ) -> bool:
         row = self.index.get(session_id)
         if not row:
@@ -665,14 +670,20 @@ class Store:
         if row.get("imported"):
             return True  # an imported map has no local transcript to rebuild from
         try:
-            built_mtime = float(row.get("sourceMtime") or 0)
-        except (TypeError, ValueError):
+            # Python JSON roundtrips IEEE-754 doubles exactly, so equality is exact
+            # (the old 0.5s tolerance dropped last-second transcript appends).
+            built_mtime = float(row["sourceMtime"])
+            src_mtime = float(source_mtime)
+        except (KeyError, TypeError, ValueError):
             return False
-        if abs(built_mtime - source_mtime) > 0.5:
+        if built_mtime != src_mtime or src_mtime != src_mtime:
             return False
         # A map built by another version is rebuilt once: redaction fixes (and any
         # other change to what a map holds) must reach maps already on disk.
         if built_with is not None and row.get("builtWith") != built_with:
+            return False
+        # Code-level rule changes bump MAP_BUILD_REVISION without a package bump.
+        if build_revision is not None and row.get("buildRevision") != build_revision:
             return False
         # Asking for another path mode (say dirs_only after a relative build) must
         # re-redact maps already on disk, not only new sessions.

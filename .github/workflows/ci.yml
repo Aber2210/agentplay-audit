@@ -74,6 +74,20 @@ jobs:
           (cd viewer && pnpm run build:bundled)
           diff -r viewer/dist python/src/agentplay/viewer
 
+      - name: Verify bundled viewer and build sdist/wheel
+        working-directory: python
+        run: |
+          python3 ../scripts/verify_package_bundle.py --check-bundled
+          uv build
+          python3 ../scripts/verify_package_bundle.py --wheel dist/*.whl --sdist dist/*.tar.gz
+
+      - name: Smoke install built wheel in isolated venv
+        working-directory: python
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-smoke-venv"
+          uv pip install --python "$RUNNER_TEMP/wheel-smoke-venv/bin/python" dist/*.whl
+          "$RUNNER_TEMP/wheel-smoke-venv/bin/python" -I ../scripts/verify_package_bundle.py --smoke-installed
+
       - name: Install E2E browser
         working-directory: viewer
         run: pnpm exec playwright-core install --with-deps chromium

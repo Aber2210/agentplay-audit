@@ -74,6 +74,7 @@ def _row(
         "sourceMtime": cand.mtime,
         "sourcePath": cand.path,
         "builtWith": __version__,
+        "buildRevision": builder.MAP_BUILD_REVISION,
         "pathMode": (doc.get("session") or {}).get("pathMode") or "relative",
     }
 
@@ -195,7 +196,9 @@ def build_all(
     for i, c in enumerate(cands):
         if progress:
             progress(i, len(cands), c.session_id)
-        if not rebuild and store.is_fresh(c.session_id, c.mtime, built_with=__version__, path_mode=effective_mode):
+        if not rebuild and store.is_fresh(
+            c.session_id, c.mtime, built_with=__version__, path_mode=effective_mode, build_revision=builder.MAP_BUILD_REVISION
+        ):
             report.unchanged += 1
             report.by_agent[c.agent] += 1
             _sync_titles(store, c, source, titles=titles)
@@ -225,6 +228,13 @@ def build_all(
         store.put(doc, _row(doc, c, title, task_titles))
         report.built += 1
         report.by_agent[c.agent] += 1
+        if report.built % 50 == 0:
+            # Checkpoint progress periodically so an interrupted build keeps index
+            # rows (with sourceMtime/builtWith) instead of orphan scan shells.
+            try:
+                store.save_index()
+            except OSError as exc:
+                logger.warning("periodic index save failed: %s", exc)
     try:
         store.save_index()
     except OSError as exc:

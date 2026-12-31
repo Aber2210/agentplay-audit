@@ -178,14 +178,15 @@ Repo names and remotes are kept in every path mode, so a reader can tell which p
 
 **Sharing.** `agentplay export <session>` writes the stored map file as-is and tells you which repo names and how many paths it contains. A map never carries session titles, task prompt labels, pasted images or hook message text: a recipient sees generic session titles and `Prompt n` labels, and the local extras panels explain that original details stay on the recording machine.
 
-`export` itself has no `--path-mode` flag, and running `build --path-mode dirs_only` rewrites maps in your main local store too. To make a redacted copy **without** changing your own viewer's filenames, build into a separate temporary store and export from it:
+To make a redacted copy **without** changing your local store or re-reading transcripts, pass `--path-mode` and/or `--strip-remote` directly to `export`:
 
 ```bash
-# macOS / Linux (on PowerShell set $env:AGENTPLAY_HOME and $env:AGENTPLAY_HMAC_KEY first)
-export AGENTPLAY_HMAC_KEY="choose-a-private-key"   # needed so hashed mode does not fall back to dirs_only
-AGENTPLAY_HOME=/tmp/agentplay-share agentplay build --path-mode hashed
-AGENTPLAY_HOME=/tmp/agentplay-share agentplay export <session-id> -o share.json.gz
+# PowerShell: $env:AGENTPLAY_HMAC_KEY = "choose-a-private-key"
+export AGENTPLAY_HMAC_KEY="choose-a-private-key"
+agentplay export <session-id> --path-mode hashed --strip-remote -o share.json.gz
 ```
+
+`export --path-mode` converts a `relative` map's stored file paths in memory into `dirs_only` or `hashed` (`hashed` without `AGENTPLAY_HMAC_KEY` falls back to `dirs_only`, as in `build`); converting a map already stored as `dirs_only`/`hashed` is refused with exit 2 rather than pretending to un-hash it. `--strip-remote` removes `repos[].remote` from the copy only (PR URLs are kept).
 
 For public posts prefer `hashed` with a private key over `dirs_only` (guessable filenames), and still review the repo names, remotes, PR URLs and web hosts listed above. Command `verb` values only keep the program and subcommand (skipping value-taking options such as `-C`, `-n` or `--prefix`), never flag values — still review `repos[].remote`, PR URLs and web hosts as noted above.
 
@@ -208,12 +209,13 @@ agentplay reindex     rebuild the index from maps/ (use when list looks wrong)
 | `--since 30d` | build, view | only sessions changed in the window (`12h`, `2w`, `2026-09-01`) |
 | `--agents claude-code,codex` | build, view | limit to these agents (all 13 IDs are listed under [Supported agents](#supported-agents)) |
 | `--rebuild` | build, view | rebuild even unchanged sessions |
-| `--path-mode dirs_only` | build, view | see [Privacy](#privacy) |
+| `--path-mode dirs_only` | build, view, export | on build/view: see [Privacy](#privacy); on export: redact file names only in the exported copy (from a `relative` map, never touches local store) |
 | `--limit N` | build, view, list | newest N sessions |
 | `--no-titles` | build, view | don't keep local titles, and clear any already stored |
 | `--title "from a teammate"` | import | label an imported session in `list` |
 | `--force` | import, reindex | `import`: replace a session that already exists (different content, or a map with no index row); `reindex`: rebuild even when `maps/` is empty and the index is not |
 | `-o`, `--output PATH` | export | write the exported map to a specific path (`.json` or `.json.gz`; default `<session-id>.json.gz`) |
+| `--strip-remote` | export | omit `repos[].remote` from the exported copy (local store untouched) |
 | `--port 7317`, `--no-open`, `--no-build` | view | server options (default port `7317`; `--port 0` binds an OS-assigned free port and prints the actual URL) |
 | `--json` | build, list | machine-readable JSON on stdout (progress/logs go to stderr). `build` and `build --json` exit `1` when `failed > 0` (normal filtered skips with `failed == 0` still exit `0`); `list --json` dumps full local index rows including `taskTitles` (prompt snippets) and `sourcePath`, so do not forward it to public logs |
 | `-v`, `--verbose` | top-level or any subcommand | debug logging on stderr and failed-session details in `build` |
@@ -238,12 +240,18 @@ An import never replaces an existing session silently. If the file carries a
 came from another machine may be the only copy. Delete the map file or re-import
 it if you really want it replaced.
 
-Known import caveats (tracked for fix): the CLI's shape checks are currently looser than
-the viewer's schema parser, so a hand-edited file with wrong nested field types or a
-negative event `t` can import with exit 0 and then be rejected by the viewer. Also, a
-map with `totals: {}` gets zero-filled index counters on import: `agentplay list` shows
-it, but the viewer's session list (which lists sessions with non-zero tool `calls`)
-hides it. Producers should fill `totals` consistently with `events`.
+On import, the CLI runs dependency-free structural checks aligned with the
+viewer's schema (field types, non-negative event `t`, `targets` shape, non-negative
+`skippedLines`, record-shaped error maps) and rejects invalid files with exit 1
+before writing anything. Missing or `null` numeric `totals` subkeys (such as in a
+minimal `totals: {}` map) are derived from the `events` rather than filled with
+zeros, so an imported session with tool calls appears in the viewer's session
+list (which lists sessions with non-zero `calls`).
+
+Incremental builds consider a session fresh only when its source mtime matches
+exactly and the builder's rule revision (`MAP_BUILD_REVISION`) and `pathMode`
+match; changing `--path-mode`, bumping the package version or bumping the rule
+revision rebuilds the affected maps.
 
 ### When `list` looks wrong
 

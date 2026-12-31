@@ -10,6 +10,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_PATH = REPO_ROOT / "scripts" / "context_gate.py"
+if not GATE_PATH.is_file():
+    pytest.skip("scripts/context_gate.py is only in a repo checkout, not the sdist", allow_module_level=True)
 
 spec = importlib.util.spec_from_file_location("context_gate", GATE_PATH)
 assert spec is not None and spec.loader is not None

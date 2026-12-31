@@ -496,7 +496,7 @@ export const prCountLabel = (n: number): string =>
 export function outcomeParts(map: SessionMap): string[] {
   const o = outputTotals(map.events);
   const items: [number, string, string?][] = [
-    [map.totals.prsCreated ?? 0, 'PR created', 'PRs created'],
+    [map.prs.length, 'PR created', 'PRs created'],
     [o.prsMerged, 'PR merged', 'PRs merged'],
     [o.prsClosed, 'closed unmerged', 'closed unmerged'],
     [o.prComments, 'PR comment'],
@@ -585,12 +585,16 @@ export function agentOptions(
 ): AgentOption[] {
   const subs = map.agents.filter((a) => a.id !== 'main');
   if (!subs.length) return [];
+  // Derive from events so minimal external maps with `totals: {}` (normalised to
+  // zeros by zod) never show a 0-call summary over real calls.
+  const totalCalls = map.events.reduce((n, e) => n + (NON_CALL.has(e.kind) ? 0 : 1), 0);
+  const totalCost = map.events.reduce((s, e) => s + (e.kind === 'llm' ? (e.cost ?? 0) : 0), 0);
   return [
     {
       id: 'main',
       label: 'All agents',
-      calls: map.totals.calls,
-      cost: map.totals.costUsd,
+      calls: totalCalls,
+      cost: totalCost,
     },
     ...subs.map((a) => ({
       id: a.id,
