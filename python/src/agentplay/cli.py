@@ -303,7 +303,7 @@ def cmd_view(args: argparse.Namespace) -> int:
         # Fixed key set: only values are updated from the scanner thread while the
         # HTTP thread reads snapshots (never insert new keys concurrently).
         scan_state = {"running": True, "found": 0, "built": 0, "unchanged": 0, "skipped": 0, "failed": 0, "error": None}
-    httpd = serve(args.port, scan_state=scan_state)
+    httpd = serve(args.port, scan_state=scan_state) if scan_state is not None else serve(args.port)
     port = httpd.server_address[1]
     if args.port and port != args.port:
         print(f"Port {args.port} is busy; using {port} instead.", file=sys.stderr, flush=True)
