@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from . import __version__, builder, discover
+from ._core.ingestion.coding_agent._sources._base import OversizedSessionError
 from .store import Store
 
 logger = logging.getLogger("agentplay.pipeline")
@@ -167,7 +168,12 @@ def build_all(
     """
     t0 = time.monotonic()
     store = store or Store()
-    agents = set(agents or discover.AGENTS)
+    # Trae's offline-readable memento holds plan items rather than verified execution:
+    # keep it out of an unfiltered default run unless explicitly requested.
+    default_agents = agents is None
+    agents = set(discover.AGENTS if default_agents else agents)
+    if default_agents:
+        agents.discard("trae")
     homes = discover.Homes.default()
     report = BuildReport()
     key = os.environ.get("AGENTPLAY_HMAC_KEY", "")
@@ -207,6 +213,10 @@ def build_all(
             doc = discover.build_map(c, source, path_mode=path_mode, hmac_key=hmac_key, version=__version__)
         except discover.SkipSession as exc:
             report.skip(str(exc))
+            continue
+        except OversizedSessionError:
+            report.skip("too_large")
+            logger.warning("session %s skipped: transcript exceeds size cap", c.session_id)
             continue
         except Exception as exc:  # one bad transcript must not stop the run
             report.failed += 1

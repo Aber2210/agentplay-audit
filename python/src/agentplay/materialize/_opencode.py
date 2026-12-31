@@ -25,6 +25,7 @@ from ._common import (
     _write_digest,
     cache_root,
     logger,
+    prune_orphan_jsonl,
 )
 
 #
@@ -138,6 +139,10 @@ def find_opencode_candidates(
             except sqlite3.Error as exc:
                 _warn_unreadable_db("opencode", db, exc)
                 return
+            expected_rel = {
+                (Path(_safe_component(s["project_id"], "unknown")) / f"{_safe_component(s['id'], 'session')}.jsonl").as_posix()
+                for s in rows
+            }
             for s in rows:
                 # A schema mismatch (missing message/part table) raises sqlite3.Error mid-generator;
                 # contain it per-session so one bad db doesn't abort the whole run.
@@ -248,5 +253,8 @@ def find_opencode_candidates(
                     cwd=Path(directory) if directory else None,
                     secret_findings=[],
                 )
+            # Runs only when the scan loop above exhausts normally (not on early
+            # generator close or abort): sessions deleted from the DB leave no cache.
+            prune_orphan_jsonl(root, expected_rel)
         finally:
             con.close()

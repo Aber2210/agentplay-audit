@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { clockAt, dayLabel, fmtDur, fmtUsd } from '@/core/sessionMapModel';
+import { hasRecordedCost } from '@/core/telemetry';
 import { groupSessionsByDay } from '@/core/sessionLayout';
 
 const AGENT_TOOL_LABEL: Record<string, string> = {
@@ -279,7 +280,7 @@ function SessionRow({
         </span>
         <span className="ds-text-body-xs-medium text-ds-text-subtle">
           {clockAt(s.startedAt, 0).slice(0, 5)} UTC · {fmtDur(s.durationMs)} ·{' '}
-          {s.calls} calls · {fmtUsd(s.costUsd)}
+          {s.calls} calls · {hasRecordedCost(s.agentTool) ? fmtUsd(s.costUsd) : 'n/a'}
         </span>
         <SessionRowBadges s={s} unavailable={unavailable} />
       </button>

@@ -124,6 +124,24 @@ _LOCAL_HOME_ATTRS: tuple[str, ...] = (
 )
 _OPTIONAL_HOME_ATTRS: tuple[str, ...] = _LOCAL_HOME_ATTRS[2:]
 
+# AgentType -> parser function; kept module-level so registration tests and tools
+# can verify complete dispatch coverage (see test_ls_home/parser guards).
+_PARSER_BY_AGENT = {
+    AgentType.CLAUDE_CODE: parse_claude_code,
+    AgentType.CODEX: parse_codex,
+    AgentType.COPILOT: parse_copilot,
+    AgentType.COPILOT_VSCODE: parse_copilot_vscode,
+    AgentType.OPENCODE: parse_opencode,
+    AgentType.CURSOR: parse_cursor_store,
+    AgentType.KIRO: parse_kiro,
+    AgentType.ANTIGRAVITY: parse_antigravity,
+    AgentType.ZED: parse_zed,
+    AgentType.WORKBUDDY: parse_workbuddy,
+    AgentType.ZCODE: parse_zcode,
+    AgentType.TRAE: parse_trae,
+    AgentType.QODER: parse_qoder,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class SessionRef:
@@ -1466,30 +1484,14 @@ class LocalSource:
         # The OS user running the scan: the operator is the developer.
         user_id = os.environ.get("USER") or Path.home().name
 
-        parsers = {
-            AgentType.CLAUDE_CODE: parse_claude_code,
-            AgentType.CODEX: parse_codex,
-            AgentType.COPILOT: parse_copilot,
-            AgentType.COPILOT_VSCODE: parse_copilot_vscode,
-            AgentType.OPENCODE: parse_opencode,
-            AgentType.CURSOR: parse_cursor_store,
-            AgentType.KIRO: parse_kiro,
-            AgentType.ANTIGRAVITY: parse_antigravity,
-            AgentType.ZED: parse_zed,
-            AgentType.WORKBUDDY: parse_workbuddy,
-            AgentType.ZCODE: parse_zcode,
-            AgentType.TRAE: parse_trae,
-            AgentType.QODER: parse_qoder,
-        }
-
         # Cursor's `agent-transcripts` narrative shares the `cursor` agent label
         # but needs its own parser (no header/tokens/timestamps).
         if ref.subformat == "agent_transcript":
             parser = parse_cursor_agent_transcript
         else:
-            parser = parsers.get(ref.agent)
+            parser = _PARSER_BY_AGENT.get(ref.agent)
         if not parser:
-            logger.debug("No parser for agent type: %s", ref.agent)
+            logger.warning("No parser registered for agent type %s (session %s)", ref.agent, session_id)
             return []
 
         _, spans = parser(

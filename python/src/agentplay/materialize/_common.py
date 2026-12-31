@@ -189,6 +189,40 @@ def _write_private(path: Path, data: bytes) -> None:
                 tmp_path.unlink()
 
 
+def prune_orphan_jsonl(root: Path, expected_rel: set[str]) -> int:
+    """Remove cached ``*.jsonl`` files (and their ``.digest`` sidecars) no longer in ``expected_rel``.
+
+    ``expected_rel`` holds POSIX relative paths under ``root`` for sessions still in
+    the source store. Only regular ``.jsonl`` files under ``root`` are touched (never
+    subdirectories, never non-JSONL files, never links). Callers pass this only after
+    a complete source scan so partial failures never wipe valid cache.
+    """
+    if not root.is_dir():
+        return 0
+    removed = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        # Never descend into directory symlinks/junctions inside the cache root.
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+        for fname in filenames:
+            if not fname.endswith(".jsonl"):
+                continue
+            p = Path(dirpath) / fname
+            if p.is_symlink():
+                continue
+            try:
+                rel = p.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            if rel in expected_rel:
+                continue
+            with contextlib.suppress(OSError):
+                p.unlink()
+                removed += 1
+            with contextlib.suppress(OSError):
+                p.with_name(p.name + ".digest").unlink()
+    return removed
+
+
 def _read_stamp(path: Path, db_stamp: str) -> set[str] | None:
     """The file names a warm cache holds, or None when the cache is stale.
 

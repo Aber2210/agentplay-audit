@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T16:09:24+08:00",
-  "stage": "T21-fix-batch-4-n-a-trae-guards-cache",
+  "updated_at": "2026-12-31T16:20:08+08:00",
+  "stage": "T22-fix-batch-5-viewer-flows-perf",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T21：viewer 未知遥测 n/a、Trae 默认 opt-in preview、扩展守卫、孤儿缓存清理与超限归类",
+  "next_action": "T22：完成 Viewer 深链/刷新/扫描自动刷新/排障跳转/键盘/原因码/20k 性能与小契约加固，全量 Vitest 与覆盖率门槛过",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T16:09:24+08:00",
+    "reviewed_at": "2026-12-31T16:20:08+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-034"
+    "last_checkpoint": "CP-035"
   },
   "tasks": [
     {
@@ -391,17 +391,29 @@
       "id": "T21",
       "priority": "P1",
       "title": "批次 4 修复：未知遥测 viewer 统一 n/a（不污染金标）、Trae 默认 opt-in preview、新增 agent 扩展表驱动与防静默断点守卫、materialize 孤儿缓存清理、索引分批保存与字节上限归类",
-      "status": "in_progress",
-      "notes": "开始 T21 批次 4：viewer 未采集遥测按能力表统一显示 n/a（不改 map 字段避免金标再漂移）、Trae 默认扫描排除仅显式 --agents trae opt-in 运行（plan-only preview 说明）、新增 agent 扩展接线表与防静默断点守卫、OpenCode 等物化孤儿缓存清理、OversizedSessionError 归 skipped(too_large) 与 too_large 会话级 warning 日志。",
-      "next_action": "读取 pipeline/discover 的 agents 默认解析与字节上限捕获、materialize 各 finder 写缓存与 _trae 孤儿清理参考实现、viewer 显示成本/token/latency 的组件位置，写红测后实施"
+      "status": "done",
+      "notes": "完成 T21 批次 4 修复：viewer 未知遥测 n/a、Trae 默认 opt-in preview、扩展 parser/家庭守卫、OpenCode 孤儿缓存清理、OversizedSessionError 归类与 too_large 会话级 warning 日志。全量 Vitest 65 文件 572 测试全过，Python 定向测试全过。",
+      "evidence": [
+        "Trae 默认 opt-in：pipeline.build_all 在 agents 参数为 None（未显式 --agents）时从默认扫描集合排除 trae（同时跳过其物化解码），显式 agents={'trae'} 正常保留；discover.AGENTS/Homes 表集合不变（13 项集合一致性守卫照过）；README Supported 表与 --agents 行注明默认跳过 Trae 预览。",
+        "字节上限与错误归类：pipeline.build_all 单独捕获 OversizedSessionError 计入 report.skip('too_large')（skipped+1，failed 不增）并打含 session_id 的 warning 日志；discover.build_map 的 512MiB MAX_SOURCE_BYTES 分支在 raise SkipSession('too_large') 前打含 session_id 与上限 MiB 的 warning 日志（走 logging/stderr，build --json 的 stdout 纯 JSON 不受影响）。测试 monkeypatch 小上限实测 CapLog 含 session id。",
+        "OpenCode 孤儿缓存清理：materialize/_common.py 新增通用 prune_orphan_jsonl(root, expected_rel)（os.walk 不穿透链接、仅删不在 expected_rel 内的普通 .jsonl 与对应 .jsonl.digest 边车、不动目录和非 JSONL 文件）；_opencode.py 按 DB 全部 session 行预算 expected_rel（防单条数据为空或写失败误删旧缓存），仅在扫描循环正常耗尽后调用 prune_orphan_jsonl（生成器提前关闭或异常中止不清理）。测试建含 s1/s2 的 SQLite session 表，物化后从 DB 删除 s2 再跑，断言 s1 保留、s2.jsonl 与 s2.jsonl.digest 均删除、无关 notes.txt 保留。",
+        "扩展守卫：source.py 将 13 项 AgentType→parser 映射提为模块级 _PARSER_BY_AGENT 供 _parse_spans 使用，缺 parser 时打 warning（含 session_id）替代 debug；新增测试断言 set(AgentType)==set(_PARSER_BY_AGENT)、_build_index 源码逐一引用全部 13 个 _LOCAL_HOME_ATTRS、_LS_HOME_SOURCES kwarg 集合与 _LOCAL_HOME_ATTRS 相等且非空 raw_attr 与对应 Homes 字段/label 一致（拦截复制粘贴写错 raw_attr 静默喂错目录）。CONTRIBUTING 的守卫范围说明同步更新为当前真实覆盖。",
+        "viewer 未知遥测 n/a：新增纯模块 viewer/src/core/telemetry.ts（hasRecordedTokens/hasRecordedCost，对 cursor/kiro/antigravity/zed/workbuddy/trae/qoder 返回 false）与 telemetry.test.ts 2 项单测；接入 SessionList 行成本显示、SidePanels TaskDetail Cost/Tokens 行与 Insights CountersCard tokens/est. cost chips（均显示 n/a 替代误导性 $0.00/0，不改任何 map 字段或金标）。README 未记录指标 Known limitation 同步更新。"
+      ],
+      "verification": [
+        "红测：T21 Python 新增 7 项中 5 项在修复前失败（Trae 默认未排除、OversizedSessionError 计 failed、too_large 无 warning 含 session id、OpenCode s2 孤儿仍存在、_PARSER_BY_AGENT 不存在），2 项正向对照通过",
+        "修复后 Python：pytest tests/test_remediation_t21_fixes.py test_launch_regressions.py test_remediation_materialize.py test_remediation_t19_fixes.py test_remediation_coverage_paths.py -> 53 passed",
+        "viewer：tsc -b --noEmit 通过；vitest run src/core/telemetry.test.ts 2 passed；全量 vitest run -> Test Files 65 passed (65), Tests 572 passed (572)",
+        "ruff check src tests --no-cache -> All checks passed!（含 --fix 整理 import）"
+      ]
     },
     {
       "id": "T22",
       "priority": "P1",
       "title": "批次 5 修复：Viewer 深链精确取数与 Not found 态、moment Copy link、拖入文件刷新提示、扫描状态轮询自动刷新、retry/compaction/blindEdits 跳转、键盘焦点与 hook/图片原因码文案、20k 性能基线与大 map 预取/SVG 优化",
-      "status": "pending",
-      "notes": "待启动。覆盖 P1-6..P1-10 及低成本 P2 契约加固（ETag */cache key 带 store、zod .finite()）。注意每步配 Vitest/pytest 单测保持 viewer 覆盖率门槛 92/80/90/93。",
-      "next_action": "待 T21 提交后启动：先读 hooks.ts、SessionExplorer.tsx、usePlaybackWindow.ts、server 状态与 on-demand 错误码"
+      "status": "in_progress",
+      "notes": "开始 T22 批次 5：Viewer 深链精确取数与 Not found 态（不静默开 sessions[0]）、moment Copy link、拖入文件刷新提示、扫描状态可见与完成后自动刷新、retry/compaction/blindEdits 跳转与键盘焦点、hook/图片原因码文案区分，以及 20k 性能基线合法 op 修正、大 map 预取限制、SVG 边层 memo 和低成本 P2 契约加固（ETag */_map_doc_cache key 含 store/zod .finite()）。",
+      "next_action": "读取 hooks.ts、SessionExplorer.tsx 选中与 at 逻辑、server.py _status/_map_doc/do_GET 与 on-demand 错误码、usePlaybackWindow.ts 键盘过滤、perf.test.ts 夹具，分批写红绿测试"
     },
     {
       "id": "T23",
@@ -598,6 +610,18 @@
       "at": "2026-12-31T16:09:23+08:00",
       "decision": "Codex 的文本长度信号在 parser 内用 blake2b 内容摘要集合去重并只写数值属性 llm.text_chars 和 prompt.chars",
       "rationale": "Codex 同时写 response_item 和 event_msg 重复回复，直接累加会翻倍；内存摘要集合去重跨格式重复且长度/摘要均不进入 map 正文，不违反脱敏契约。"
+    },
+    {
+      "id": "D-031",
+      "at": "2026-12-31T16:20:05+08:00",
+      "decision": "Trae 默认扫描 opt-in（pipeline agents=None 时排除 trae）而显式 --agents trae 可跑",
+      "rationale": "满足 P0-3 方案 A 且保持 discover.AGENTS/Homes 13 项集合守卫不破坏，不让未验证计划项污染默认用户回放列表。"
+    },
+    {
+      "id": "D-032",
+      "at": "2026-12-31T16:20:05+08:00",
+      "decision": "遥测可用性放在 viewer 纯 TS 能力表（agentTool 维度）而非新增 map session 字段",
+      "rationale": "避免给全部 map 增加新字段导致所有 contentHash 金标再次整体变化，同时覆盖本机与导入的旧 map。"
     }
   ],
   "risks": [
@@ -1002,6 +1026,16 @@
       "at": "2026-12-31T16:09:23+08:00",
       "command": "pytest tests/core/ test_local_tool.py test_tpir_b7_regressions.py",
       "result": "566 passed"
+    },
+    {
+      "at": "2026-12-31T16:20:05+08:00",
+      "command": "pytest T21 + materialize/import suites",
+      "result": "53 passed"
+    },
+    {
+      "at": "2026-12-31T16:20:05+08:00",
+      "command": "vitest run (full viewer)",
+      "result": "Test Files 65 passed (65), Tests 572 passed (572); tsc -b --noEmit exit 0"
     }
   ],
   "checkpoints": [
@@ -1319,6 +1353,15 @@
       "strategy_review": "策略回顾：Claude 直读 vs span 桥共享 MapBuilder 内核已稳，漂移集中在抽取层；本次通过给 Codex 记非文本数值长度属性 + 桥保留原 ts 并补 last_text/textChars 信号完成收敛，避免全量改动时间轴。金标更新纪律有效：先用 git archive 基线跑旧 map 与新 map 做字段白名单断言（拦下了 agents[].outcome 这一预期内差异并要求显式列入白名单核实），确认无隐式变化后才更新 EXPECTED_HASHES 并在文件注释写明原因与 revision。lu.py 补了 __main__ 入口后每次核对 checkpoint 输出和 done 计数，杜绝静默未执行。",
       "git_head": "3c57ddc3ad07790e6e79234d47d8c452a5cda7c6",
       "next_action": "T21：viewer 未知遥测 n/a、Trae 默认 opt-in preview、扩展守卫、孤儿缓存清理与超限归类"
+    },
+    {
+      "id": "CP-035",
+      "at": "2026-12-31T16:20:08+08:00",
+      "stage": "T22-fix-batch-5-viewer-flows-perf",
+      "title": "T21 done: telemetry n/a, Trae opt-in default preview, parser/home guards, OpenCode orphan cache pruning & oversize classification",
+      "strategy_review": "策略回顾：持续按批本地提交、不改 map 字段则金标不动原则有效（viewer 能力判断走纯 TS 表而不加 map 字段，金标零变化且 Vitest 全量一次通过）。OpenCode 缓存孤儿清理严格限定仅完整扫描耗尽后删除不在 expected_rel 中的普通 .jsonl 与 digest，保护链接与非缓存文件。延续防沙箱慢系统调用纪律：pytest 带 -p pytest_plugin_nosymlink、日志直写文件、timeout+faulthandler。",
+      "git_head": "324bc5c90e7018808685ff4abab3867225f6bf1f",
+      "next_action": "T22：完成 Viewer 深链/刷新/扫描自动刷新/排障跳转/键盘/原因码/20k 性能与小契约加固，全量 Vitest 与覆盖率门槛过"
     }
   ]
 }

@@ -28,6 +28,7 @@ import {
   type ErrorSource,
   type ReviewMetrics,
 } from '@/core/sessionMapModel';
+import { hasRecordedCost, hasRecordedTokens } from '@/core/telemetry';
 import {
   detailRows,
   signalsAt,
@@ -361,6 +362,7 @@ function TaskCard({
         sessionStart={sessionStart}
         onSelectTask={onSelectTask}
         sessionId={(fullMap ?? map).session.id}
+        agentTool={(fullMap ?? map).session.agentTool}
         imageTurns={imageTurns}
         noun={noun}
       />
@@ -550,6 +552,7 @@ function TaskDetail({
   sessionStart,
   onSelectTask,
   sessionId,
+  agentTool,
   imageTurns,
   noun,
 }: {
@@ -558,6 +561,7 @@ function TaskDetail({
   sessionStart: string;
   onSelectTask?: (n: number) => void;
   sessionId: string;
+  agentTool?: string;
   imageTurns: PromptImageTurn[];
   noun: { many: string };
 }) {
@@ -575,8 +579,8 @@ function TaskDetail({
           ['Prompt', promptLine(summary)],
           ['Requests', String(summary.requests)],
           ['Tool calls', String(summary.calls)],
-          ['Cost', fmtUsd(summary.cost)],
-          ['Tokens', fmtTok(summary.tokens)],
+          ['Cost', hasRecordedCost(agentTool) ? fmtUsd(summary.cost) : 'n/a'],
+          ['Tokens', hasRecordedTokens(agentTool) ? fmtTok(summary.tokens) : 'n/a'],
           ['Agents', String(summary.agents.length)],
           ['Models', summary.models.join(', ') || '-'],
         ]}
@@ -793,8 +797,8 @@ function CountersCard({
   const items: { v: string | number; l: string; tone?: 'bad' }[] = [
     { v: c.calls, l: 'tool calls' },
     { v: c.requests, l: 'LLM requests' },
-    { v: fmtTok(c.tokens), l: 'tokens' },
-    { v: fmtUsd(c.cost), l: 'est. cost' },
+    { v: hasRecordedTokens(map.session.agentTool) ? fmtTok(c.tokens) : 'n/a', l: 'tokens' },
+    { v: hasRecordedCost(map.session.agentTool) ? fmtUsd(c.cost) : 'n/a', l: 'est. cost' },
     { v: c.filesRead, l: 'files read' },
     { v: c.filesEdited, l: 'files edited' },
     { v: c.errors, l: 'error signals', tone: c.errors ? 'bad' : undefined },

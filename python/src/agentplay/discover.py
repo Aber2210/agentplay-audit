@@ -366,6 +366,11 @@ def build_map(c: Candidate, source: Any, *, path_mode: str = "relative",
         SkipSession: the transcript is too large or has no parseable spans.
     """
     if source_bytes(c) > MAX_SOURCE_BYTES:
+        logger.warning(
+            "skipping oversized session %s: over %d MiB build size limit",
+            c.session_id,
+            MAX_SOURCE_BYTES // (1024 * 1024),
+        )
         raise SkipSession("too_large")
     if c.agent == "claude-code" and c.path.endswith(".jsonl"):
         return builder.build_claude_code_map(
