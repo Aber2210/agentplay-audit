@@ -1,0 +1,6 @@
+{"role": "user", "message": {"content": [{"type": "text", "text": "Find where timeout is configured and increase it to 30 seconds."}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Let me look at the workspace."}, {"type": "tool_use", "id": "cur_0_1", "name": "Grep", "input": {"pattern": "TIMEOUT", "path": "/workspace/demo-app"}}, {"type": "tool_use", "id": "cur_1_1", "name": "Read", "input": {"file_path": "/workspace/demo-app/settings.py"}}, {"type": "tool_use", "id": "cur_2_1", "name": "Edit", "input": {"file_path": "/workspace/demo-app/settings.py", "old_string": "TIMEOUT = 10", "new_string": "TIMEOUT = 30"}}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Increased TIMEOUT from 10 to 30 in settings.py."}]}}
+{"role": "user", "message": {"content": [{"type": "text", "text": "Run the settings tests."}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Let me look at the workspace."}, {"type": "tool_use", "id": "cur_0_4", "name": "Shell", "input": {"command": "pytest tests/test_settings.py"}}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Settings tests pass after the timeout change."}]}}

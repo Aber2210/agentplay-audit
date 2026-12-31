@@ -25,6 +25,7 @@ from ._common import (
     _write_digest,
     cache_root,
     logger,
+    materialize_lock,
     prune_orphan_jsonl,
 )
 
@@ -95,20 +96,171 @@ def _opencode_synthesize(con: sqlite3.Connection, session_id: str) -> bytes:
     return ("\n".join(lines) + "\n").encode() if lines else b""
 
 
-def find_opencode_candidates(
-    home: HomeSpec, *, cache_root: Path | None = None
-) -> Iterator[Session]:
-    """Yield a Session per opencode session, materializing each into an NDJSON transcript.
+def _opencode_db_stamp(db: Path) -> str | None:
+    """Cache stamp identity: path digest + db/WAL mtime_ns & size (WAL-aware)."""
+    try:
+        st = db.stat()
+        wal = db.with_name(db.name + "-wal")
+        wst = wal.stat() if wal.is_file() else None
+    except OSError:
+        return None
+    path_hash = hashlib.blake2b(str(db.resolve()).encode("utf-8"), digest_size=8).hexdigest()
+    return (
+        f"{path_hash}:{st.st_mtime_ns}:{st.st_size}:"
+        f"{wst.st_mtime_ns if wst is not None else 0}:"
+        f"{wst.st_size if wst is not None else 0}"
+    )
 
-    ``home.path`` is the opencode data dir (holds ``opencode.db``). Each session is synthesized
-    to ``<cache_root>/<home_label>/<project_id>/<session_id>.jsonl`` and that file becomes the
-    Session's ``abs_path`` - so scanning, redaction, and dedup are all unchanged.
+
+def _safe_rel_jsonl(value: object) -> bool:
+    if not isinstance(value, str) or not value.endswith(".jsonl") or "\\" in value:
+        return False
+    p = Path(value)
+    return not p.is_absolute() and ".." not in p.parts and value not in ("", ".jsonl")
+
+
+def _read_opencode_stamp(
+    stamp_path: Path, db_stamp: str, root: Path
+) -> tuple[set[str], dict[str, str | None], dict[str, int]] | None:
+    """Return (expected rel files, per-file cwd) only if stamp and cache match.
+
+    Short-circuits nothing unless the recorded DB identity matches AND the
+    on-disk ``.jsonl`` set under ``root`` equals the stamp's file set (so a
+    hand-deleted file or leftover orphan forces the full path).
     """
-    db = _opencode_db(home.path)
-    if db is None:
-        logger.debug("Skipping %s (no opencode db)", home.path)
-        return
-    root = (cache_root or opencode_cache_root()) / home.label
+    try:
+        with open(stamp_path, encoding="utf-8") as fh:
+            raw = fh.read(262144)
+        doc = json.loads(raw)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("db") != db_stamp:
+        return None
+    files = doc.get("files")
+    if not isinstance(files, list) or not all(_safe_rel_jsonl(f) for f in files):
+        return None
+    raw_cwds = doc.get("cwds")
+    cwds: dict[str, str | None] = {}
+    if isinstance(raw_cwds, dict):
+        for k, v in raw_cwds.items():
+            if isinstance(k, str) and (v is None or isinstance(v, str)):
+                cwds[k] = v
+    raw_mtimes = doc.get("mtimes")
+    mtimes: dict[str, int] = {}
+    if isinstance(raw_mtimes, dict):
+        for k, v in raw_mtimes.items():
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool):
+                mtimes[k] = v
+    expected = set(files)
+    try:
+        cached = {p.relative_to(root).as_posix() for p in root.rglob("*.jsonl") if p.is_file()}
+        if cached != expected:
+            return None
+        # Verify each file's recorded mtime/size sidecar before trusting the stamp:
+        # a hand-corrupted or replaced cache file must be reconciled by the cold path.
+        for rel_s in expected:
+            abs_p = root / rel_s
+            st = abs_p.stat()
+            record = (abs_p.parent / (abs_p.name + ".digest")).read_text(encoding="ascii").split()
+            if len(record) != 3 or record[1] != str(st.st_mtime_ns) or record[2] != str(st.st_size):
+                return None
+    except (OSError, UnicodeDecodeError):
+        return None
+    return expected, cwds, mtimes
+
+
+def _write_opencode_stamp(
+    stamp_path: Path,
+    db_stamp: str,
+    files: list[str],
+    cwds: dict[str, str | None],
+    mtimes: dict[str, int],
+) -> None:
+    payload = json.dumps(
+        {
+            "db": db_stamp,
+            "files": sorted(files),
+            "cwds": {k: cwds.get(k) for k in sorted(files)},
+            "mtimes": {k: mtimes.get(k, 0) for k in sorted(files)},
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    tmp_path: Path | None = None
+    try:
+        stamp_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp_path = _new_tmp_file(stamp_path)
+        _write_bytes_private(tmp_path, payload)
+        os.replace(tmp_path, stamp_path)
+    except OSError:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+
+
+def _opencode_session_from_cache(
+    abs_path: Path, rel: Path, home_label: str, cwd_str: str | None
+) -> Session | None:
+    try:
+        st = abs_path.stat()
+        mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+    except (OSError, OverflowError, ValueError):
+        return None
+    return Session(
+        agent=AgentKind.OPENCODE,
+        home_label=home_label,
+        abs_path=abs_path,
+        rel_path=rel,
+        size_bytes=st.st_size,
+        mtime=mtime,
+        cwd=Path(cwd_str) if cwd_str else None,
+        secret_findings=[],
+    )
+
+
+def _opencode_materialize_locked(db: Path, root: Path, home_label: str) -> list[Session]:
+    stamp_path = root / ".agentplay-stamp.json"
+    db_stamp = _opencode_db_stamp(db)
+    if db_stamp is not None:
+        hit = _read_opencode_stamp(stamp_path, db_stamp, root)
+        if hit is not None:
+            expected, cwds, mtimes = hit
+            cached_sessions: list[Session] = []
+            for rel_s in sorted(expected):
+                abs_p = root / rel_s
+                try:
+                    prior_st = abs_p.stat()
+                except OSError:
+                    cached_sessions = []
+                    break
+                updated_ms = mtimes.get(rel_s, 0)
+                if not updated_ms:
+                    if not _pin_cache_mtime(abs_p, prior_st.st_mtime * 1000):
+                        logger.debug(
+                            "opencode: could not restore the previous cache mtime "
+                            "for %s; this undated session will be re-read on the "
+                            "next run until it can",
+                            abs_p,
+                        )
+                elif not _pin_cache_mtime(abs_p, updated_ms):
+                    logger.debug(
+                        "opencode: could not pin cache mtime for %s; this session "
+                        "will be re-read on the next run until it can",
+                        abs_p,
+                    )
+                s = _opencode_session_from_cache(abs_p, Path(rel_s), home_label, cwds.get(rel_s))
+                if s is None:
+                    cached_sessions = []
+                    break
+                cached_sessions.append(s)
+            if len(cached_sessions) == len(expected):
+                logger.debug("opencode: warm cache stamp hit for %s", db.name)
+                return cached_sessions
+
+    sessions: list[Session] = []
+    produced: list[str] = []
+    cwds: dict[str, str | None] = {}
+    mtimes: dict[str, int] = {}
+    incomplete = False
     # Copy db(+wal+shm) to a private temp dir first. Opening the live db with
     # `immutable=1` ignores its `-wal` file entirely (hiding every message still
     # in the WAL), while a direct live open can contend with the running agent.
@@ -124,12 +276,12 @@ def find_opencode_candidates(
                     shutil.copyfile(side, tmp_dir / ("opencode.db" + suffix))
         except OSError as exc:
             _warn_unreadable_db("opencode", db, exc)
-            return
+            return []
         try:
             con = sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro", uri=True)
         except sqlite3.Error as exc:
             _warn_unreadable_db("opencode", db, exc)
-            return
+            return []
         try:
             con.row_factory = sqlite3.Row
             try:
@@ -138,7 +290,7 @@ def find_opencode_candidates(
                 ).fetchall()
             except sqlite3.Error as exc:
                 _warn_unreadable_db("opencode", db, exc)
-                return
+                return []
             expected_rel = {
                 (Path(_safe_component(s["project_id"], "unknown")) / f"{_safe_component(s['id'], 'session')}.jsonl").as_posix()
                 for s in rows
@@ -150,35 +302,19 @@ def find_opencode_candidates(
                     data = _opencode_synthesize(con, s["id"])
                 except sqlite3.Error as exc:
                     logger.debug("opencode synthesize failed for session %s: %s", s["id"], exc)
+                    incomplete = True
                     continue
                 if not data:
                     continue
-                # Sanitize both components: an absolute or ``..``-laden project_id/session id would
-                # otherwise let ``root / rel`` write outside the cache (Path drops the left side on an
-                # absolute right side).
                 rel = Path(_safe_component(s["project_id"], "unknown")) / (
                     f"{_safe_component(s['id'], 'session')}.jsonl"
                 )
                 abs_path = root / rel
-                # Same contract as the Cursor composer cache: other readers use
-                # these files' mtimes as the session's timestamp, so a file is only
-                # rewritten when its bytes change. An unconditional rewrite would
-                # stamp every OpenCode session "now" and re-qualify all of them for
-                # the look-back window on every run.
                 updated_ms = s["time_updated"] or 0
-                # Same contract as the composer materializer: an undatable session
-                # must keep the timestamp it already had rather than gaining the
-                # write time, which would re-qualify it for the look-back window.
                 try:
                     prior_mtime = abs_path.stat().st_mtime if abs_path.is_file() else None
                 except OSError:
                     prior_mtime = None
-                # A sidecar record (content digest + cache stat) lets an unchanged
-                # cache file be verified without reading the whole transcript back
-                # into memory on every scan, while a replaced/rewritten cache file
-                # (different mtime or size) still falls back to the byte compare.
-                # Caches written before the sidecar existed fall back to the byte
-                # compare once and then gain the sidecar.
                 digest = hashlib.blake2b(data, digest_size=16).hexdigest()
                 digest_path = abs_path.with_name(abs_path.name + ".digest")
                 try:
@@ -212,6 +348,7 @@ def find_opencode_candidates(
                     if tmp_path is not None:
                         with contextlib.suppress(OSError):
                             tmp_path.unlink()
+                    incomplete = True
                     continue
                 if not updated_ms:
                     if prior_mtime is not None and not _pin_cache_mtime(abs_path, prior_mtime * 1000):
@@ -238,23 +375,55 @@ def find_opencode_candidates(
                 try:
                     mtime = datetime.fromtimestamp(updated_ms / 1000, tz=UTC)
                 except (OverflowError, OSError, TypeError, ValueError):
-                    # A corrupt time_updated skips the timestamp, not the session or the run.
                     try:
                         mtime = datetime.fromtimestamp(abs_path.stat().st_mtime, tz=UTC)
                     except OSError:
+                        incomplete = True
                         continue
-                yield Session(
+                rel_s = rel.as_posix()
+                produced.append(rel_s)
+                cwds[rel_s] = directory if isinstance(directory, str) and directory else None
+                mtimes[rel_s] = int(updated_ms) if isinstance(updated_ms, int | float) and not isinstance(updated_ms, bool) else 0
+                sessions.append(Session(
                     agent=AgentKind.OPENCODE,
-                    home_label=home.label,
+                    home_label=home_label,
                     abs_path=abs_path,
                     rel_path=rel,
                     size_bytes=len(data),
                     mtime=mtime,
                     cwd=Path(directory) if directory else None,
                     secret_findings=[],
-                )
+                ))
             # Runs only when the scan loop above exhausts normally (not on early
             # generator close or abort): sessions deleted from the DB leave no cache.
             prune_orphan_jsonl(root, expected_rel)
+            if not incomplete and db_stamp is not None and _opencode_db_stamp(db) == db_stamp:
+                # Only stamp if the DB did not change under us mid-decode.
+                _write_opencode_stamp(stamp_path, db_stamp, produced, cwds, mtimes)
         finally:
             con.close()
+    return sessions
+
+
+def find_opencode_candidates(
+    home: HomeSpec, *, cache_root: Path | None = None
+) -> Iterator[Session]:
+    """Yield a Session per opencode session, materializing each into an NDJSON transcript.
+
+    ``home.path`` is the opencode data dir (holds ``opencode.db``). Each session is synthesized
+    to ``<cache_root>/<home_label>/<project_id>/<session_id>.jsonl`` and that file becomes the
+    Session's ``abs_path`` - so scanning, redaction, and dedup are all unchanged.
+
+    Materialization runs inside a cross-process ``materialize_lock`` and finishes
+    (and stamps) before yielding, so concurrent processes serialize and later
+    ones hit the stamp instead of decoding again. An unchanged DB whose stamp
+    matches and whose expected cache files all exist skips the copy/decode loop.
+    """
+    db = _opencode_db(home.path)
+    if db is None:
+        logger.debug("Skipping %s (no opencode db)", home.path)
+        return
+    root = (cache_root or opencode_cache_root()) / home.label
+    with materialize_lock(root / ".materialize.lock", timeout=120.0):
+        sessions = _opencode_materialize_locked(db, root, home.label)
+    yield from sessions

@@ -32,7 +32,12 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers.zed import pa
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-# Updated for T20 bridge alignment: non-text textChars/outcome/errClass parity (MAP_BUILD_REVISION=3); see docs/architecture-and-beta-review.md.
+# Updated for T20 bridge alignment: non-text textChars/outcome/errClass parity (see docs/architecture-and-beta-review.md).
+# MAP_BUILD_REVISION=4 (T24: non-truncated prompt.chars across span parsers, span compaction bridge,
+# exact shell-command retry fingerprint, scp/URL remote userinfo cleanup): bridge semantics changed for
+# real-world long prompts/compactions/remotes, but all 14 committed baseline fixtures have prompts <=2000
+# chars and no non-Claude compaction/scp-user remote, so EXPECTED_HASHES below are unchanged (verified
+# against HEAD via field-by-field diff in .remediation-work/w1a/golden_diff.py).
 EXPECTED_HASHES: dict[str, str] = {'fixture:antigravity': '255ab505fbd08bcb580ad1345cf9547a98cbbcb8361db4887bd93cae9364b4e4',
  'fixture:qoder': '4474ac9aefa7101a249a9d56f352b6a70bedee738ea55c30b4a3170ee1214289',
  'fixture:trae': '105eabab9fd73562ddefc63cce13cb2bc022ae1b1610fe79c13908078abe02b4',

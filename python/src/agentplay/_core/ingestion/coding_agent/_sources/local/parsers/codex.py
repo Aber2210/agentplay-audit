@@ -268,6 +268,7 @@ def parse_codex(
         },
     )
     all_spans.insert(0, root_span)
+    all_spans.extend(_compaction_spans(lines, trace_id, root_id))
     incomplete_turns = [turn for turn in turns if turn.get("usage_incomplete")]
     # native_ledger_rejected covers the case a rejected native ledger leaves no
     # turn to mark: e.g. token_usage_record lines with no matching legacy
@@ -290,6 +291,50 @@ def parse_codex(
         spans=all_spans,
     )
     return trace, all_spans
+
+
+def _compaction_spans(lines: list[dict], trace_id: str, root_id: str) -> list[SpanData]:
+    """Codex rollout compaction records -> root-level compaction spans.
+
+    Codex writes either a top-level ``type="compacted"`` record or an
+    ``event_msg`` with ``payload.type="context_compacted"``; when both describe
+    the same timestamp only one span is emitted.
+    """
+    from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
+        make_compaction_span,
+    )
+
+    out: list[SpanData] = []
+    compacted_ts: set[object] = set()
+    for line in lines:
+        if line.get("type") != "compacted":
+            continue
+        ts = safe_parse_dt(line.get("timestamp"))
+        if ts is None:
+            continue
+        compacted_ts.add(line.get("timestamp"))
+        out.append(
+            make_compaction_span(
+                trace_id=trace_id, parent_id=root_id, start_time=ts, seq=len(out) + 1
+            )
+        )
+    for line in lines:
+        payload = line.get("payload")
+        if (
+            line.get("type") != "event_msg"
+            or line.get("timestamp") in compacted_ts
+            or not isinstance(payload, dict)
+            or payload.get("type") != "context_compacted"
+        ):
+            continue
+        ts = safe_parse_dt(line.get("timestamp"))
+        if ts is not None:
+            out.append(
+                make_compaction_span(
+                    trace_id=trace_id, parent_id=root_id, start_time=ts, seq=len(out) + 1
+                )
+            )
+    return out
 
 
 _CODEX_INJECTED_PREFIXES = (

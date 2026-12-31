@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 import os
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from typing import Any
 
 from agentplay._core.ingestion.coding_agent._sources._base import (
     MAX_SESSION_BYTES,
+    NoParserError,
     OversizedSessionError,
 )
 from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
@@ -123,6 +125,7 @@ _LOCAL_HOME_ATTRS: tuple[str, ...] = (
     "qoder_homes",
 )
 _OPTIONAL_HOME_ATTRS: tuple[str, ...] = _LOCAL_HOME_ATTRS[2:]
+_SPANS_CACHE_MAX = 32
 
 # AgentType -> parser function; kept module-level so registration tests and tools
 # can verify complete dispatch coverage (see test_ls_home/parser guards).
@@ -212,9 +215,9 @@ class LocalSource:
                     identity.github_username,
                 )
         self._file_index: dict[str, _FileRef] | None = None
-        # session_id -> (cache key, spans) for the last two parsed sessions, so
-        # build/title/task-label passes share one parse. See get_spans_by_session.
-        self._spans_cache: dict[str, tuple[tuple[str], list[SpanData]]] = {}
+        # session_id -> (cache key, spans) LRU of the last _SPANS_CACHE_MAX sessions.
+        # Keys include live file mtime/size so an edited file never serves stale spans.
+        self._spans_cache: OrderedDict[str, tuple[tuple[Any, ...], list[SpanData]]] = OrderedDict()
         self._claude_code_families: dict[str, set[Path]] = {}
         self._slug_cache: dict[str, str | None] = {}
         # Per-agent file-discovery tally, filled in by
@@ -1217,6 +1220,13 @@ class LocalSource:
         home: Path,
     ) -> tuple[str, _FileRef] | None:
         """Index one ZCode model-io rollout (read in place)."""
+        session_id = _zcode_session_id(jsonl_file)
+        if session_id.rsplit(":", 1)[-1].startswith("sess_subagent_"):
+            # Independent subagent rollout file: its content is its own agent's
+            # run, and admitting it as a main session puts subagent runs in the
+            # top-level viewer list (same exclusion Cursor/Copilot use).
+            self._record_discovery("zcode", "subagent_component")
+            return None
         # A model_io record carries the full request (system prompt, tool
         # schemas), so ONE line can pass 5 MB; at the default cap detection
         # saw a truncated line and dropped an otherwise valid session.
@@ -1235,11 +1245,9 @@ class LocalSource:
             self._record_discovery("zcode", "no_conversation")
             return None
 
-        # `model-io-sess_<id>.jsonl` -> `sess_<id>`; subagent rollouts
-        # (`model-io-sess_subagent_<id>`) keep their own id and index as
-        # their own sessions. The slim mirror
-        # (`model-io-sess_<id>.jsonl.slim.jsonl`) must map to the same id.
-        session_id = _zcode_session_id(jsonl_file)
+        # `model-io-sess_<id>.jsonl` -> `sess_<id>`; the slim mirror
+        # (`model-io-sess_<id>.jsonl.slim.jsonl`) maps to the same id.
+        # `sess_subagent_` rollouts were already excluded above.
         mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
 
         self._record_discovery("zcode", "indexed")
@@ -1387,29 +1395,35 @@ class LocalSource:
         return results
 
     def get_spans_by_session(self, session_id: str) -> list[SpanData]:
-        """Spans for one session, memoized (up to 2 hot sessions) for this build pass.
+        """Spans for one session, memoized in a bounded LRU of up to 32 sessions.
 
-        The pipeline typically calls this once per non-Claude session for the map
-        (titles and task labels share ``local_titles``), and repeat callers or a
-        resumed pass can hit the same session again; parsing a 13 MB transcript
-        twice is what the 2-entry cache avoids. Every return value is a deep copy
-        of the cached spans so callers that mutate a span's attributes (or reorder
-        the list) cannot corrupt later callers' view of the session.
+        Every return value is a deep copy of the cached spans so callers that
+        mutate a span's attributes (or reorder the list) cannot corrupt later
+        callers' view of the session. The cache key includes the file's live
+        ``mtime_ns`` and size in addition to the indexed path/mtime, so editing
+        the transcript invalidates the entry even before a re-index.
         """
         index = self._build_index()
         ref = index.get(session_id)
         if not ref:
             logger.debug("Session not found in index: %s", session_id)
             return []
-        key = (_ref_cache_key(ref),)
+        try:
+            st = ref.path.stat()
+            sig: tuple[int, int] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = (0, 0)
+        key: tuple[Any, ...] = (_ref_cache_key(ref), *sig)
         cached = self._spans_cache.get(session_id)
         if cached is not None and cached[0] == key:
+            self._spans_cache.move_to_end(session_id)
             return copy.deepcopy(cached[1])
         spans = self._parse_spans(session_id)
         if spans:
-            if len(self._spans_cache) >= 2:
-                self._spans_cache.clear()
             self._spans_cache[session_id] = (key, spans)
+            self._spans_cache.move_to_end(session_id)
+            while len(self._spans_cache) > _SPANS_CACHE_MAX:
+                self._spans_cache.popitem(last=False)
             return copy.deepcopy(spans)
         return spans
 
@@ -1492,7 +1506,7 @@ class LocalSource:
             parser = _PARSER_BY_AGENT.get(ref.agent)
         if not parser:
             logger.warning("No parser registered for agent type %s (session %s)", ref.agent, session_id)
-            return []
+            raise NoParserError(f"{ref.agent} ({session_id})")
 
         _, spans = parser(
             data=data,

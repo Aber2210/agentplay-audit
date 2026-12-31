@@ -124,6 +124,7 @@ def parse_trae(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 "cwd": cwd,
                 # Trae's memento blob records no token counts.

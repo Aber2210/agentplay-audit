@@ -102,7 +102,12 @@ jobs:
       - name: Clean-tree guard
         run: python3 scripts/check_clean.py --strict
 
-      - name: Context ledger gate
+      - name: Context ledger consistency check (PR)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/context_gate.py check --repo .
+
+      - name: Context ledger final gate (push/main)
+        if: github.event_name != 'pull_request'
         run: python3 scripts/context_gate.py check --repo . --final
 
       - name: CLI smoke
@@ -173,7 +178,12 @@ jobs:
       - name: Clean-tree guard
         run: python scripts/check_clean.py --strict
 
-      - name: Context ledger gate
+      - name: Context ledger consistency check (PR)
+        if: github.event_name == 'pull_request'
+        run: python scripts/context_gate.py check --repo .
+
+      - name: Context ledger final gate (push/main)
+        if: github.event_name != 'pull_request'
         run: python scripts/context_gate.py check --repo . --final
 
       - name: CLI smoke

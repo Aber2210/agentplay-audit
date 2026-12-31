@@ -98,6 +98,44 @@ def normalize_file_path_arg(
     return args
 
 
+def make_compaction_span(
+    *,
+    trace_id: str,
+    parent_id: str,
+    start_time: Any,
+    seq: int,
+    trigger: str | None = None,
+    pre_tokens: int | None = None,
+    post_tokens: int | None = None,
+) -> Any:
+    """Build a root-level compaction marker span (never a turn's child).
+
+    Carries only the ``compaction`` marker plus optional token counts/trigger;
+    prompt/summary text never enters span attributes. ``build_map_from_spans``
+    turns these spans into ``kind="compaction"`` map events.
+    """
+    from agentplay._core.ingestion.coding_agent.spans import SpanData
+
+    attributes: dict[str, Any] = {"compaction": True}
+    if trigger in ("auto", "manual"):
+        attributes["compaction.trigger"] = trigger
+    if isinstance(pre_tokens, int) and not isinstance(pre_tokens, bool) and pre_tokens >= 0:
+        attributes["preTokens"] = pre_tokens
+    if isinstance(post_tokens, int) and not isinstance(post_tokens, bool) and post_tokens >= 0:
+        attributes["postTokens"] = post_tokens
+    return SpanData(
+        span_id=f"{trace_id}:compaction:{seq}",
+        trace_id=trace_id,
+        parent_id=parent_id,
+        name="Compaction",
+        span_kind="CHAIN",
+        status_code="OK",
+        start_time=start_time,
+        end_time=start_time,
+        attributes=attributes,
+    )
+
+
 def make_tool_span(
     *,
     trace_id: str,

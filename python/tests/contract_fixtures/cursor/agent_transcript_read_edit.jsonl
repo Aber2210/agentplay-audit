@@ -1,0 +1,6 @@
+{"role": "user", "message": {"content": [{"type": "text", "text": "Read README.md and rename the setup heading to Installation."}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Let me look at the workspace."}, {"type": "tool_use", "id": "cur_0_1", "name": "Read", "input": {"file_path": "/workspace/demo-app/README.md"}}, {"type": "tool_use", "id": "cur_1_1", "name": "StrReplace", "input": {"file_path": "/workspace/demo-app/README.md", "old_string": "## Setup", "new_string": "## Installation"}}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Renamed the README heading from Setup to Installation."}]}}
+{"role": "user", "message": {"content": [{"type": "text", "text": "Check git diff to review the edit."}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Let me look at the workspace."}, {"type": "tool_use", "id": "cur_0_4", "name": "Shell", "input": {"command": "git diff README.md"}}]}}
+{"role": "assistant", "message": {"content": [{"type": "text", "text": "Reviewed the one-line diff."}]}}

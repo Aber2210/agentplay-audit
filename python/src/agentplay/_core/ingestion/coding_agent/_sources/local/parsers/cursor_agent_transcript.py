@@ -202,6 +202,7 @@ def parse_cursor_agent_transcript(
                 end_time=turn_end,
                 attributes={
                     "input.value": user_query[:2000] if user_query else "",
+                    "prompt.chars": len(user_query) if user_query else 0,
                     "output.value": assistant_text[:2000] if assistant_text else "",
                     "cwd": "",
                     # No billed usage in this format — emit explicit zeros so the

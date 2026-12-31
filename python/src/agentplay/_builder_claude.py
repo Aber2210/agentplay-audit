@@ -8,6 +8,7 @@ via ``claude_common``, keeping the two Claude readers from drifting apart.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -27,6 +28,8 @@ from ._builder_rules import (
     clean_uuid_label,
 )
 from ._core.ingestion.coding_agent.claude_common import decode_claude_line, numeric_usage
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- Claude Code
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -175,7 +178,11 @@ def _tool_result_ids(path: Path, wanted: set[str]) -> set[str]:
 
 
 def _read_claude_transcript(
-    b: Any, path: Path, agent_id: str, child_links: dict[str, str]
+    b: Any,
+    path: Path,
+    agent_id: str,
+    child_links: dict[str, str],
+    _info: dict[str, Any] | None = None,
 ) -> None:
     """One Claude Code JSONL (main or subagent) into events.
 
@@ -189,13 +196,18 @@ def _read_claude_transcript(
     tool_events: dict[str, dict[str, Any]] = {}  # tool_use id -> event; hook errors link back to it
     ready_ts: float | None = None  # when the agent last had new input (user turn / tool result)
     last_text = ""  # last assistant text block; only its length feeds classify_outcome, never stored
+    saw_sidechain = False
+    saw_main_conv = False
+    head_records: list[dict[str, Any]] = []
+    complete = True
     with path.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
+        for line_no, line in enumerate(fh):
             # The event cap is a budget, not only a product limit: `add()` stops
             # appending at MAX_EVENTS, but parsing, classifying and shlex-splitting
             # the remaining lines still cost full price. Stop reading once the map
             # is truncated instead of paying for a map that can never grow.
             if b.truncated:
+                complete = False
                 break
             if not line.strip():
                 # A blank line is layout, not missing input; counting it would make
@@ -207,6 +219,15 @@ def _read_claude_transcript(
                 # the session down (O-03).
                 b.skipped_lines += 1
                 continue
+            if _info is not None:
+                typ_d = d.get("type")
+                if typ_d in ("user", "assistant"):
+                    if d.get("isSidechain") is True:
+                        saw_sidechain = True
+                    else:
+                        saw_main_conv = True
+                if line_no < 4001:
+                    head_records.append(d)
             ts = _parse_ts(d.get("timestamp"))
             if ts is None:
                 b.skipped_lines += 1
@@ -455,6 +476,10 @@ def _read_claude_transcript(
         ev.pop("_prIntent", None)
         if (ev.get("vcs") or {}).get("action") == "pr_create":
             ev["vcs"]["action"] = "pr_create_failed"
+    if _info is not None:
+        _info["role"] = "subagent" if (saw_sidechain and not saw_main_conv) else "root"
+        _info["head_records"] = head_records
+        _info["complete"] = complete
 
 
 def build_claude_code_map(
@@ -465,6 +490,7 @@ def build_claude_code_map(
     cli_version: str = "",
     resolver: RepoResolver | None = None,
     tasks: list[dict[str, Any]] | None = None,
+    _pass_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a map for one Claude Code session file (plus its subagent transcripts)."""
     from .builder import MapBuilder
@@ -473,7 +499,8 @@ def build_claude_code_map(
     b = MapBuilder(path_mode=path_mode, hmac_key=hmac_key, resolver=resolver)
     b.task_specs = tasks
     links: dict[str, str] = {}
-    _read_claude_transcript(b, transcript, "main", links)
+    main_info: dict[str, Any] = {}
+    _read_claude_transcript(b, transcript, "main", links, _info=main_info)
     launch_by_child = {e["child"]: e for e in b.events if e.get("child")}
     sub_dir = transcript.with_suffix("") / "subagents"
     if sub_dir.is_dir():
@@ -514,12 +541,25 @@ def build_claude_code_map(
                 child = ev.get("child")
                 if child:
                     launch_by_child.setdefault(child, ev)
+    try:
+        if transcript.stat().st_size > ROLE_READ_MAX_BYTES:
+            role: str | None = "root"
+        elif main_info.get("complete"):
+            role = main_info.get("role")
+        else:
+            role = _claude_role(transcript)
+    except Exception:  # a role is metadata; never fail the map over it
+        logger.debug("claude role lookup failed", exc_info=True)
+        role = None
+    if _pass_info is not None:
+        _pass_info["head_records"] = main_info.get("head_records", [])
+        _pass_info["complete"] = bool(main_info.get("complete"))
     doc = b.finish(
         session={
             "id": f"local:claude-code:{transcript.stem}",
             "agentTool": "claude-code",
             "cliVersion": cli_version,
-            "role": _claude_role(transcript),
+            "role": role,
             "parentSessionId": None,
         }
     )
@@ -548,6 +588,7 @@ def _claude_role(transcript: Path) -> str | None:
             return "subagent"
         return "root"
     except Exception:  # a role is metadata; never fail the map over it
+        logger.debug("_claude_role read failed", exc_info=True)
         return None
 
 

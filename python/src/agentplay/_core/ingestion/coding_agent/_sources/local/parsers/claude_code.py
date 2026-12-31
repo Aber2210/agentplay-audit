@@ -358,6 +358,7 @@ def parse_claude_code(
             end_time=turn_end,
             attributes={
                 "input.value": user_query[:2000] if user_query else "",
+                "prompt.chars": len(user_query),
                 "output.value": assistant_text[:2000] if assistant_text else "",
                 "cwd": turn_cwd or "",
                 "llm.token_count.prompt": context_window_prompt,

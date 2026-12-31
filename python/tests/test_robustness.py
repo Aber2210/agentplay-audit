@@ -528,7 +528,64 @@ def test_failures_are_hidden_without_verbose(monkeypatch, capsys) -> None:
     monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: _report())
     monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
     assert cli.main(["build"]) == 1
-    assert "s1: boom" not in capsys.readouterr().out
+    captured = capsys.readouterr()
+    # Error details stay out of the human stdout summary, but a bounded stderr
+    # digest points the user at them (and at -v).
+    assert "s1: boom" not in captured.out
+    assert "s1: boom" in captured.err
+    assert "-v" in captured.err
+
+
+def test_build_non_verbose_stderr_shows_first_three_errors_only(monkeypatch, capsys) -> None:
+    errors = [f"s{i}: failure MARKER-{i}" for i in range(4)]
+    errors[3] = "s3: failure FOURTH-UNIQUE-MARKER"
+    rep = _report(found=4, failed=4, errors=errors)
+    monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: rep)
+    monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
+    assert cli.main(["build"]) == 1
+    captured = capsys.readouterr()
+    for i in range(3):
+        assert f"MARKER-{i}" in captured.err
+    assert "FOURTH-UNIQUE-MARKER" not in captured.err
+    assert "1 more" in captured.err or "4 total" in captured.err
+    assert "-v" in captured.err
+    assert "FOURTH-UNIQUE-MARKER" not in captured.out and "MARKER-0" not in captured.out
+    assert "4 failed" in captured.out
+
+
+def test_build_non_verbose_stderr_hint_without_overflow(monkeypatch, capsys) -> None:
+    rep = _report(failed=2, errors=["s1: E1", "s2: E2"])
+    monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: rep)
+    monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
+    assert cli.main(["build"]) == 1
+    captured = capsys.readouterr()
+    assert "E1" in captured.err and "E2" in captured.err
+    assert "more failure" not in captured.err
+    assert "-v" in captured.err
+
+
+def test_build_verbose_prints_all_errors_to_stdout(monkeypatch, capsys) -> None:
+    errors = [f"err-detail-{i}" for i in range(4)]
+    rep = _report(failed=4, errors=errors)
+    monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: rep)
+    monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
+    assert cli.main(["build", "-v"]) == 1
+    captured = capsys.readouterr()
+    for e in errors:
+        assert e in captured.out
+    assert "!" not in captured.err
+
+
+def test_build_json_stdout_stays_pure_json_with_stderr_digest(monkeypatch, capsys) -> None:
+    errors = [f"json-error-{i}" for i in range(4)]
+    rep = _report(found=4, failed=4, errors=errors)
+    monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: rep)
+    monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
+    assert cli.main(["build", "--json"]) == 1
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert data["failed"] == 4 and data["errors"] == errors
+    assert "json-error-0" in captured.err and "json-error-3" not in captured.err
 
 
 def test_static_assets_cache_immutable_and_html_revalidates(tmp_path, monkeypatch) -> None:

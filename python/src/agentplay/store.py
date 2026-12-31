@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -202,6 +203,217 @@ INDEX_ONLY_FIELDS = (
     "builtWith", "bytesGz", "pathMode", "updatedAt", "endedAt", "buildRevision",
 )
 
+# Budget for taskTitles (positional list of per-turn labels, see _with_task_titles):
+# at most 200 entries and 200 characters per label, so a huge prompt list cannot
+# bloat index.json without bound. Positions stay intact (truncate, never drop middle).
+_MAX_TASK_TITLES = 200
+_MAX_TASK_TITLE_CHARS = 200
+
+# Valid directory names directly under cache/ for cache status/clear.
+_CACHE_AGENT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# Reparse point flag (covers Windows junctions and directory symlinks).
+_REPARSE_FLAG = 0x400
+_CACHE_MAX_DEPTH = 32
+
+
+def _sanitize_task_titles_row(row: Any) -> None:
+    if not isinstance(row, dict):
+        return
+    titles = row.get("taskTitles")
+    if not isinstance(titles, list):
+        return
+    clean = [t[:_MAX_TASK_TITLE_CHARS] if isinstance(t, str) else t for t in titles[:_MAX_TASK_TITLES]]
+    if clean != titles:
+        row["taskTitles"] = clean
+
+
+def _numeric_mtime(row: dict[str, Any]) -> float | None:
+    val = row.get("sourceMtime") if isinstance(row, dict) else None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    if f != f or f in (float("inf"), float("-inf")):
+        return None
+    return f
+
+
+def _is_stale_mtime(disk_row: dict[str, Any], new_row: dict[str, Any]) -> bool:
+    disk_mt = _numeric_mtime(disk_row)
+    new_mt = _numeric_mtime(new_row)
+    return disk_mt is not None and new_mt is not None and disk_mt > new_mt
+
+
+def _validate_cache_agent(agent: str | None) -> None:
+    if agent is None:
+        return
+    if (
+        not isinstance(agent, str)
+        or not _CACHE_AGENT_RE.fullmatch(agent)
+        or "/" in agent
+        or "\\" in agent
+        or ".." in agent
+    ):
+        raise ValueError(f"invalid cache agent name: {agent!r}")
+
+
+def _is_link_like_lstat(path: Path, st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE_FLAG)
+
+
+def _cache_entry_stats(path: Path, depth: int = 0) -> tuple[int, int]:
+    """(files, bytes) for regular files under ``path``, never entering links/junctions."""
+    if depth > _CACHE_MAX_DEPTH:
+        return 0, 0
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0, 0
+    if _is_link_like_lstat(path, st):
+        return 0, 0
+    if stat.S_ISREG(st.st_mode):
+        return 1, st.st_size
+    if not stat.S_ISDIR(st.st_mode):
+        return 0, 0
+    files = size = 0
+    try:
+        with os.scandir(path) as it:
+            entries = list(it)
+    except OSError:
+        return 0, 0
+    for entry in entries:
+        try:
+            est = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        p = Path(entry.path)
+        if _is_link_like_lstat(p, est):
+            continue
+        if stat.S_ISREG(est.st_mode):
+            files += 1
+            size += est.st_size
+        elif stat.S_ISDIR(est.st_mode) and depth < _CACHE_MAX_DEPTH:
+            f, b = _cache_entry_stats(p, depth + 1)
+            files += f
+            size += b
+    return files, size
+
+
+def _delete_cache_entry(path: Path, depth: int = 0) -> tuple[int, bool]:
+    """Delete ``path`` without following links/junctions; return (bytes freed, removed).
+
+    Regular file bytes are counted from lstat right before unlinking in the same
+    single pass (no extra tree walk). Symlink/junction targets are never touched.
+    """
+    if depth > _CACHE_MAX_DEPTH:
+        return 0, False
+    try:
+        st = path.lstat()
+    except OSError:
+        return 0, False
+    if _is_link_like_lstat(path, st) or not stat.S_ISDIR(st.st_mode):
+        freed = st.st_size if stat.S_ISREG(st.st_mode) else 0
+        try:
+            os.unlink(path)
+            return freed, True
+        except OSError:
+            pass
+        # Windows directory symlinks / junctions are removed with rmdir, not unlink.
+        try:
+            os.rmdir(path)
+            return 0, True
+        except OSError:
+            return 0, False
+    freed = 0
+    try:
+        with os.scandir(path) as it:
+            children = [Path(e.path) for e in it]
+    except OSError:
+        return 0, False
+    for child in children:
+        child_freed, _ = _delete_cache_entry(child, depth + 1)
+        freed += child_freed
+    try:
+        os.rmdir(path)
+    except OSError:
+        # Non-empty leftovers (e.g. locked file) keep the directory; contents already freed.
+        return freed, False
+    return freed, True
+
+
+def cache_status(base: Path | None = None, *, agent: str | None = None) -> dict:
+    """Summarize ``<base>/cache`` as ``{"cacheRoot": ..., "agents": {name: {files, bytes}}}``.
+
+    Never follows symlinks or junctions. When ``agent`` is given only that key is
+    returned (``{"files": 0, "bytes": 0}`` if absent). Raises ``ValueError`` on an
+    invalid agent name.
+    """
+    _validate_cache_agent(agent)
+    root_dir = Path(base) if base is not None else root()
+    cache_root = root_dir / "cache"
+    agents: dict[str, dict[str, int]] = {}
+    if agent is not None:
+        f, b = _cache_entry_stats(cache_root / agent)
+        agents[agent] = {"files": f, "bytes": b}
+    else:
+        try:
+            with os.scandir(cache_root) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            entries = []
+        for entry in entries:
+            p = Path(entry.path)
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_link_like_lstat(p, st) or not stat.S_ISDIR(st.st_mode):
+                continue
+            f, b = _cache_entry_stats(p)
+            agents[entry.name] = {"files": f, "bytes": b}
+    return {"cacheRoot": str(cache_root), "agents": agents}
+
+
+def clear_cache(base: Path | None = None, *, agent: str | None = None) -> dict:
+    """Clear ``<cache_root>/<agent>`` or every entry directly under ``<cache_root>``.
+
+    Only removes entries inside ``cache_root``; symlinks/junctions are unlinked
+    (or rmdir'd as reparse points) without touching their targets. Nothing outside
+    ``cache_root`` (maps/, index.json, account.json) is touched. Returns
+    ``{"cacheRoot": ..., "cleared": sorted(names), "bytesFreed": n}``.
+    """
+    _validate_cache_agent(agent)
+    root_dir = Path(base) if base is not None else root()
+    cache_root = root_dir / "cache"
+    cleared: list[str] = []
+    freed_total = 0
+    try:
+        root_st = cache_root.lstat()
+    except OSError:
+        return {"cacheRoot": str(cache_root), "cleared": [], "bytesFreed": 0}
+    # A cache/ link itself is never followed into an external directory.
+    if _is_link_like_lstat(cache_root, root_st) or not stat.S_ISDIR(root_st.st_mode):
+        return {"cacheRoot": str(cache_root), "cleared": [], "bytesFreed": 0}
+
+    if agent is not None:
+        targets = [(agent, cache_root / agent)]
+    else:
+        try:
+            with os.scandir(cache_root) as it:
+                names = sorted(e.name for e in it)
+        except OSError:
+            names = []
+        targets = [(name, cache_root / name) for name in names]
+
+    for name, target in targets:
+        try:
+            target.lstat()
+        except OSError:
+            continue
+        freed, _ = _delete_cache_entry(target)
+        freed_total += freed
+        cleared.append(name)
+    return {"cacheRoot": str(cache_root), "cleared": sorted(cleared), "bytesFreed": freed_total}
+
 class Store:
     """Read/write access to the local index and map files."""
 
@@ -276,16 +488,19 @@ class Store:
                 # Keep the pre-repair disk rows as our merge baseline: rows we
                 # intentionally drop (bad/alias/duplicate) are then deletions in the
                 # three-way merge, while concurrent writers' additions survive.
+                # json.loads already produced a fresh, exclusively owned object
+                # graph, so only the merge base needs a deep copy -- not the live
+                # index too (cold load does at most one full-table deepcopy).
                 self._base_snapshot = copy.deepcopy(sessions)
                 index, repaired = self._drop_bad_rows(sessions)
                 index, id_mismatch = self._drop_mismatched_id_rows(index)
                 repaired = repaired or id_mismatch
                 index, merged = self._drop_alias_rows(index)
                 repaired = repaired or merged
-                before = copy.deepcopy(index)
+                before_keys = set(index)
                 index = self._reconcile_orphans(index)
-                self._scan_only.update(set(index) - set(before))
-                changed = repaired or (index != before)
+                self._scan_only.update(set(index) - before_keys)
+                changed = repaired or (set(index) != before_keys)
                 self._index = index
                 self._index_stamp = read_stamp
                 if changed:
@@ -619,6 +834,8 @@ class Store:
         """
         if self._index is None:
             _ = self.index
+        for r in (self._index or {}).values():
+            _sanitize_task_titles_row(r)
         with self._lock, _PROCESS_INDEX_LOCK, _exclusive_index_lock(self.base):
             index = self._index or {}
             if merge:
@@ -637,6 +854,9 @@ class Store:
                             result[sid] = row
                         continue
                     prev_disk = result.get(sid)
+                    if isinstance(prev_disk, dict) and _is_stale_mtime(prev_disk, row):
+                        # Another writer already committed a build from a newer source.
+                        continue
                     base_row = base.get(sid)
                     if isinstance(prev_disk, dict) and isinstance(base_row, dict):
                         merged = dict(prev_disk)
@@ -650,7 +870,7 @@ class Store:
                         result[sid] = row
                 index = result
                 self._index = index
-            body = json.dumps({"version": INDEX_VERSION, "sessions": index}, separators=(",", ":"))
+            body = json.dumps({"version": INDEX_VERSION, "sessions": index}, separators=(",", ":"), allow_nan=False)
             _atomic_write(self.index_path, body.encode("utf-8"))
             self._base_snapshot = copy.deepcopy(index)
             self._scan_only.clear()
@@ -725,8 +945,15 @@ class Store:
             self.index[session_id] = {**row, "key": map_key(session_id)}
             self._scan_only.discard(session_id)
 
-    def put(self, doc: dict[str, Any], row: dict[str, Any]) -> None:
-        """Store one map document and its index row."""
+    def put(self, doc: dict[str, Any], row: dict[str, Any], *, guard_stale: bool = True) -> bool:
+        """Store one map document and its index row.
+
+        Returns True when staged, or False when ``guard_stale`` skipped the write
+        because ``index.json`` on disk already has a strictly larger numeric
+        ``sourceMtime`` for the same session (a slower process arriving late with
+        an older transcript). Callers that ignore the return value are unaffected;
+        rows without a numeric ``sourceMtime`` (e.g. imports) are never blocked.
+        """
         sid = doc["session"]["id"]
         if not isinstance(sid, str) or not sid:
             raise ValueError("map session.id must be a non-empty string")
@@ -736,9 +963,22 @@ class Store:
         # needs a rebuild from maps/.
         with self._lock:
             index = self.index
-            _atomic_write(self.maps_dir / f"{key}.json", _canonical(doc))
-            index[sid] = {**row, "key": key}
+            if guard_stale and _numeric_mtime(row) is not None:
+                with _PROCESS_INDEX_LOCK, _exclusive_index_lock(self.base):
+                    disk_row = self._read_disk_rows().get(sid)
+                    if disk_row is not None and _is_stale_mtime(disk_row, row):
+                        index[sid] = copy.deepcopy(disk_row)
+                        if self._base_snapshot is not None:
+                            self._base_snapshot[sid] = copy.deepcopy(disk_row)
+                        self._scan_only.discard(sid)
+                        return False
+            payload = _canonical(doc)
+            _atomic_write(self.maps_dir / f"{key}.json", payload)
+            staged = {**row, "key": key}
+            _sanitize_task_titles_row(staged)
+            index[sid] = staged
             self._scan_only.discard(sid)
+            return True
 
     def get(self, session_id: str) -> dict[str, Any] | None:
         row = self.index.get(session_id)
@@ -788,4 +1028,4 @@ class Store:
 
 
 def _canonical(doc: dict[str, Any]) -> bytes:
-    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")

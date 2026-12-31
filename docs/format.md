@@ -198,7 +198,7 @@ Every event has these fields:
 - **Failures.** A failed tool, MCP or subagent call can carry the following:
   - `errClass`: one of `exit_code`, `timeout`, `not_found`, `validation`, `permission_denied`, `blocked`, `stale_file`, `model_unavailable`, `rate_limit`, `api_error`, `interrupted`, `no_result`, `subagent_failed`, `subagent_killed` or `other`;
   - `exitCode`;
-  - `retryOf`: the `seq` of the failed attempt it repeats (same agent, tool, verb or server, and first target, within the last 8 calls);
+  - `retryOf`: the `seq` of the failed attempt it repeats (same agent, tool, verb or server, and first target, within the last 8 calls; for shell commands with an explicit command string, the in-memory command fingerprint must also match so different scripts or targets sharing a verb such as `npm run` are not treated as retries — the fingerprint itself is never stored);
   - `attempt`: 2 or higher.
   - `errClass` also takes `truncated` on tool calls whose `tool_result` arrived after the map's event cap; such calls carry `err: false` (outcome unknown past the cut, not a failure).
 - **`error` events** record failures that are not tied to one tool call. Their `errClass` is one of `rate_limit`, `usage_limit`, `spend_limit`, `overloaded`, `server_error`, `auth`, `bad_request`, `api_error`, `refusal_fallback`, `hook_blocking`, `hook_error` or `interrupted`.

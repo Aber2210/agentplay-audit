@@ -213,6 +213,7 @@ def parse_cursor_store(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 **creation_command_attributes(input_value),
                 "output.value": "",
                 # Cursor records cwd once on the header, not per message, so

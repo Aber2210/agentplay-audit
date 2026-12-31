@@ -60,7 +60,7 @@ def no_real_endpoint(monkeypatch):
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTPLAY_HOME", str(tmp_path / "sm"))
-    for var in ("AGENTPLAY_SIGNUP_URL", "DO_NOT_TRACK", "AGENTPLAY_NO_NETWORK"):
+    for var in ("AGENTPLAY_SIGNUP_URL", "AGENTPLAY_SIGNUP_OPT_IN", "DO_NOT_TRACK", "AGENTPLAY_NO_NETWORK"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path / "sm"
 
@@ -112,7 +112,7 @@ def test_opt_out_turns_the_card_off_and_sends_nothing(endpoint, viewer, monkeypa
     monkeypatch.setenv(var, "1")
     assert _get(viewer)["enabled"] is False
     status, body = _post(viewer, {"action": "signup", "email": "a@b.co"})
-    assert status == 502 and endpoint.received == []
+    assert status == 403 and body["code"] == "signup_disabled" and endpoint.received == []
     assert not account.path().exists()
 
 
@@ -245,8 +245,62 @@ def test_only_https_or_this_machine_is_allowed(url, ok):
 def test_a_disallowed_url_turns_the_card_off_and_sends_nothing(home, viewer, monkeypatch):
     monkeypatch.setenv("AGENTPLAY_SIGNUP_URL", "file:///etc/passwd")
     assert _get(viewer)["enabled"] is False
-    status, _ = _post(viewer, {"action": "signup", "email": "dev@acme.io"})
-    assert status == 502 and not account.path().exists()
+    status, body = _post(viewer, {"action": "signup", "email": "dev@acme.io"})
+    assert status == 403 and body["code"] == "signup_disabled" and not account.path().exists()
+
+
+def test_default_is_disabled_even_with_a_default_endpoint_and_never_opens_network(
+    home, viewer, monkeypatch
+):
+    # Restore a non-empty default URL: without explicit opt-in it must not enable the card.
+    monkeypatch.setattr(account, "DEFAULT_SIGNUP_URL", "https://script.google.com/macros/s/test/exec")
+    calls = []
+
+    real_urlopen = urllib.request.urlopen
+
+    def spy(req, *a, **k):
+        target = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+        if target == account.signup_url():
+            calls.append((req, a, k))
+            raise AssertionError("network must not be attempted when signup is not opted in")
+        return real_urlopen(req, *a, **k)
+
+    def opener_spy(*a, **k):
+        calls.append((a, k))
+        raise AssertionError("signup opener must not be used when not opted in")
+
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
+    monkeypatch.setattr(account._opener, "open", opener_spy)
+    assert _get(viewer)["enabled"] is False
+    assert account.signup_opted_in() is False
+    status, body = _post(viewer, {"action": "signup", "email": "dev@example.com"})
+    assert status == 403 and body["code"] == "signup_disabled"
+    assert calls == [] and not account.path().exists()
+
+
+@pytest.mark.parametrize("flag", ["1", "true", "YES", "On"])
+def test_explicit_opt_in_env_enables_default_endpoint_without_custom_url(endpoint, monkeypatch, flag):
+    monkeypatch.delenv("AGENTPLAY_SIGNUP_URL", raising=False)
+    monkeypatch.setattr(account, "DEFAULT_SIGNUP_URL", endpoint.url)
+    monkeypatch.setenv("AGENTPLAY_SIGNUP_OPT_IN", flag)
+    assert account.signup_opted_in() is True
+    assert account.public_state()["enabled"] is True
+    status, body = account.send("signup", "dev@example.com", "iid"), account.public_state()
+    assert status is None and body["enabled"] is True
+    assert len(endpoint.received) == 1 and endpoint.received[0]["email"] == "dev@example.com"
+
+
+def test_do_not_track_overrides_explicit_opt_in(endpoint, viewer, monkeypatch):
+    monkeypatch.setenv("AGENTPLAY_SIGNUP_OPT_IN", "1")
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+
+    def opener_spy(*a, **k):
+        raise AssertionError("no signup network")
+
+    monkeypatch.setattr(account._opener, "open", opener_spy)
+    assert _get(viewer)["enabled"] is False
+    status, body = _post(viewer, {"action": "signup", "email": "dev@example.com"})
+    assert status == 403 and body["code"] == "signup_disabled" and endpoint.received == []
 
 
 def _garbage_endpoint() -> tuple[str, socket.socket]:

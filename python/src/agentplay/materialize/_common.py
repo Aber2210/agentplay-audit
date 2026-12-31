@@ -15,6 +15,7 @@ import os
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -221,6 +222,74 @@ def prune_orphan_jsonl(root: Path, expected_rel: set[str]) -> int:
             with contextlib.suppress(OSError):
                 p.with_name(p.name + ".digest").unlink()
     return removed
+
+
+
+def _try_file_lock(fh: object) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        fh.seek(0)  # type: ignore[attr-defined]
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+    else:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
+
+
+def _unlock_file(fh: object) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        fh.seek(0)  # type: ignore[attr-defined]
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+    else:
+        import fcntl
+
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
+
+
+@contextlib.contextmanager
+def materialize_lock(lock_path: Path, timeout: float = 60.0) -> Iterator[None]:
+    """Cross-process advisory mutex on a dedicated lock file inside the cache dir.
+
+    Uses ``msvcrt.locking`` on Windows and ``flock`` on POSIX (stdlib only).
+    Holders that materialize eagerly inside the block release the lock as soon
+    as the cache + stamp are consistent, so waiting processes can immediately
+    re-check the stamp and single-flight skip their own decode.
+    """
+    lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fh = None
+    open_deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fh = open(lock_path, "a+b")
+            break
+        except PermissionError:
+            if time.monotonic() >= open_deadline:
+                raise
+            time.sleep(0.05)
+    locked = False
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _try_file_lock(fh)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"could not lock {lock_path} within {timeout}s"
+                    ) from None
+                time.sleep(0.05)
+        yield
+    finally:
+        try:
+            if locked:
+                _unlock_file(fh)
+        finally:
+            fh.close()
 
 
 def _read_stamp(path: Path, db_stamp: str) -> set[str] | None:

@@ -206,6 +206,7 @@ def parse_copilot_vscode(
             attributes={
                 "llm.model_name": model or "",
                 "input.value": turn_input[:2000],
+                "prompt.chars": len(turn_input),
                 "output.value": turn_output[:2000],
                 "llm.token_count.prompt": as_count(prompt_tokens),
                 "llm.token_count.completion": as_count(completion_tokens),

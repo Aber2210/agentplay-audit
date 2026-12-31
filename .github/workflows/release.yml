@@ -1,0 +1,233 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: release gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python env
+        working-directory: python
+        run: uv sync --frozen --extra dev --python 3.12
+
+      - name: Verify tag matches all package versions
+        working-directory: python
+        run: |
+          uv run --frozen --no-sync python - <<'PY'
+          import json
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          ref = os.environ["GITHUB_REF_NAME"]
+          assert ref.startswith("v") and len(ref) > 1, f"not a version tag: {ref}"
+          want = ref[1:]
+          py_version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          init_text = Path("src/agentplay/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_text, re.M)
+          init_version = m.group(1) if m else None
+          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
+          lock_version = next(p["version"] for p in lock["package"] if p["name"] == "agentplay")
+          viewer_version = json.loads(Path("../viewer/package.json").read_text(encoding="utf-8"))["version"]
+          versions = {
+              "tag": want,
+              "pyproject": py_version,
+              "__version__": init_version,
+              "uv.lock": lock_version,
+              "viewer/package.json": viewer_version,
+          }
+          print(versions)
+          assert len(set(versions.values())) == 1 and None not in versions.values(), versions
+          PY
+
+      - name: Ruff
+        working-directory: python
+        run: uv run --frozen --no-sync ruff check src tests
+
+      - name: Pytest with coverage gate
+        working-directory: python
+        run: |
+          uv run --frozen --no-sync coverage run -m pytest -q
+          uv run --frozen --no-sync coverage report
+
+      - name: Parse benchmark gate
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Install viewer deps
+        working-directory: viewer
+        run: pnpm install --frozen-lockfile
+
+      - name: Viewer typecheck
+        working-directory: viewer
+        run: pnpm run typecheck
+
+      - name: Viewer tests with coverage gate
+        working-directory: viewer
+        run: pnpm run test:coverage
+
+      - name: Install E2E browser
+        working-directory: viewer
+        run: pnpm exec playwright-core install --with-deps chromium
+
+      - name: Viewer E2E helper unit tests
+        working-directory: viewer
+        env:
+          REQUIRE_E2E_BROWSER: '1'
+        run: pnpm run test:node-helpers
+
+      - name: Build viewer and bundle into the python package
+        run: |
+          (cd viewer && pnpm run build:bundled)
+          diff -r viewer/dist python/src/agentplay/viewer
+
+      - name: E2E smoke (real browser)
+        working-directory: viewer
+        run: pnpm run e2e
+
+      - name: Clean-tree guard
+        run: python3 scripts/check_clean.py --strict
+
+      - name: Context ledger final gate
+        run: python3 scripts/context_gate.py check --repo . --final
+
+  package:
+    name: build, verify and smoke distributions
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Build viewer bundle
+        working-directory: viewer
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:bundled
+
+      - name: Verify bundled viewer parity
+        run: |
+          diff -r viewer/dist python/src/agentplay/viewer
+          python3 scripts/verify_package_bundle.py --check-bundled
+
+      - name: Build wheel and sdist and check contents
+        working-directory: python
+        run: |
+          uv build
+          python3 ../scripts/verify_package_bundle.py --wheel dist/*.whl --sdist dist/*.tar.gz
+
+      - name: Smoke install built wheel in isolated venv
+        working-directory: python
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-smoke-venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/wheel-smoke-venv/bin/python" dist/*.whl
+          "$RUNNER_TEMP/wheel-smoke-venv/bin/python" -I ../scripts/verify_package_bundle.py --smoke-installed
+
+      - name: Rebuild wheel from sdist and verify bundled viewer parity
+        working-directory: python
+        run: |
+          SDIST=$(ls dist/*.tar.gz)
+          uv build --wheel "$SDIST" --out-dir "$RUNNER_TEMP/sdist-wheel"
+          python3 ../scripts/verify_package_bundle.py --wheel "$RUNNER_TEMP"/sdist-wheel/*.whl
+          python3 - "$SDIST" "$RUNNER_TEMP"/sdist-wheel/*.whl <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          # Re-extract wheel built from sdist vs direct wheel in python/dist.
+          direct = next(Path("dist").glob("*.whl"))
+          rebuilt = Path(sys.argv[2])
+          with zipfile.ZipFile(direct) as a, zipfile.ZipFile(rebuilt) as b:
+              av = sorted(n for n in a.namelist() if n.startswith("agentplay/viewer/") and not n.endswith("/"))
+              bv = sorted(n for n in b.namelist() if n.startswith("agentplay/viewer/") and not n.endswith("/"))
+          assert av and av == bv, f"viewer files differ: direct={len(av)} rebuilt={len(bv)}"
+          print(f"sdist-rebuilt wheel viewer files match direct wheel ({len(av)} files)")
+          PY
+
+      - name: Stage exact release artifact set
+        working-directory: python
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-dist"
+          cp dist/*.whl dist/*.tar.gz "$RUNNER_TEMP/release-dist/"
+          test "$(find "$RUNNER_TEMP/release-dist" -maxdepth 1 -type f | wc -l)" -eq 2
+          ls -la "$RUNNER_TEMP/release-dist"
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/release-dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  pypi:
+    name: publish to PyPI (trusted publishing)
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Download tested dist artifact (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: Verify downloaded artifact set
+        run: |
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
+          ls dist/*.whl dist/*.tar.gz
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Publish with OIDC trusted publishing and PEP 740 attestations
+        run: uv publish --trusted-publishing automatic dist/*.whl dist/*.tar.gz

@@ -1,0 +1,1337 @@
+[
+  {
+    "agentTool": "claude-code",
+    "doc": {
+      "agents": [
+        {
+          "calls": 4,
+          "cost": 0.0208,
+          "end": 49000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "unresolved_errors",
+          "parent": null,
+          "requests": 2,
+          "start": 0,
+          "tokens": 5860
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 78,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "claude-sonnet-4-5",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.010389,
+          "cr": 830,
+          "cw": 0,
+          "err": false,
+          "in": 1780,
+          "kind": "llm",
+          "model": "claude-sonnet-4-5",
+          "out": 320,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 99
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 7000,
+          "err": false,
+          "kind": "read",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 16,
+          "seq": 2,
+          "t": 7000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "scope": "outside",
+              "touch": "read"
+            }
+          ],
+          "task": 1,
+          "tool": "Read"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": true,
+          "errClass": "no_result",
+          "kind": "edit",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 0,
+          "seq": 3,
+          "t": 7000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 0,
+          "err": true,
+          "errClass": "no_result",
+          "kind": "verify",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 0,
+          "seq": 4,
+          "t": 7000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "python"
+        },
+        {
+          "agent": "main",
+          "chars": 57,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "claude-sonnet-4-5",
+          "seq": 5,
+          "t": 42000,
+          "task": 2,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.010389,
+          "cr": 830,
+          "cw": 0,
+          "err": false,
+          "in": 1780,
+          "kind": "llm",
+          "model": "claude-sonnet-4-5",
+          "out": 320,
+          "seq": 6,
+          "t": 42000,
+          "task": 2,
+          "textChars": 88
+        },
+        {
+          "agent": "main",
+          "attempt": 2,
+          "cat": "file",
+          "dur": 7000,
+          "err": false,
+          "kind": "edit",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 17,
+          "retryOf": 3,
+          "seq": 7,
+          "t": 49000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 2,
+          "tool": "Edit"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "claude-code",
+        "cliVersion": "2.1.44-synthetic",
+        "durationMs": 49000,
+        "id": "local:claude-code:claude-read-edit-summary",
+        "models": [
+          "claude-sonnet-4-5"
+        ],
+        "outcome": "unresolved_errors",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-10T14:00:07Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 3,
+          "costUsd": 0.0104,
+          "endSeq": 4,
+          "endT": 7000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        },
+        {
+          "calls": 1,
+          "costUsd": 0.0104,
+          "endSeq": 7,
+          "endT": 49000,
+          "firstTurn": 2,
+          "id": "turn:2",
+          "lastTurn": 2,
+          "n": 2,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 5,
+          "startT": 42000
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 4,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0208,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 2,
+        "errorsByClass": {
+          "no_result": 2
+        },
+        "errorsBySource": {
+          "tool": 2
+        },
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 2610,
+        "modelSwitches": 0,
+        "outputTokens": 640,
+        "prComments": 0,
+        "promptChars": 135,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 2,
+        "retries": 1,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 2,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 5860,
+        "userTurns": 2
+      }
+    },
+    "minCalls": 3,
+    "minEvents": 6,
+    "name": "claude-read-edit-summary"
+  },
+  {
+    "agentTool": "claude-code",
+    "doc": {
+      "agents": [
+        {
+          "calls": 5,
+          "cost": 0.0208,
+          "end": 49000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "unresolved_errors",
+          "parent": null,
+          "requests": 2,
+          "start": 0,
+          "tokens": 5860
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 66,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "claude-sonnet-4-5",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.010389,
+          "cr": 830,
+          "cw": 0,
+          "err": false,
+          "in": 1780,
+          "kind": "llm",
+          "model": "claude-sonnet-4-5",
+          "out": 320,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 118
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 7000,
+          "err": false,
+          "kind": "read",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 34,
+          "seq": 2,
+          "t": 7000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "scope": "outside",
+              "touch": "read"
+            }
+          ],
+          "task": 1,
+          "tool": "Read"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": true,
+          "errClass": "no_result",
+          "kind": "edit",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 0,
+          "seq": 3,
+          "t": 7000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 0,
+          "err": true,
+          "errClass": "no_result",
+          "kind": "verify",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 0,
+          "seq": 4,
+          "t": 7000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "pytest"
+        },
+        {
+          "agent": "main",
+          "chars": 73,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "claude-sonnet-4-5",
+          "seq": 5,
+          "t": 42000,
+          "task": 2,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.010389,
+          "cr": 830,
+          "cw": 0,
+          "err": false,
+          "in": 1780,
+          "kind": "llm",
+          "model": "claude-sonnet-4-5",
+          "out": 320,
+          "seq": 6,
+          "t": 42000,
+          "task": 2,
+          "textChars": 96
+        },
+        {
+          "agent": "main",
+          "attempt": 2,
+          "cat": "file",
+          "dur": 7000,
+          "err": false,
+          "kind": "edit",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 2,
+          "retryOf": 3,
+          "seq": 7,
+          "t": 49000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 2,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 0,
+          "err": true,
+          "errClass": "no_result",
+          "kind": "verify",
+          "model": "claude-sonnet-4-5",
+          "outBytes": 0,
+          "seq": 8,
+          "t": 49000,
+          "task": 2,
+          "tool": "Bash",
+          "verb": "pytest"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "claude-code",
+        "cliVersion": "2.1.44-synthetic",
+        "durationMs": 49000,
+        "id": "local:claude-code:claude-tool-error-recovery",
+        "models": [
+          "claude-sonnet-4-5"
+        ],
+        "outcome": "unresolved_errors",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-10T14:00:07Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 3,
+          "costUsd": 0.0104,
+          "endSeq": 4,
+          "endT": 7000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        },
+        {
+          "calls": 2,
+          "costUsd": 0.0104,
+          "endSeq": 8,
+          "endT": 49000,
+          "firstTurn": 2,
+          "id": "turn:2",
+          "lastTurn": 2,
+          "n": 2,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 5,
+          "startT": 42000
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 5,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0208,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 3,
+        "errorsByClass": {
+          "no_result": 3
+        },
+        "errorsBySource": {
+          "tool": 3
+        },
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 2610,
+        "modelSwitches": 0,
+        "outputTokens": 640,
+        "prComments": 0,
+        "promptChars": 139,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 2,
+        "retries": 1,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 2,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 5860,
+        "userTurns": 2
+      }
+    },
+    "minCalls": 4,
+    "minEvents": 7,
+    "name": "claude-tool-error-recovery"
+  },
+  {
+    "agentTool": "codex",
+    "doc": {
+      "agents": [
+        {
+          "calls": 3,
+          "cost": 0.0029,
+          "end": 9000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "verified",
+          "parent": null,
+          "requests": 1,
+          "start": 0,
+          "tokens": 1620
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 54,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "gpt-5-codex",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.002938,
+          "cr": 900,
+          "cw": 0,
+          "err": false,
+          "in": 500,
+          "kind": "llm",
+          "model": "gpt-5-codex",
+          "out": 220,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 90
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 1000,
+          "err": false,
+          "kind": "read",
+          "model": "gpt-5-codex",
+          "outBytes": 61,
+          "seq": 2,
+          "t": 1000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "sed"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 1000,
+          "err": false,
+          "kind": "edit",
+          "model": "gpt-5-codex",
+          "outBytes": 67,
+          "seq": 3,
+          "t": 3000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 1000,
+          "err": false,
+          "kind": "verify",
+          "model": "gpt-5-codex",
+          "outBytes": 61,
+          "seq": 4,
+          "t": 9000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "pytest"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "codex",
+        "cliVersion": "0.99.0-synthetic",
+        "durationMs": 9000,
+        "id": "local:codex:codex-rollout-read-edit",
+        "models": [
+          "gpt-5-codex"
+        ],
+        "outcome": "verified",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-11T09:00:02Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 3,
+          "costUsd": 0.0029,
+          "endSeq": 4,
+          "endT": 9000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 3,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0029,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 0,
+        "errorsByClass": {},
+        "errorsBySource": {},
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 1400,
+        "modelSwitches": 0,
+        "outputTokens": 220,
+        "prComments": 0,
+        "promptChars": 54,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 1,
+        "retries": 0,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 1,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 1620,
+        "userTurns": 1
+      }
+    },
+    "minCalls": 2,
+    "minEvents": 4,
+    "name": "codex-rollout-read-edit"
+  },
+  {
+    "agentTool": "codex",
+    "doc": {
+      "agents": [
+        {
+          "calls": 4,
+          "cost": 0.0029,
+          "end": 11000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "verified",
+          "parent": null,
+          "requests": 1,
+          "start": 0,
+          "tokens": 1620
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 56,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "model": "gpt-5-codex",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cost": 0.002938,
+          "cr": 900,
+          "cw": 0,
+          "err": false,
+          "in": 500,
+          "kind": "llm",
+          "model": "gpt-5-codex",
+          "out": 220,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 115
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 1000,
+          "err": true,
+          "errClass": "other",
+          "kind": "verify",
+          "model": "gpt-5-codex",
+          "outBytes": 93,
+          "seq": 2,
+          "t": 1000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "ruff"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 1000,
+          "err": false,
+          "kind": "read",
+          "model": "gpt-5-codex",
+          "outBytes": 60,
+          "seq": 3,
+          "t": 3000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "cat"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 1000,
+          "err": false,
+          "kind": "edit",
+          "model": "gpt-5-codex",
+          "outBytes": 51,
+          "seq": 4,
+          "t": 9000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "attempt": 2,
+          "cat": "test",
+          "dur": 1000,
+          "err": false,
+          "kind": "verify",
+          "model": "gpt-5-codex",
+          "outBytes": 62,
+          "retryOf": 2,
+          "seq": 5,
+          "t": 11000,
+          "task": 1,
+          "tool": "Bash",
+          "verb": "ruff"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "codex",
+        "cliVersion": "0.99.0-synthetic",
+        "durationMs": 11000,
+        "id": "local:codex:codex-rollout-failed-retry",
+        "models": [
+          "gpt-5-codex"
+        ],
+        "outcome": "verified",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-11T09:00:02Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 4,
+          "costUsd": 0.0029,
+          "endSeq": 5,
+          "endT": 11000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 4,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0029,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 1,
+        "errorsByClass": {
+          "other": 1
+        },
+        "errorsBySource": {
+          "tool": 1
+        },
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 1400,
+        "modelSwitches": 0,
+        "outputTokens": 220,
+        "prComments": 0,
+        "promptChars": 56,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 1,
+        "retries": 1,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 1,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 1620,
+        "userTurns": 1
+      }
+    },
+    "minCalls": 3,
+    "minEvents": 5,
+    "name": "codex-rollout-failed-retry"
+  },
+  {
+    "agentTool": "cursor",
+    "doc": {
+      "agents": [
+        {
+          "calls": 3,
+          "cost": 0.0,
+          "end": 4000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "completed",
+          "parent": null,
+          "requests": 2,
+          "start": 0,
+          "tokens": 0
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 60,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cr": 0,
+          "cw": 0,
+          "err": false,
+          "in": 0,
+          "kind": "llm",
+          "model": "",
+          "out": 0,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 84
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": false,
+          "kind": "read",
+          "outBytes": 0,
+          "seq": 2,
+          "t": 1000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "scope": "outside",
+              "touch": "read"
+            }
+          ],
+          "task": 1,
+          "tool": "Read"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": false,
+          "kind": "edit",
+          "outBytes": 0,
+          "seq": 3,
+          "t": 2000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "chars": 34,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "seq": 4,
+          "t": 3000,
+          "task": 2,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cr": 0,
+          "cw": 0,
+          "err": false,
+          "in": 0,
+          "kind": "llm",
+          "model": "",
+          "out": 0,
+          "seq": 5,
+          "t": 3000,
+          "task": 2,
+          "textChars": 57
+        },
+        {
+          "agent": "main",
+          "cat": "vcs",
+          "dur": 0,
+          "err": false,
+          "kind": "exec",
+          "outBytes": 0,
+          "seq": 6,
+          "t": 4000,
+          "task": 2,
+          "tool": "Bash",
+          "vcs": {
+            "action": "diff",
+            "provider": "git"
+          },
+          "verb": "git diff"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "cursor",
+        "cliVersion": "cursor-agent-transcript-synthetic",
+        "durationMs": 4000,
+        "id": "local:cursor:cursor-agent-transcript-read-edit",
+        "models": [],
+        "outcome": "completed",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-10T16:00:00Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 2,
+          "costUsd": 0.0,
+          "endSeq": 3,
+          "endT": 2000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        },
+        {
+          "calls": 1,
+          "costUsd": 0.0,
+          "endSeq": 6,
+          "endT": 4000,
+          "firstTurn": 2,
+          "id": "turn:2",
+          "lastTurn": 2,
+          "n": 2,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 4,
+          "startT": 3000
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 3,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 0,
+        "errorsByClass": {},
+        "errorsBySource": {},
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 0,
+        "modelSwitches": 0,
+        "outputTokens": 0,
+        "prComments": 0,
+        "promptChars": 94,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 2,
+        "retries": 0,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 2,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 0,
+        "userTurns": 2
+      }
+    },
+    "minCalls": 2,
+    "minEvents": 5,
+    "name": "cursor-agent-transcript-read-edit"
+  },
+  {
+    "agentTool": "cursor",
+    "doc": {
+      "agents": [
+        {
+          "calls": 4,
+          "cost": 0.0,
+          "end": 5000,
+          "id": "main",
+          "kind": "main",
+          "outcome": "verified",
+          "parent": null,
+          "requests": 2,
+          "start": 0,
+          "tokens": 0
+        }
+      ],
+      "events": [
+        {
+          "agent": "main",
+          "chars": 63,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "seq": 0,
+          "t": 0,
+          "task": 1,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cr": 0,
+          "cw": 0,
+          "err": false,
+          "in": 0,
+          "kind": "llm",
+          "model": "",
+          "out": 0,
+          "seq": 1,
+          "t": 0,
+          "task": 1,
+          "textChars": 77
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": false,
+          "kind": "search",
+          "outBytes": 0,
+          "seq": 2,
+          "t": 1000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "scope": "outside",
+              "touch": "hit"
+            }
+          ],
+          "task": 1,
+          "tool": "Grep"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": false,
+          "kind": "read",
+          "outBytes": 0,
+          "seq": 3,
+          "t": 2000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "scope": "outside",
+              "touch": "read"
+            }
+          ],
+          "task": 1,
+          "tool": "Read"
+        },
+        {
+          "agent": "main",
+          "cat": "file",
+          "dur": 0,
+          "err": false,
+          "kind": "edit",
+          "outBytes": 0,
+          "seq": 4,
+          "t": 3000,
+          "targets": [
+            {
+              "label": "outside-repo",
+              "op": "modify",
+              "scope": "outside",
+              "touch": "edit"
+            }
+          ],
+          "task": 1,
+          "tool": "Edit"
+        },
+        {
+          "agent": "main",
+          "chars": 23,
+          "err": false,
+          "images": 0,
+          "kind": "user",
+          "seq": 5,
+          "t": 4000,
+          "task": 2,
+          "urls": 0
+        },
+        {
+          "agent": "main",
+          "cr": 0,
+          "cw": 0,
+          "err": false,
+          "in": 0,
+          "kind": "llm",
+          "model": "",
+          "out": 0,
+          "seq": 6,
+          "t": 4000,
+          "task": 2,
+          "textChars": 75
+        },
+        {
+          "agent": "main",
+          "cat": "test",
+          "dur": 0,
+          "err": false,
+          "kind": "verify",
+          "outBytes": 0,
+          "seq": 7,
+          "t": 5000,
+          "task": 2,
+          "tool": "Bash",
+          "verb": "pytest"
+        }
+      ],
+      "files": [],
+      "prs": [],
+      "repos": [],
+      "schema": "agentplay/v1",
+      "session": {
+        "agentTool": "cursor",
+        "cliVersion": "cursor-agent-transcript-synthetic",
+        "durationMs": 5000,
+        "id": "local:cursor:cursor-agent-transcript-multi-tool",
+        "models": [],
+        "outcome": "verified",
+        "parentSessionId": null,
+        "pathMode": "relative",
+        "role": null,
+        "skippedLines": 0,
+        "startedAt": "2026-09-10T16:00:00Z",
+        "truncated": false
+      },
+      "tasks": [
+        {
+          "calls": 3,
+          "costUsd": 0.0,
+          "endSeq": 4,
+          "endT": 3000,
+          "firstTurn": 1,
+          "id": "turn:1",
+          "lastTurn": 1,
+          "n": 1,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 0,
+          "startT": 0
+        },
+        {
+          "calls": 1,
+          "costUsd": 0.0,
+          "endSeq": 7,
+          "endT": 5000,
+          "firstTurn": 2,
+          "id": "turn:2",
+          "lastTurn": 2,
+          "n": 2,
+          "name": null,
+          "requests": 1,
+          "source": "turns",
+          "startSeq": 5,
+          "startT": 4000
+        }
+      ],
+      "totals": {
+        "artifacts": 0,
+        "calls": 4,
+        "commits": 0,
+        "compactions": 0,
+        "costUsd": 0.0,
+        "delayMs": 0,
+        "delays": 0,
+        "errors": 0,
+        "errorsByClass": {},
+        "errorsBySource": {},
+        "filesCreated": 0,
+        "filesDeleted": 0,
+        "filesTouched": 0,
+        "llmLatencyP50": 0,
+        "llmLatencyP95": 0,
+        "maxContext": 0,
+        "modelSwitches": 0,
+        "outputTokens": 0,
+        "prComments": 0,
+        "promptChars": 86,
+        "promptImages": 0,
+        "promptUrls": 0,
+        "prsClosed": 0,
+        "prsCreated": 0,
+        "prsMerged": 0,
+        "requests": 2,
+        "retries": 0,
+        "skillsCreated": 0,
+        "skillsUpdated": 0,
+        "subagents": 0,
+        "tasks": 2,
+        "ticketsCreated": 0,
+        "ticketsUpdated": 0,
+        "tokens": 0,
+        "userTurns": 2
+      }
+    },
+    "minCalls": 3,
+    "minEvents": 6,
+    "name": "cursor-agent-transcript-multi-tool"
+  }
+]

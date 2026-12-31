@@ -148,6 +148,7 @@ def parse_zed(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 "cwd": "",
                 # Zed conversation documents record no token counts.

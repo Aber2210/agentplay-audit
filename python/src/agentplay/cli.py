@@ -1,4 +1,4 @@
-"""Command line: ``agentplay [view|build|list|export|import|agents]``.
+"""Command line: ``agentplay [view|build|list|export|import|agents|cache]``.
 
 Run with no arguments to build maps for your sessions and open the viewer.
 """
@@ -198,6 +198,24 @@ def _agent_breakdown(rep: pipeline.BuildReport) -> str:
     return " · ".join(parts) or "none"
 
 
+def _print_error_summary(rep: pipeline.BuildReport) -> None:
+    """Print the first 3 failure summaries to stderr (never stdout, so --json stays clean)."""
+    if not rep.errors:
+        return
+    for err in rep.errors[:3]:
+        one_line = " ".join(str(err).split())
+        print(f"  ! {one_line[:160]}", file=sys.stderr)
+    remaining = len(rep.errors) - 3
+    if remaining > 0:
+        print(
+            f"  ... and {remaining} more failure(s) ({len(rep.errors)} total). "
+            "Re-run with -v to see all error details.",
+            file=sys.stderr,
+        )
+    else:
+        print("  Re-run with -v to see full error details.", file=sys.stderr)
+
+
 def cmd_build(args: argparse.Namespace, *, quiet: bool = False) -> pipeline.BuildReport:
     if getattr(args, "path_mode", None) == "hashed" and not os.environ.get("AGENTPLAY_HMAC_KEY"):
         print("agentplay: --path-mode hashed needs AGENTPLAY_HMAC_KEY; building with dirs_only instead.",
@@ -211,6 +229,8 @@ def cmd_build(args: argparse.Namespace, *, quiet: bool = False) -> pipeline.Buil
         titles=not args.no_titles,
         progress=_progress,
     )
+    if not quiet and rep.errors and not getattr(args, "verbose", False):
+        _print_error_summary(rep)
     if getattr(args, "json", False) and not quiet:
         print(json.dumps({**rep.__dict__, "by_agent": dict(rep.by_agent)}, indent=2))
         return rep
@@ -250,6 +270,8 @@ def _background_scan(args: argparse.Namespace, scan_state: dict | None = None) -
     """
     try:
         rep = cmd_build(args, quiet=True)
+        if rep.errors and not getattr(args, "verbose", False):
+            _print_error_summary(rep)
         if scan_state is not None:
             scan_state.update(
                 found=rep.found, built=rep.built, unchanged=rep.unchanged,
@@ -585,7 +607,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 # deeply nested document raises RecursionError, which used to escape as a
 # traceback after the map had already been written.
 MAX_IMPORT_BYTES = 64 * 1024 * 1024
-MAX_IMPORT_DOC_BYTES = 256 * 1024 * 1024
+MAX_IMPORT_DOC_BYTES = 96 * 1024 * 1024
 
 
 def _read_imported_map(path: Path) -> object:
@@ -833,6 +855,64 @@ def cmd_agents(_args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- cache
+def _human_bytes(n: int) -> str:
+    n = max(0, int(n))
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.2f} MB"
+
+
+def cmd_cache_status(args: argparse.Namespace) -> int:
+    from .store import cache_status
+
+    try:
+        data = cache_status(agent=args.agent)
+    except ValueError as exc:
+        print(f"agentplay: invalid --agent {args.agent!r}: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return 0
+    print(f"Cache root: {data.get('cacheRoot', '')}")
+    agents = data.get("agents") or {}
+    if not agents:
+        print("No managed caches found.")
+    for name, info in sorted(agents.items()):
+        files = int(info.get("files", 0))
+        size_bytes = int(info.get("bytes", 0))
+        print(f"  {name:<16} {files:>6} file(s)  {_human_bytes(size_bytes)} ({size_bytes} bytes)")
+    return 0
+
+
+def cmd_cache_clear(args: argparse.Namespace) -> int:
+    from .store import clear_cache
+
+    if not args.agent and not args.all:
+        print(
+            "agentplay: refusing to clear caches without an explicit scope; "
+            "pass --agent <name> or --all.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        data = clear_cache(agent=args.agent if not args.all else None)
+    except ValueError as exc:
+        print(f"agentplay: invalid --agent {args.agent!r}: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return 0
+    cleared = data.get("cleared") or []
+    freed = int(data.get("bytesFreed", 0))
+    scope = ", ".join(str(c) for c in cleared) if cleared else "nothing"
+    print(f"Cleared {len(cleared)} cache item(s) ({scope}) from {data.get('cacheRoot', '')}; "
+          f"freed {_human_bytes(freed)} ({freed} bytes).")
+    return 0
+
+
 # --------------------------------------------------------------------------- parser
 def _build_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--since", help="only sessions changed since (30d, 12h, 2w, YYYY-MM-DD)")
@@ -907,6 +987,19 @@ def parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("agents", parents=[common], help="show which agents were found on this machine")
     a.set_defaults(fn=cmd_agents)
+
+    c = sub.add_parser("cache", help="inspect or clear managed decode caches (never touches maps/)")
+    csub = c.add_subparsers(dest="cache_cmd", required=True)
+    cs = csub.add_parser("status", parents=[common], help="show cache files and sizes per agent")
+    cs.add_argument("--agent", help="only show this agent's cache")
+    cs.add_argument("--json", action="store_true", help="print raw status JSON")
+    cs.set_defaults(fn=cmd_cache_status)
+    cc = csub.add_parser("clear", parents=[common], help="clear one agent's cache, or all with --all")
+    scope = cc.add_mutually_exclusive_group()
+    scope.add_argument("--agent", help="only clear this agent's cache")
+    scope.add_argument("--all", action="store_true", help="clear every managed agent cache")
+    cc.add_argument("--json", action="store_true", help="print raw clear result JSON")
+    cc.set_defaults(fn=cmd_cache_clear)
     return ap
 
 

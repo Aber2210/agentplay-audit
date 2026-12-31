@@ -36,7 +36,7 @@ Security = "https://github.com/Entelligence-AI/agentplay/security/policy"
 agentplay = "agentplay.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "jsonschema>=4"]
+dev = ["pytest>=8", "ruff>=0.6", "jsonschema>=4", "coverage[toml]>=7.18.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentplay"]

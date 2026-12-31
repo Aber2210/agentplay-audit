@@ -1,0 +1,68 @@
+{
+  "manifestVersion": 1,
+  "description": "Synthetic replay contract fixtures with realistic per-agent transcript shapes. Labels like sourceCliVersion are synthetic tags, not captured binaries' versions. Regenerate zod_contract_inputs.json via test_remediation_c_contract_fixtures.regenerate_snapshot().",
+  "cases": [
+    {
+      "name": "claude-read-edit-summary",
+      "agentTool": "claude-code",
+      "path": "claude-code/read_edit_summary.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "2.1.44-synthetic",
+      "featuresCovered": ["user_turns", "read", "edit", "shell_test", "final_summary", "usage_tokens"],
+      "expected": {"agentTool": "claude-code", "minEvents": 6, "minCalls": 3}
+    },
+    {
+      "name": "claude-tool-error-recovery",
+      "agentTool": "claude-code",
+      "path": "claude-code/tool_error_recovery.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "2.1.44-synthetic",
+      "featuresCovered": ["user_turns", "read", "edit", "tool_error", "test_rerun", "final_summary"],
+      "expected": {"agentTool": "claude-code", "minEvents": 7, "minCalls": 4}
+    },
+    {
+      "name": "codex-rollout-read-edit",
+      "agentTool": "codex",
+      "path": "codex/rollout_read_edit.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "0.99.0-synthetic",
+      "featuresCovered": ["session_meta", "turn_context", "exec_command", "apply_patch", "token_count", "final_summary"],
+      "expected": {"agentTool": "codex", "minEvents": 4, "minCalls": 2}
+    },
+    {
+      "name": "codex-rollout-failed-retry",
+      "agentTool": "codex",
+      "path": "codex/rollout_failed_command_retry.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "0.99.0-synthetic",
+      "featuresCovered": ["session_meta", "exec_command", "tool_error", "apply_patch", "token_count", "final_summary"],
+      "expected": {"agentTool": "codex", "minEvents": 5, "minCalls": 3}
+    },
+    {
+      "name": "cursor-agent-transcript-read-edit",
+      "agentTool": "cursor",
+      "subformat": "agent_transcript",
+      "path": "cursor/agent_transcript_read_edit.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "cursor-agent-transcript-synthetic",
+      "featuresCovered": ["user_turns", "read", "str_replace", "shell_git_diff", "final_summary"],
+      "expected": {"agentTool": "cursor", "minEvents": 5, "minCalls": 2}
+    },
+    {
+      "name": "cursor-agent-transcript-multi-tool",
+      "agentTool": "cursor",
+      "subformat": "agent_transcript",
+      "path": "cursor/agent_transcript_multi_tool.jsonl",
+      "synthetic": true,
+      "format": "jsonl",
+      "sourceCliVersion": "cursor-agent-transcript-synthetic",
+      "featuresCovered": ["user_turns", "grep", "read", "edit", "shell_test", "final_summary"],
+      "expected": {"agentTool": "cursor", "minEvents": 6, "minCalls": 3}
+    }
+  ]
+}

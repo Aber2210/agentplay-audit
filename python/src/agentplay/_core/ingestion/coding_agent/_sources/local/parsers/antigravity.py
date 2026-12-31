@@ -143,6 +143,7 @@ def parse_antigravity(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 "cwd": "",
                 "llm.token_count.prompt": 0,

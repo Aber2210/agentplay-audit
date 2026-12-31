@@ -39,6 +39,7 @@ import logging
 import os
 import re
 import sys
+from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +48,10 @@ from pathlib import Path
 from typing import Any
 
 from . import builder, materialize
+from ._core.ingestion.coding_agent._sources._base import (
+    MAX_SESSION_BYTES,
+    NoParserError,
+)
 from ._util import captured
 
 logger = logging.getLogger("agentplay.discover")
@@ -91,7 +96,34 @@ AGENTS = tuple(label for _, label in _AGENT_HOME_FIELDS)
 
 # Transcripts above this size are skipped rather than parsed (a 20k-event map cap
 # applies anyway; this keeps one pathological file from stalling a run).
-MAX_SOURCE_BYTES = 512 * 1024 * 1024
+MAX_SOURCE_BYTES = MAX_SESSION_BYTES
+
+
+@dataclass(frozen=True)
+class _MaterializeSpec:
+    agent: str
+    kind: materialize.AgentKind
+    finder: str
+    cache_subdirs: tuple[str, ...]
+    homes_attr: str
+    cursor_composer: bool = False
+
+
+_MATERIALIZE_SPECS: tuple[_MaterializeSpec, ...] = (
+    _MaterializeSpec(
+        "opencode", materialize.AgentKind.OPENCODE, "find_opencode_candidates", ("opencode",), "opencode"
+    ),
+    _MaterializeSpec(
+        "kiro", materialize.AgentKind.KIRO, "find_kiro_candidates", ("kiro",), "kiro"
+    ),
+    _MaterializeSpec(
+        "cursor", materialize.AgentKind.CURSOR, "find_cursor_store_candidates",
+        ("cursor-store", "cursor-composer"), "cursor", cursor_composer=True,
+    ),
+    _MaterializeSpec(
+        "trae", materialize.AgentKind.TRAE, "find_trae_candidates", ("trae",), "trae"
+    ),
+)
 
 
 def _homes_from_env(var: str, defaults: Iterable[str | Path]) -> list[Path]:
@@ -237,30 +269,24 @@ def materialize_all(homes: Homes, agents: set[str]) -> dict[str, int]:
         one unreadable store never stops the run.
     """
     counts: dict[str, int] = {}
-    kinds = materialize.AgentKind
     jobs: list[tuple[str, Any]] = []
-    if "opencode" in agents:
-        for h in homes.opencode:
+    for spec in _MATERIALIZE_SPECS:
+        if spec.agent not in agents:
+            continue
+        for h in getattr(homes, spec.homes_attr):
             if h.is_dir():
-                jobs.append(("opencode", lambda h=h: materialize.find_opencode_candidates(
-                    materialize.HomeSpec(kind=kinds.OPENCODE, path=h))))
-    if "kiro" in agents:
-        for h in homes.kiro:
-            if h.is_dir():
-                jobs.append(("kiro", lambda h=h: materialize.find_kiro_candidates(
-                    materialize.HomeSpec(kind=kinds.KIRO, path=h))))
-    if "cursor" in agents:
-        for h in homes.cursor:
-            if h.is_dir():
-                jobs.append(("cursor", lambda h=h: materialize.find_cursor_store_candidates(
-                    materialize.HomeSpec(kind=kinds.CURSOR, path=h))))
-        if materialize.default_state_db_path().is_file():
-            jobs.append(("cursor", materialize.find_cursor_composer_candidates))
-    if "trae" in agents:
-        for h in homes.trae:
-            if h.is_dir():
-                jobs.append(("trae", lambda h=h: materialize.find_trae_candidates(
-                    materialize.HomeSpec(kind=kinds.TRAE, path=h))))
+                jobs.append((
+                    spec.agent,
+                    lambda spec=spec, h=h: getattr(materialize, spec.finder)(
+                        materialize.HomeSpec(kind=spec.kind, path=h)
+                    ),
+                ))
+        if spec.cursor_composer:
+            for db in _cursor_composer_dbs(homes):
+                jobs.append((
+                    "cursor",
+                    lambda db=db: materialize.find_cursor_composer_candidates(state_db=db),
+                ))
     for agent, job in jobs:
         n = 0
         try:
@@ -272,18 +298,40 @@ def materialize_all(homes: Homes, agents: set[str]) -> dict[str, int]:
     return counts
 
 
+def _cursor_composer_dbs(homes: Homes) -> list[Path]:
+    """Composer ``state.vscdb`` paths honoring explicit ``AGENTPLAY_CURSOR_HOMES``.
+
+    With ``AGENTPLAY_CURSOR_HOMES`` set, only databases inside those homes (or the
+    paths themselves when pointing at a ``.vscdb``) are used; the machine's global
+    default database is never resolved or appended. Without the override, only
+    the default global database is used.
+    """
+    if os.environ.get("AGENTPLAY_CURSOR_HOMES", "").strip():
+        found: list[Path] = []
+        for h in homes.cursor:
+            candidates = (
+                [h]
+                if h.name.lower().endswith(".vscdb")
+                else [h / "state.vscdb", h / "User" / "globalStorage" / "state.vscdb"]
+            )
+            for db in candidates:
+                if db not in found and db.is_file():
+                    found.append(db)
+        return found
+    default_db = materialize.default_state_db_path()
+    return [default_db] if default_db.is_file() else []
+
+
 def _cache_dirs(agent: str) -> list[Path]:
     root = materialize.cache_root()
-    if agent == "opencode":
-        return [p for p in (root / "opencode").glob("*") if p.is_dir()]
-    if agent == "kiro":
-        return [p for p in (root / "kiro").glob("*") if p.is_dir()]
-    if agent == "cursor":
-        return [p for p in (root / "cursor-store").glob("*") if p.is_dir()] + [
-            p for p in (root / "cursor-composer").glob("*") if p.is_dir()
-        ]
-    if agent == "trae":
-        return [p for p in (root / "trae").glob("*") if p.is_dir()]
+    for spec in _MATERIALIZE_SPECS:
+        if spec.agent == agent:
+            return [
+                p
+                for sub in spec.cache_subdirs
+                for p in (root / sub).glob("*")
+                if p.is_dir()
+            ]
     return []
 
 
@@ -355,15 +403,17 @@ class SkipSession(Exception):
 
 
 def build_map(c: Candidate, source: Any, *, path_mode: str = "relative",
-              hmac_key: bytes | None = None, version: str = "") -> dict[str, Any]:
+              hmac_key: bytes | None = None, version: str = "",
+              repo_resolver: Any | None = None) -> dict[str, Any]:
     """Build the ``agentplay/v1`` document for one candidate.
 
     Claude Code is read straight from its JSONL (the only way to see subagent
     tool calls and per-request tokens). Every other agent goes through the
-    shared parser's spans.
+    shared parser's spans. ``repo_resolver`` is an optional shared
+    ``RepoResolver`` so ``build_all`` resolves each repo once across sessions.
 
     Raises:
-        SkipSession: the transcript is too large or has no parseable spans.
+        SkipSession: the transcript is too large, has no parser, or has no spans.
     """
     if source_bytes(c) > MAX_SOURCE_BYTES:
         logger.warning(
@@ -373,10 +423,24 @@ def build_map(c: Candidate, source: Any, *, path_mode: str = "relative",
         )
         raise SkipSession("too_large")
     if c.agent == "claude-code" and c.path.endswith(".jsonl"):
-        return builder.build_claude_code_map(
-            Path(c.path), path_mode=path_mode, hmac_key=hmac_key, cli_version=version
+        pass_info: dict[str, Any] = {}
+        doc = builder.build_claude_code_map(
+            Path(c.path),
+            path_mode=path_mode,
+            hmac_key=hmac_key,
+            cli_version=version,
+            resolver=repo_resolver,
+            _pass_info=pass_info,
         )
-    spans = source.get_spans_by_session(c.session_id)
+        if pass_info.get("complete"):
+            _cache_claude_titles(
+                c.path, _claude_records_titles(pass_info.get("head_records") or [])
+            )
+        return doc
+    try:
+        spans = source.get_spans_by_session(c.session_id)
+    except NoParserError as exc:
+        raise SkipSession("no_parser") from exc
     if not spans:
         raise SkipSession("no_spans")
     return builder.build_map_from_spans(
@@ -386,6 +450,7 @@ def build_map(c: Candidate, source: Any, *, path_mode: str = "relative",
         path_mode=path_mode,
         hmac_key=hmac_key,
         cli_version=version,
+        resolver=repo_resolver,
         started_at_hint=c.mtime or None,
     )
 
@@ -467,30 +532,81 @@ def _claude_head_titles(path: str) -> tuple[str | None, list[str | None] | None]
     Reads at most 4001 lines once: the title rules and the positional task
     labels share the parse instead of opening and decoding the file twice.
     """
-    title: str | None = None
-    first_prompt: str | None = None
-    turns: list[tuple[float, str]] = []
+    records: list[dict[str, Any]] = []
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in islice(fh, 4001):
             try:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(rec, dict):
-                continue
-            kind = rec.get("type")
-            if title is None and kind in ("ai-title", "summary"):
-                t = _clean_title(rec.get("title") or rec.get("summary") or "")
-                if t:
-                    title = t
-            text = builder.user_turn_text(rec)
-            if first_prompt is None and text is not None:
-                first_prompt = _clean_title(text)
-            if text is not None:
-                turns.append((builder._parse_ts(rec.get("timestamp")) or 0.0, text))
+            if isinstance(rec, dict):
+                records.append(rec)
+    return _claude_records_titles(records)
+
+
+_CLAUDE_TITLE_CACHE_MAX = 64
+# In-memory only, per-file-signature LRU of titles computed during build_map's
+# single full pass so cold build_all never reopens the JSONL for titles.
+_claude_title_cache: OrderedDict[
+    str, tuple[tuple[int, int], tuple[str | None, list[str | None] | None]]
+] = OrderedDict()
+
+
+def _claude_records_titles(
+    records: list[dict[str, Any]],
+) -> tuple[str | None, list[str | None] | None]:
+    title: str | None = None
+    first_prompt: str | None = None
+    turns: list[tuple[float, str]] = []
+    for rec in records:
+        kind = rec.get("type")
+        if title is None and kind in ("ai-title", "summary"):
+            t = _clean_title(rec.get("title") or rec.get("summary") or "")
+            if t:
+                title = t
+        text = builder.user_turn_text(rec)
+        if first_prompt is None and text is not None:
+            first_prompt = _clean_title(text)
+        if text is not None:
+            turns.append((builder._parse_ts(rec.get("timestamp")) or 0.0, text))
     turns.sort(key=lambda t: t[0])
     task_titles = [_clean_title(text, _TASK_TITLE_MAX) for _, text in turns] or None
     return (title if title is not None else first_prompt), task_titles
+
+
+def _claude_title_cache_key(path: str) -> tuple[str, tuple[int, int]] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return os.path.normcase(os.path.abspath(path)), (st.st_mtime_ns, st.st_size)
+
+
+def _cache_claude_titles(
+    path: str, value: tuple[str | None, list[str | None] | None]
+) -> None:
+    key = _claude_title_cache_key(path)
+    if key is None:
+        return
+    path_key, sig = key
+    _claude_title_cache[path_key] = (sig, value)
+    _claude_title_cache.move_to_end(path_key)
+    while len(_claude_title_cache) > _CLAUDE_TITLE_CACHE_MAX:
+        _claude_title_cache.popitem(last=False)
+
+
+def _cached_claude_titles(
+    path: str,
+) -> tuple[str | None, list[str | None] | None] | None:
+    key = _claude_title_cache_key(path)
+    if key is None:
+        return None
+    path_key, sig = key
+    entry = _claude_title_cache.get(path_key)
+    if entry is None or entry[0] != sig:
+        return None
+    _claude_title_cache.move_to_end(path_key)
+    return entry[1]
 
 
 def local_titles(c: Candidate, source: Any | None = None) -> tuple[str | None, list[str | None] | None]:
@@ -503,7 +619,8 @@ def local_titles(c: Candidate, source: Any | None = None) -> tuple[str | None, l
     """
     with captured():
         if c.agent == "claude-code" and c.path.endswith(".jsonl"):
-            return _claude_head_titles(c.path)
+            cached = _cached_claude_titles(c.path)
+            return cached if cached is not None else _claude_head_titles(c.path)
         if c.agent == "workbuddy" and c.path.endswith(".jsonl"):
             # Read the raw message: the turn's `input.value` is truncated before
             # the `<user_query>` block that carries the prompt.
@@ -519,7 +636,11 @@ def local_titles(c: Candidate, source: Any | None = None) -> tuple[str | None, l
         # raw `input.value` (matching `build_map_from_spans`'s `if prompt` user rule).
         title = None
         labels: list[str | None] = []
-        for s in source.get_spans_by_session(c.session_id):
+        try:
+            spans = source.get_spans_by_session(c.session_id)
+        except NoParserError:
+            return None, None
+        for s in spans:
             if not str(getattr(s, "name", "")).startswith("Turn "):
                 continue
             raw_p = s.attributes.get("input.value")
@@ -536,7 +657,11 @@ def _title_from_spans(c: Candidate, source: Any | None) -> str | None:
     """First clean Turn prompt from the source's spans (None without a source)."""
     if source is None:
         return None
-    for s in source.get_spans_by_session(c.session_id):
+    try:
+        spans = source.get_spans_by_session(c.session_id)
+    except NoParserError:
+        return None
+    for s in spans:
         if str(getattr(s, "name", "")).startswith("Turn "):
             t = _clean_title(s.attributes.get("input.value") or "")
             if t:

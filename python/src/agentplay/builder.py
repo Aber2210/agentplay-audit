@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from collections.abc import Iterable
@@ -102,6 +103,8 @@ from ._builder_shell import (
 )
 from ._util import captured
 
+logger = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------- builder
 def _clean_event_for_map(ev: dict[str, Any]) -> None:
@@ -140,7 +143,7 @@ def _clean_event_for_map(ev: dict[str, Any]) -> None:
 
 # Bump when map extraction, redaction or outcome/totals rules change so existing
 # stores rebuild once even when the package version string is unchanged.
-MAP_BUILD_REVISION = 3
+MAP_BUILD_REVISION = 4
 
 
 class MapBuilder:
@@ -176,6 +179,8 @@ class MapBuilder:
         # and the CLI's own task segmentation for this session, when it has any.
         self.default_model: str = ""
         self.task_specs: list[dict[str, Any]] | None = None
+        # In-memory-only shell command fingerprints for retry grouping; never on events.
+        self._cmd_fp: dict[int, str] = {}
 
     # -- paths
     def _seg(self, s: str) -> str:
@@ -206,6 +211,7 @@ class MapBuilder:
             try:
                 found = self.resolver.resolve(abspath)
             except Exception:
+                logger.debug("repo resolution failed for %s", abspath, exc_info=True)
                 found = None
         if not found:
             return {"scope": "outside", "label": _outside_bucket(abspath), "touch": touch}
@@ -376,6 +382,11 @@ class MapBuilder:
             if m:
                 base = os.path.expanduser(m.group(2).strip())
             ev["_cwd"] = base
+        cmd_raw = inp.get("command") or inp.get("cmd")
+        if isinstance(cmd_raw, str) and cmd_raw.strip():
+            self._cmd_fp[id(ev)] = hashlib.blake2b(
+                cmd_raw.strip().encode("utf-8", errors="replace"), digest_size=8
+            ).hexdigest()
         return self.add(ev, ts)
 
     def resolve_outputs(self, ev: dict[str, Any], text: str, err: bool, ts: float | None) -> None:
@@ -524,8 +535,7 @@ class MapBuilder:
                     )
         return extra
 
-    @staticmethod
-    def _retry_key(e: dict[str, Any]) -> tuple[Any, ...] | None:
+    def _retry_key(self, e: dict[str, Any]) -> tuple[Any, ...] | None:
         if e["kind"] in _NON_CALL_KINDS:
             return None
         tg = (e.get("targets") or [{}])[0]
@@ -537,6 +547,7 @@ class MapBuilder:
             e.get("skill"),
             tg.get("file"),
             tg.get("label"),
+            self._cmd_fp.get(id(e)),
         )
 
     def _mark_retries(self, evs: list[dict[str, Any]]) -> None:
@@ -983,6 +994,19 @@ def build_map_from_spans(
                 aggregate=True,
                 cost_events=events if isinstance(events, list) else None,
             )
+    # Compaction marker spans sit under the session root (not under a turn).
+    for s in spans:
+        cattrs = getattr(s, "attributes", {}) or {}
+        if not cattrs.get("compaction"):
+            continue
+        cev: dict[str, Any] = {"kind": "compaction", "agent": "main"}
+        if "compaction.trigger" in cattrs:
+            cev["trigger"] = cattrs["compaction.trigger"]
+        for tk in ("preTokens", "postTokens"):
+            tv = cattrs.get(tk)
+            if isinstance(tv, int | float) and not isinstance(tv, bool) and tv >= 0:
+                cev[tk] = int(tv)
+        b.add(cev, _span_ts(getattr(s, "start_time", None)))
     return b.finish(
         session={
             "id": session_id,
@@ -998,7 +1022,7 @@ def build_map_from_spans(
 # ---------------------------------------------------------------- serialization
 def canonical_bytes(doc: dict[str, Any]) -> bytes:
     """Deterministic JSON bytes (sorted keys, compact) — the content hash input."""
-    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode(
         "utf-8"
     )
 

@@ -8,8 +8,12 @@ client. ``grep -rn urllib.request python/src/`` finds it and nothing else.
 What is sent is the event (``signup`` or ``disconnect``), the email, a random
 install id and the package version. No session data, no paths, no repo names.
 
-Nothing is sent when ``DO_NOT_TRACK`` or ``AGENTPLAY_NO_NETWORK`` is set, or when
-no endpoint is configured; the viewer then skips the card entirely.
+The card and the outbound send are opt-in (off by default). They are enabled only
+when ``AGENTPLAY_SIGNUP_OPT_IN`` is truthy (``1``/``true``/``yes``/``on``) or the
+user explicitly sets a non-empty ``AGENTPLAY_SIGNUP_URL``; ``DEFAULT_SIGNUP_URL``
+is only reached after that explicit opt-in. Even after opting in, nothing is sent
+when ``DO_NOT_TRACK`` or ``AGENTPLAY_NO_NETWORK`` is set, or when no allowed
+endpoint is configured; the viewer then skips the card entirely.
 
 State lives in ``~/.agentplay/account.json``::
 
@@ -36,8 +40,9 @@ from urllib.parse import urlsplit
 from . import __version__
 from .store import _atomic_write, root
 
-# The endpoint the welcome card posts to: a Google Apps Script web app that
-# appends a row to a Sheet. AGENTPLAY_SIGNUP_URL overrides it (for testing).
+# Default endpoint used ONLY after explicit opt-in (AGENTPLAY_SIGNUP_OPT_IN or a
+# non-empty AGENTPLAY_SIGNUP_URL): a Google Apps Script web app that appends a row
+# to a Sheet. AGENTPLAY_SIGNUP_URL overrides it (for testing / self-hosting).
 # To change the script, edit this deployment rather than making a new one, or
 # released copies keep posting here. See docs/signup-endpoint.md.
 DEFAULT_SIGNUP_URL = (
@@ -58,6 +63,8 @@ TRUSTED_HOSTS = (
 # endpoint (docs/signup-endpoint.md) checks with this same pattern in JavaScript.
 _EMAIL = re.compile(r"^[^@\s\ufeff]{1,64}@[^@\s\ufeff]+\.[^@\s\ufeff]{2,}$")
 _OFF = {"", "0", "false", "no", "off"}
+_ON = {"1", "true", "yes", "on"}
+SIGNUP_OPT_IN_ENV = "AGENTPLAY_SIGNUP_OPT_IN"
 
 
 def path() -> Path:
@@ -66,6 +73,19 @@ def path() -> Path:
 
 def signup_url() -> str:
     return (os.environ.get("AGENTPLAY_SIGNUP_URL") or DEFAULT_SIGNUP_URL).strip()
+
+
+def signup_opted_in() -> bool:
+    """True only when the user explicitly opted into the signup feature.
+
+    Either ``AGENTPLAY_SIGNUP_OPT_IN`` is set to ``1``/``true``/``yes``/``on``
+    (case-insensitive), or the user explicitly configured a non-empty
+    ``AGENTPLAY_SIGNUP_URL`` of their own. Without either, ``DEFAULT_SIGNUP_URL``
+    is never contacted and the card is disabled.
+    """
+    if (os.environ.get(SIGNUP_OPT_IN_ENV) or "").strip().lower() in _ON:
+        return True
+    return bool((os.environ.get("AGENTPLAY_SIGNUP_URL") or "").strip())
 
 
 def _trusted_https(parts: Any, host: str) -> bool:
@@ -165,8 +185,8 @@ def public_state() -> dict[str, Any]:
     return {
         "status": status,
         "email": state.get("email") if status == "signed_up" else None,
-        # The card is only offered when an email could actually be delivered.
-        "enabled": allowed_url(signup_url()) and not network_disabled(),
+        # The card is only offered when explicitly opted in and an email could actually be delivered.
+        "enabled": signup_opted_in() and allowed_url(signup_url()) and not network_disabled(),
     }
 
 
@@ -182,7 +202,7 @@ def _set_response_timeout(resp: Any, seconds: float) -> None:
 def send(event: str, email: str, install_id: str) -> None:
     """POST one event to the signup endpoint. Raises ``OSError`` if it can't be delivered."""
     url = signup_url()
-    if not url or network_disabled():
+    if not url or network_disabled() or not signup_opted_in():
         raise OSError("signup is turned off")
     if not allowed_url(url):
         raise OSError("signup URL must be https (or http to this machine)")

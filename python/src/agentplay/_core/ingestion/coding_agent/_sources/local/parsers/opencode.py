@@ -129,6 +129,7 @@ def parse_opencode(
             end_time=turn_end,
             attributes={
                 "input.value": turn.get("user_query", "")[:2000],
+                "prompt.chars": len(turn.get("user_query", "") or ""),
                 "output.value": turn.get("assistant_text", "")[:2000],
                 "cwd": turn.get("cwd") or cwd or "",
                 # opencode reports fresh input, output, reasoning, and cache read/write

@@ -159,6 +159,7 @@ def parse_kiro(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 # Kiro records the workspace once on the header, not per event,
                 # so every turn carries the same cwd - mirrors Codex/Cursor.

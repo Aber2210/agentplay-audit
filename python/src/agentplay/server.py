@@ -50,6 +50,7 @@ logger = logging.getLogger("agentplay.server")
 
 MAX_PAGE = 200
 MAP_SCHEMA_VERSION = 1
+SESSION_MAP_BATCH_MAX = 20
 DEFAULT_PAGE = 50
 MAX_BODY = 4096
 # How much of a request body the handler reads before dispatching. Deliberately 16x
@@ -85,19 +86,78 @@ def viewer_root() -> Path | None:
     return root if (root / "index.html").is_file() else None
 
 
-def _cursor_encode(offset: int) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"o": offset}).encode()).decode().rstrip("=")
+def _session_sort_key(r: dict[str, Any]) -> tuple[str, str]:
+    """Total sort key for /api/sessions: startedAt desc, sessionId desc (reverse=True).
+
+    Missing/None startedAt normalizes to the empty string so every comparison is a
+    plain string comparison (never str vs None). sessionId breaks startedAt ties.
+    """
+    return (str(r.get("startedAt") or ""), str(r.get("sessionId") or ""))
 
 
-def _cursor_decode(raw: str | None) -> int | None:
-    """The offset in a cursor from ``_cursor_encode``, 0 for none, None if it is not one."""
+def _cursor_encode(key: tuple[str, str]) -> str:
+    """Opaque v2 keyset cursor for the last row's ``(startedAt, sessionId)`` key."""
+    payload = json.dumps({"v": 2, "k": [key[0], key[1]]}, separators=(",", ":"), allow_nan=False)
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode().rstrip("=")
+
+
+def _cursor_decode(raw: str | None) -> tuple[str, str] | int | None:
+    """Position from a cursor: 0 for none/empty, a keyset tuple, or legacy non-negative int.
+
+    Returns None (caller answers 400 invalid_input) for malformed base64, non-JSON,
+    non-object JSON, non-finite numbers, bool/float/negative ``o``, or a malformed
+    v2 keyset. Legacy ``{"o": <non-negative int>}`` is still accepted on input, but
+    responses always emit v2 keyset cursors.
+    """
     if not raw:
         return 0
+
+    def _no_const(_name: str) -> Any:
+        raise ValueError("non-finite constant in cursor")
+
     try:
         pad = "=" * (-len(raw) % 4)
-        return max(0, int(json.loads(base64.urlsafe_b64decode(raw + pad))["o"]))
-    except (ValueError, KeyError, TypeError, OverflowError):  # OverflowError: {"o": 1e999}
+        decoded = base64.b64decode(raw + pad, altchars=b"-_", validate=True)
+        obj = json.loads(decoded.decode("utf-8"), parse_constant=_no_const)
+    except ValueError:  # includes binascii.Error and UnicodeDecodeError
         return None
+    if not isinstance(obj, dict):
+        return None
+    if obj.get("v") == 2 and set(obj.keys()) == {"v", "k"}:
+        k = obj["k"]
+        if isinstance(k, list) and len(k) == 2 and all(isinstance(x, str) for x in k) and k[1]:
+            return (k[0], k[1])
+        return None
+    if set(obj.keys()) == {"o"}:
+        o = obj["o"]
+        # bool is a subclass of int in Python: reject it explicitly, and reject
+        # floats (1.5, 1.0, 1e999) instead of coercing them to an offset.
+        if isinstance(o, bool) or not isinstance(o, int) or o < 0:
+            return None
+        return o
+    return None
+
+
+_GET_API_PATHS = frozenset({
+    "/api/status",
+    "/api/sessions",
+    "/api/map",
+    "/api/map-doc",
+    "/api/prompt-images",
+    "/api/prompt-image",
+    "/api/hook-detail",
+})
+
+
+def _allowed_methods_for(path: str) -> str | None:
+    """``Allow`` value for a known route, or None for an unknown ``/api/`` route."""
+    if path == "/api/account":
+        return "GET, HEAD, POST, OPTIONS"
+    if path in _GET_API_PATHS:
+        return "GET, HEAD, OPTIONS"
+    if not path.startswith("/api/"):
+        return "GET, HEAD, OPTIONS"
+    return None
 
 
 _UUID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -227,6 +287,9 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        # Per-server LRU cache of serialized map documents (never on the Handler
+        # class, so two servers sharing one handler class cannot cross-contaminate).
+        self._map_doc_cache: OrderedDict[tuple[Any, ...], tuple[str, bytes]] = OrderedDict()
 
     def server_bind(self):
         if os.name == "nt":
@@ -240,14 +303,30 @@ class _Server(ThreadingHTTPServer):
             # Shed load with a real answer: a bare close reads as "the server
             # died" to anything polling it. Written straight to the socket
             # because starting a handler is exactly what there is no slot for.
-            body = b'{"success":false,"code":503}'
+            body = b'{"success":false,"code":"overloaded","error":"Too many concurrent connections."}'
             try:
+                # Consume the queued request bytes before closing: on Windows
+                # closing a TCP socket with unread input sends RST and the client
+                # loses the 503 body we just wrote.
+                old_timeout = request.gettimeout()
+                try:
+                    request.setblocking(False)
+                    request.recv(65536)
+                except OSError:
+                    pass
+                finally:
+                    request.settimeout(old_timeout)
                 request.sendall(
                     b"HTTP/1.1 503 Service Unavailable\r\n"
                     b"Content-Type: application/json\r\n"
+                    b"Retry-After: 1\r\n"
                     b"Content-Length: " + str(len(body)).encode() + b"\r\n"
                     b"Connection: close\r\n\r\n" + body
                 )
+                try:
+                    request.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
             except OSError:
                 pass
             finally:
@@ -306,6 +385,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """JSON error body for http.server's own protocol errors (400, 414, 431, ...).
+
+        Never emits the default HTML error page. Safe to call during parse_request
+        when headers may not have been fully read yet; closes the connection so
+        leftover protocol bytes cannot desynchronize a subsequent request.
+        """
+        self.close_connection = True
+        short, _ = self.responses.get(code, ("Error", ""))
+        text = " ".join(str(message if message is not None else short).split())[:200] or short
+        data = json.dumps(
+            {"success": False, "code": str(code), "error": text},
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        try:
+            self.send_response(code, short)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if not getattr(self, "_head_only", False) and getattr(self, "command", None) != "HEAD":
+                self.wfile.write(data)
+        except OSError:
+            pass
 
     def parse_request(self) -> bool:
         """Read the request body up front so the socket is never closed with unread data.
@@ -401,8 +507,8 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.close_connection = True
 
-    def _json(self, body: Any, status: int = 200) -> None:
-        data = json.dumps(body, separators=(",", ":")).encode("utf-8")
+    def _json(self, body: Any, status: int = 200, *, headers: dict[str, str] | None = None) -> None:
+        data = json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -410,8 +516,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self._send_cors_headers()
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(data)
 
     def _send_cors_headers(self) -> None:
         """Echo CORS only for an explicitly allowed dev Origin on this machine."""
@@ -425,19 +534,27 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin.strip())
             self.send_header("Vary", "Origin")
 
-    def _bytes(self, content_type: str, data: bytes) -> None:
-        """Send a user's image: private, and inert if a browser is steered into rendering it as a page."""
+    def _bytes(self, content_type: str, data: bytes, *, cross_origin: bool = False) -> None:
+        """Send a user's image: private, and inert if a browser is steered into rendering it as a page.
+
+        ``cross_origin=True`` (only after the allowed-origin image gate passed)
+        relaxes CORP to ``cross-origin`` and echoes CORS for an allowed Origin so
+        both plain ``<img>`` and ``<img crossorigin="anonymous">`` can load.
+        """
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "cross-origin" if cross_origin else "same-origin")
+        if cross_origin:
+            self._send_cors_headers()
         self.send_header("Cache-Control", "private, max-age=3600")
         self.end_headers()
-        self.wfile.write(data)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(data)
 
-    def _error(self, status: int, code: str, message: str) -> None:
-        self._json({"success": False, "code": code, "error": message}, status)
+    def _error(self, status: int, code: str, message: str, *, headers: dict[str, str] | None = None) -> None:
+        self._json({"success": False, "code": code, "error": message}, status, headers=headers)
 
     def _static(self, path: str) -> None:
         if self.static is None:
@@ -480,7 +597,8 @@ class _Handler(BaseHTTPRequestHandler):
         html = data if target.suffix == ".html" else b""
         self.send_header("Content-Security-Policy", _page_csp(html))
         self.end_headers()
-        self.wfile.write(data)
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(data)
 
     def _from_this_machine(self) -> bool:
         """Whether a read may include the user's own data (task labels, the email).
@@ -507,7 +625,81 @@ class _Handler(BaseHTTPRequestHandler):
         allowed.discard("")
         return origin.strip().lower() in allowed
 
+    def _referer_origin(self) -> str | None:
+        ref = self.headers.get("Referer")
+        if not ref:
+            return None
+        try:
+            parts = urlsplit(ref)
+            if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+                return None
+            if parts.username or parts.password or not parts.hostname:
+                return None
+            port = parts.port
+            if port is not None and not 0 < port <= 65535:
+                return None
+            return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        except ValueError:
+            return None
+
+    def _image_request_check(self) -> tuple[bool, bool]:
+        """``(allowed, cross_origin_corp)`` for ``/api/prompt-image``.
+
+        Only callers whose Origin (or, for ``Sec-Fetch-Dest: image``, Referer
+        origin) is in the same ``_allowed_origin`` allowlist as CORS may cross
+        origins, and get ``Cross-Origin-Resource-Policy: cross-origin`` (plus CORS
+        echo when Origin is present). Other sites' origins or unconfigured local
+        ports are refused with 403; direct/origin-less non-cross-site reads keep
+        same-origin CORP.
+        """
+        origin = self.headers.get("Origin")
+        if origin:
+            ok = self._allowed_origin(origin)
+            return ok, ok
+        dest = (self.headers.get("Sec-Fetch-Dest") or "").strip().lower()
+        if dest != "image":
+            return True, False
+        if self.headers.get("Referer") is not None:
+            ref_origin = self._referer_origin()
+            if ref_origin is None or not self._allowed_origin(ref_origin):
+                return False, False
+            return True, True
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site in ("cross-site", "same-site"):
+            return False, False
+        return True, False
+
     # ------------------------------------------------------------------ routes
+    def do_HEAD(self) -> None:  # http.server naming
+        self._head_only = True
+        try:
+            self.do_GET()
+        finally:
+            self._head_only = False
+
+    def _reject_method(self) -> None:
+        path = urlsplit(self.path).path
+        allow = _allowed_methods_for(path)
+        if allow is None:
+            return self._error(404, "not_found", "Unknown endpoint.")
+        return self._error(405, "method_not_allowed", "That method is not allowed on this endpoint.",
+                           headers={"Allow": allow})
+
+    def do_PUT(self) -> None:  # http.server naming
+        self._reject_method()
+
+    def do_PATCH(self) -> None:  # http.server naming
+        self._reject_method()
+
+    def do_DELETE(self) -> None:  # http.server naming
+        self._reject_method()
+
+    def do_TRACE(self) -> None:  # http.server naming
+        self._reject_method()
+
+    def do_CONNECT(self) -> None:  # http.server naming
+        self._reject_method()
+
     def do_GET(self) -> None:  # http.server naming
         # Every read is the user's own data (session titles are prompt text, maps
         # name private repos and files), so a DNS-rebinding page gets nothing.
@@ -515,15 +707,22 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "forbidden", "Only the local viewer can read this.")
         url = urlsplit(self.path)
         q = parse_qs(url.query)
+        image_corp_cross = False
+        if url.path == "/api/prompt-image":
+            ok, image_corp_cross = self._image_request_check()
+            if not ok:
+                return self._error(403, "forbidden", "Only the local viewer can read this.")
+            self._image_corp_cross = image_corp_cross
         # A browser labels every fetch with where it came from. The viewer's own
         # calls are same-origin; anything else (an <img> or <script> on another
-        # site) gets nothing. Pages stay open to a typed URL or a link.
+        # site) gets nothing unless it is an <img> from an allowlisted origin.
         site = self.headers.get("Sec-Fetch-Site")
         if (
             url.path.startswith("/api/")
             and site is not None
             and site.lower() not in _FETCH_SITES
             and not self._allowed_origin(self.headers.get("Origin"))
+            and not image_corp_cross
         ):
             return self._error(403, "forbidden", "Only the local viewer can read this.")
         if url.path.startswith("/api/"):
@@ -576,6 +775,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(404, "not_found", "Unknown endpoint.")
         self.send_response(204)
         self._send_cors_headers()
+        if (self.headers.get("Access-Control-Request-Private-Network") or "").strip().lower() == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept")
         self.send_header("Access-Control-Max-Age", "600")
@@ -585,7 +786,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # http.server naming
         url = urlsplit(self.path)
         if url.path != "/api/account":
-            return self._error(404, "not_found", "Unknown endpoint.")
+            return self._reject_method()
         # The only write this server takes. A browser on another site can reach
         # 127.0.0.1, so: same machine, a local Origin and Host (no DNS rebinding),
         # and a JSON body, which a cross-site form can't send without a preflight
@@ -616,6 +817,12 @@ class _Handler(BaseHTTPRequestHandler):
                 email = str(body.get("email") or "").strip()
                 if not account.valid_email(email):
                     return self._error(400, "invalid_email", "That doesn't look like an email address.")
+                if (
+                    not account.signup_opted_in()
+                    or account.network_disabled()
+                    or not account.allowed_url(account.signup_url())
+                ):
+                    return self._error(403, "signup_disabled", "Email signup is turned off on this server.")
                 try:
                     return self._json({"success": True, **account.sign_up(email)})
                 except (OSError, ValueError):
@@ -666,20 +873,34 @@ class _Handler(BaseHTTPRequestHandler):
                 if search not in hay:
                     continue
             out.append(r)
-        start = _cursor_decode((q.get("cursor") or [None])[0])
-        if start is None:
+        # Deterministic total order: startedAt desc, sessionId desc tie-break.
+        out.sort(key=_session_sort_key, reverse=True)
+        pos = _cursor_decode((q.get("cursor") or [None])[0])
+        if pos is None:
             return self._error(400, "invalid_input", "That page cursor is not valid.")
-        page = out[start:start + size]
-        more = start + size < len(out)
+        if isinstance(pos, tuple):
+            # Keyset: strictly after the previous page's last key, immune to
+            # concurrent inserts/removals shifting offsets.
+            rest = [r for r in out if _session_sort_key(r) < pos]
+        else:
+            rest = out[pos:]
+        page = rest[:size]
+        more = len(rest) > size
+        last_key = _session_sort_key(page[-1]) if page else ("", "")
         self._json({
             "success": True,
             "sessions": [_public_row(r) for r in page],
-            "nextCursor": _cursor_encode(start + size) if more else None,
-            "hasMore": more,
+            "nextCursor": _cursor_encode(last_key) if more and page else None,
+            "hasMore": bool(more and page),
         })
 
     def _maps(self, q: dict[str, list[str]]) -> None:
-        ids = (q.get("session_id") or [])[:20]
+        all_ids = q.get("session_id") or []
+        if len(all_ids) > SESSION_MAP_BATCH_MAX:
+            return self._error(
+                400, "invalid_input", f"Pass at most {SESSION_MAP_BATCH_MAX} session_id values per request."
+            )
+        ids = all_ids
         if not ids:
             return self._error(400, "invalid_input", "Pass at least one session_id.")
         index = self.store.index
@@ -717,9 +938,11 @@ class _Handler(BaseHTTPRequestHandler):
             tuple(tt) if isinstance(tt, list) else None, mstamp,
         )
         with self.lock:
-            cache = getattr(type(self), "_map_doc_cache", None)
-            cached = cache.get(ckey) if cache is not None else None
-            if cached is not None and cache is not None:
+            cache = getattr(self.server, "_map_doc_cache", None)
+            if cache is None:
+                cache = self.server._map_doc_cache = OrderedDict()
+            cached = cache.get(ckey)
+            if cached is not None:
                 cache.move_to_end(ckey)
         if cached is None:
             doc = self.store.get(sid)
@@ -728,12 +951,12 @@ class _Handler(BaseHTTPRequestHandler):
             # Task labels are prompt text and never stored in the map; merge them for
             # the local viewer only (do_GET's gate above already rejected other peers).
             doc = _with_task_titles(doc, row)
-            data = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+            data = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("utf-8")
             etag = '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
             with self.lock:
-                cache = getattr(type(self), "_map_doc_cache", None)
+                cache = getattr(self.server, "_map_doc_cache", None)
                 if cache is None:
-                    cache = type(self)._map_doc_cache = OrderedDict()
+                    cache = self.server._map_doc_cache = OrderedDict()
                 cache[ckey] = (etag, data)
                 while len(cache) > 32:
                     cache.popitem(last=False)
@@ -752,7 +975,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self._send_cors_headers()
         self.end_headers()
-        if not not_modified:
+        if not not_modified and not getattr(self, "_head_only", False):
             self.wfile.write(data)
 
     def _image_source(self, sid: str) -> str | None:
@@ -807,7 +1030,7 @@ class _Handler(BaseHTTPRequestHandler):
             content_type, data = prompt_images.read_image(path, turn, index)
         except prompt_images.Unavailable as e:
             return self._error(e.status, e.code, e.message)
-        self._bytes(content_type, data)
+        self._bytes(content_type, data, cross_origin=bool(getattr(self, "_image_corp_cross", False)))
 
     def _hook_detail(self, q: dict[str, list[str]]) -> None:
         path = self._image_source((q.get("id") or [""])[0])

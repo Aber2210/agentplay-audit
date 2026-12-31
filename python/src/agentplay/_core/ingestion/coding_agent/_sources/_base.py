@@ -10,7 +10,7 @@ from __future__ import annotations
 # Hard backstop only: a transcript larger than this is rejected rather than
 # parsed. It exists to catch pathological multi-GB transcripts that would
 # exhaust memory, and is set high so a normal-but-heavy session never trips it.
-MAX_SESSION_BYTES = 1024 * 1024 * 1024  # 1 GB
+MAX_SESSION_BYTES = 512 * 1024 * 1024  # 512 MiB (shared source + build cap)
 
 
 class OversizedSessionError(Exception):
@@ -22,4 +22,8 @@ class OversizedSessionError(Exception):
     """
 
 
-__all__ = ["MAX_SESSION_BYTES", "OversizedSessionError"]
+class NoParserError(Exception):
+    """A session's agent type has no registered span parser in ``_PARSER_BY_AGENT``."""
+
+
+__all__ = ["MAX_SESSION_BYTES", "NoParserError", "OversizedSessionError"]

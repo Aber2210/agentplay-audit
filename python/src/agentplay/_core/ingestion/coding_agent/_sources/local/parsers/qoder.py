@@ -125,6 +125,7 @@ def parse_qoder(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 "cwd": "",
                 # Qoder CLI transcripts are credit-billed: no token counts.

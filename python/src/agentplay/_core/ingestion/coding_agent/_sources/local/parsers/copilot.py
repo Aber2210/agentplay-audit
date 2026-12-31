@@ -87,6 +87,7 @@ from agentplay._core.ingestion.coding_agent._sources._jsonl_utils import (
 from agentplay._core.ingestion.coding_agent._sources.local.parsers._common import (
     TRUNCATE,
     finite_int,
+    make_compaction_span,
     make_tool_span,
     normalize_file_path_arg,
 )
@@ -181,6 +182,7 @@ def parse_copilot(
     # Turn assembly state.
     turn_num = 0
     turn: SpanData | None = None
+    turn_input_full = ""
     turn_output_parts: list[str] = []
     turn_completion = 0
     # The model in force for the OPEN turn: seeded from the session-level model
@@ -195,7 +197,7 @@ def parse_copilot(
     pending_tools: dict[str, dict] = {}
 
     def _close_turn() -> None:
-        nonlocal turn, turn_output_parts, turn_completion
+        nonlocal turn, turn_input_full, turn_output_parts, turn_completion
         if turn is None:
             return
         turn.attributes["output.value"] = "\n".join(turn_output_parts)[:TRUNCATE]
@@ -210,15 +212,17 @@ def parse_copilot(
             all_spans.append(_build_tool_span(trace_id, rec, None, rec["start"]))
         pending_tools.clear()
         turn = None
+        turn_input_full = ""
         turn_output_parts = []
         turn_completion = 0
 
     def _open_turn(
         ts: datetime, input_value: str, offset: object, source_hash: object = None
     ) -> SpanData:
-        nonlocal turn_num, turn, turn_model
+        nonlocal turn_num, turn, turn_input_full, turn_model
         turn_num += 1
         turn_model = model_name
+        turn_input_full = input_value
         turn = SpanData(
             span_id=f"{trace_id}:turn:{turn_num}",
             trace_id=trace_id,
@@ -230,6 +234,7 @@ def parse_copilot(
             end_time=ts,
             attributes={
                 "input.value": input_value[:TRUNCATE],
+                "prompt.chars": len(input_value),
                 "output.value": "",
                 # The cwd in force when the turn opened (session.start, updated
                 # by session.resume). Used to resolve the turn's repo, as for every agent.
@@ -345,6 +350,17 @@ def parse_copilot(
 
         if etype == "session.truncation":
             truncation_count += 1
+            if not is_sidechain:
+                trig = payload.get("trigger")
+                all_spans.append(
+                    make_compaction_span(
+                        trace_id=trace_id,
+                        parent_id=root_id,
+                        start_time=ts,
+                        seq=truncation_count,
+                        trigger=trig if trig in ("auto", "manual") else None,
+                    )
+                )
             continue
 
         if etype == "session.usage_checkpoint":
@@ -378,8 +394,10 @@ def parse_copilot(
             if payload.get("delivery") == "steering" and turn is not None:
                 # Steering is delivered INTO the running turn, so it extends the
                 # turn's input rather than opening a new one.
-                joined = f"{turn.attributes['input.value']}\n{text}".strip()
+                joined = f"{turn_input_full}\n{text}".strip()
+                turn_input_full = joined
                 turn.attributes["input.value"] = joined[:TRUNCATE]
+                turn.attributes["prompt.chars"] = len(joined)
                 turn.end_time = ts
                 continue
             _close_turn()

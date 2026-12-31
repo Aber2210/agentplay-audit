@@ -182,6 +182,7 @@ def build_all(
     effective_mode = "dirs_only" if path_mode == "hashed" and not hmac_key else path_mode
     report.decoded = discover.materialize_all(homes, agents)
     source = discover.local_source(homes, agents)
+    repo_resolver = builder.RepoResolver()
     cands = [c for c in discover.candidates(source, since=since) if c.agent in agents or not c.agent]
     if limit is not None:
         cands = cands[:limit]
@@ -210,7 +211,10 @@ def build_all(
             _sync_titles(store, c, source, titles=titles)
             continue
         try:
-            doc = discover.build_map(c, source, path_mode=path_mode, hmac_key=hmac_key, version=__version__)
+            doc = discover.build_map(
+                c, source, path_mode=path_mode, hmac_key=hmac_key, version=__version__,
+                repo_resolver=repo_resolver,
+            )
         except discover.SkipSession as exc:
             report.skip(str(exc))
             continue

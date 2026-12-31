@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import configparser
 import json
+import logging
 import os
 import re
 from datetime import UTC, datetime
@@ -25,6 +26,8 @@ from ._builder_shell import (
     _shell_verb,
 )
 from ._util import cli_positional_args
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = "agentplay/v1"
 LEGACY_SCHEMA = "entelligence.session-map/v1"  # accepted by readers; same document shape
@@ -84,6 +87,7 @@ def estimate_cost_usd(
     try:
         from agentplay._core.pricing import MODEL_RATES, normalize_model_key
     except Exception:  # pragma: no cover - module always present in a build
+        logger.debug("pricing rates unavailable", exc_info=True)
         return None
     rates = MODEL_RATES.get(normalize_model_key(model))
     if not rates:
@@ -195,6 +199,7 @@ class RepoResolver:
                 cp.read(config_path, encoding="utf-8")
                 url = cp.get('remote "origin"', "url", fallback="") or ""
         except Exception:
+            logger.debug("git remote config read failed", exc_info=True)
             url = ""
         url = url.strip()
         if _is_local_remote(url):
@@ -202,17 +207,34 @@ class RepoResolver:
             # username), not a repository identity. Recorded with no remote.
             return root.name, ""
         if url:
-            slug = re.sub(
-                r"\.git$",
-                "",
-                re.sub(r"^.*?(?:github\.com|gitlab\.com|bitbucket\.org)[:/]", "", url),
-            )
-            slug = re.sub(r"^[a-z]+://[^/]+/", "", slug)  # other hosts: drop scheme+host
+            slug = _remote_repo_slug(url)
             name = slug.rstrip("/").rsplit("/", 1)[-1] or root.name
             # A `.git/config` is attacker-writable, and both values are shared in
             # a map; keep only repo-shaped text.
             return _safe_label(name, 120) or root.name, _safe_label(slug, 120)
         return _safe_label(root.name, 120) or root.name, _safe_label(root.name, 120)
+
+
+_SCHEME_REMOTE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^@/]*@)?[^/]+/(.*)$", re.S)
+_SCP_REMOTE_RE = re.compile(r"^(?:[^@/:]+@)?[^/:]+:(.+)$", re.S)
+
+
+def _remote_repo_slug(url: str) -> str:
+    """Repo path of a remote URL without scheme, host, ssh/scp user or password.
+
+    Handles ``https://user:token@host/org/repo.git`` and ``ssh://git@host/org/repo``
+    (userinfo dropped with host), scp ``git@host:org/repo.git`` (scp user dropped),
+    and bare ``host/org/repo``. Never returns credentials or scp usernames.
+    """
+    s = url.strip()
+    m = _SCHEME_REMOTE_RE.match(s)
+    if m:
+        path = m.group(1)
+    else:
+        m2 = _SCP_REMOTE_RE.match(s)
+        path = m2.group(1) if m2 else re.sub(r"^[^/]*\.[^/]*/", "", s)
+    path = re.sub(r"\.git$", "", path.strip())
+    return path.strip("/")
 
 
 def _is_local_remote(url: str) -> bool:
@@ -656,6 +678,7 @@ def pr_create_intent(tool: str, inp: dict[str, Any]) -> dict[str, Any] | None:
             json.dumps(value) if isinstance(value, dict) else value, tool
         )
     except Exception:  # detection is best-effort
+        logger.debug("pr create intent detection failed", exc_info=True)
         attrs = {}
     if attrs.get("pr.create.provider"):
         return {
