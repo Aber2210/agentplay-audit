@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T22:53:01+08:00",
+  "updated_at": "2026-12-31T23:48:59+08:00",
   "stage": "T24-clear-retained-boundaries",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "主协调者派发 Map 域 subagent 后，审查其 diff 与白名单金标报告，并与其他波次成果合并跑全量 pytest",
+  "next_action": "等待 w1-viewer（T27）完成后合并前端改动、补 zod 契约测试并执行 T28 纯重构与 T29 全量集成收口",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T22:53:01+08:00",
+    "reviewed_at": "2026-12-31T23:48:59+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-038"
+    "last_checkpoint": "CP-039"
   },
   "tasks": [
     {
@@ -453,33 +453,62 @@
       "id": "T24",
       "priority": "P1",
       "title": "清零批次 A（Map/Parser/Materialize）：非截断 prompt.chars 全 parser 覆盖、compaction 源核实与桥接、retry 分组防误判不泄漏、ZCode 子 rollout 与 Cursor home override、OpenCode stamp 短路与字节上限同源、冷构建读取/LRU/物化跨进程锁单飞、no_parser 与守卫/debug 日志/allow_nan，金标白名单审计与 revision 4",
-      "status": "in_progress",
-      "notes": "Wave 1 并行子任务 A（由 subagent 实现，文件所有权限定在 builder/_builder_*/discover/pipeline/materialize/_core 及对应新测试，严禁改 cli.py/store.py/server.py/viewer/README/LEDGER）。所有影响 map 哈希变化必须经白名单逐字段 diff 审计并仅 bump 一次 revision 到 4。",
-      "next_action": "主协调者派发 Map 域 subagent 后，审查其 diff 与白名单金标报告，并与其他波次成果合并跑全量 pytest"
+      "status": "done",
+      "notes": "Wave 1 Map/Parser/Materialize（w1-map）全部 A–E 子项完成并独立合并验证。MAP_BUILD_REVISION 3→4；14 组金标经 git archive HEAD 独立旧源码树逐字段递归 diff 全部 0 差异（EXPECTED_HASHES 零变更）。提交于 b63785d。",
+      "evidence": [
+        "代码合并提交 b63785d（与 T25/T26 同批本地提交，60 files）；w1-map 报告逐项给出文件与函数位置",
+        "prompt.chars 全 14 个 span parser 统一写入未截断长度；compaction 支持 Copilot session.truncation 与 Codex compacted/context_compacted（其余源附无 compaction 记录的代码证据未伪造）；retry 用内存 blake2b 指纹区分不同命令/flag 且不写 map；ZCode sess_subagent_ 排除顶层、Cursor AGENTPLAY_CURSOR_HOMES override 不读默认 state.vscdb；OpenCode stamp（WAL 感知）+ .materialize.lock 跨进程单飞、512MiB 上限同源；冷构建单文件 open<=2、RepoResolver build_all 共享、get_spans_by_session 有界 LRU(32)、_MATERIALIZE_SPECS 声明式表与守卫测试、no_parser 独立 skip、异常 debug 日志、builder canonical_bytes allow_nan=False、非 GitHub scp/凭据 remote 清洗",
+        "新增测试 python/tests/test_remediation_m_bridge.py、test_remediation_m_source_pipeline.py、test_remediation_m_concurrency.py"
+      ],
+      "verification": [
+        "w1-map 自验：大范围回归 871 passed + 邻近只读回归 198 passed, 1 skipped，ruff All checks passed，check_clean 0 hits",
+        "金标白名单审计 .remediation-work/w1a/golden_diff.py：14/14 fixture 与 HEAD 逐字段 diff 为 0，hash_same 全 True",
+        "协调者合并后全量 Python pytest（含 M+B+C 全部新测试）：1357 passed, 2 skipped, 0 failed（182s，exit 0）；ruff src tests 全过；python/src 64 文件 Python 3.11 AST 全过；check_clean --strict 输出 clean"
+      ]
     },
     {
       "id": "T25",
       "priority": "P1",
       "title": "清零批次 B（Store/Server/Account）：JSON send_error 与 405/Allow/503 字符串/批量超限、_map_doc_cache 挂实例、keyset 游标拒绝非整数、跨源图片 CORP 精确放行、后端 allow_nan=False、索引冷加载去重复 deepcopy/taskTitles 预算/旧 mtime 写保护、cache_status/clear_cache 安全原语、默认关闭订阅保留显式 opt-in",
-      "status": "in_progress",
-      "notes": "Wave 1 并行子任务 B（subagent 独占 store.py/server.py/account.py 与 test_local_tool.py/test_account.py/test_prompt_images.py 及新建 S 测试；不动 cli.py/builder.py/README/LEDGER）。P0-5 默认状态下 viewer enabled=false 且服务端 POST 不代理外发，显式 opt-in 后原逻辑可用。",
-      "next_action": "主协调者派发 Store/Server/Account 域 subagent，审查跨源图片真实 Chromium 验证与旧测试适配"
+      "status": "done",
+      "notes": "Wave 1 Store/Server/Account（w1-store）全部子项 + 协调者追加 PNA preflight 小项完成并独立复验。提交于 b63785d。",
+      "evidence": [
+        "代码合并提交 b63785d",
+        "server.py：覆写 JSON send_error、405+Allow 矩阵（POST /api/status 405）、do_HEAD、503 code overloaded+Retry-After 并修复 Windows 未读字节关闭 RST 竞态、/api/map >20 ids 400、_map_doc_cache 挂 _Server 实例、keyset v2 游标（startedAt/sessionId 降序）并兼容合法非负 int 旧 o、拒绝 bool/float/负/畸形游标 400、跨源图片按 _allowed_origin 白名单放行 CORP cross-origin/CORS、do_OPTIONS 支持 PNA 允许头（仅允许 origin 请求时）",
+        "store.py/account.py：allow_nan=False、冷加载去第二次全表 deepcopy、taskTitles 预算（200 条/200 字符截断）、Store.put guard_stale 旧 sourceMtime 跳过写保护返回 bool、cache_status/clear_cache 防链接穿透只动 cache 原语；account 默认未 opt-in 时 enabled=false 且 POST 403 signup_disabled 零外发（AGENTPLAY_SIGNUP_OPT_IN 或显式 AGENTPLAY_SIGNUP_URL 开启，DO_NOT_TRACK/AGENTPLAY_NO_NETWORK 一票否决）",
+        "新增 python/tests/test_remediation_s_server.py、test_remediation_s_store.py，更新 test_account.py"
+      ],
+      "verification": [
+        "w1-store 自验：21 个测试文件 471 passed, 2 skipped；503 测试连续 5 次通过；真实 Chromium 跨源图片 E2E pass=true（允许 origin 普通 img 与 crossorigin=anonymous 均解码 1x1，未配置端口与 evil origin 均拦截）",
+        "协调者独立复验 test_remediation_s_server/test_remediation_s_store/test_account：127 passed, 1 skipped；合并全量 Python pytest 1357 passed, 2 skipped；check_clean --strict clean"
+      ]
     },
     {
       "id": "T26",
       "priority": "P1",
       "title": "清零批次 C（CLI/CI/Lock/脱敏工具与契约 fixture）：非 -v 前 3 条错误摘要走 stderr、cache status/clear CLI、import 解压上限统一 96MiB、P0-4 CI PR 一致性检查与 push/main --final 分离且保留本地 make check --final、pyproject dev extra 补 coverage 并同步 uv.lock 离线 frozen dry-run 校验、自助脱敏采样脚本与 contract_fixtures 端到端契约测试",
-      "status": "in_progress",
-      "notes": "Wave 1 并行子任务 C（独占 cli.py、pyproject.toml、uv.lock、ci.yml、Makefile、CONTRIBUTING.md、docs/signup-endpoint.md 不改而由 S 或协调者改——指定 C 可改 CONTRIBUTING.md，signup 文档归协调者统一改；cache 函数惰性调 store.cache_status/clear_cache 避免并行阻塞）。新契约 fixture 放 python/tests/contract_fixtures/ 避免 test_fixtures.py rglob 冲突。",
-      "next_action": "主协调者派发 CLI/CI/Lock/脱敏工具 subagent，核查 uv sync --frozen dry-run 与 CI 条件门禁测试"
+      "status": "done",
+      "notes": "Wave 1 CLI/CI/Lock/脱敏工具与契约 fixture（w1-cli）全部 A–F 子项完成并独立复验，快照已按 T24 最终 builder 重新生成。提交于 b63785d。",
+      "evidence": [
+        "代码合并提交 b63785d",
+        "cli.py：非 -v 错误前 3 条 stderr 摘要（--json stdout 纯 JSON）、cache status/clear 子命令（互斥 --agent/--all，缺省拒绝 exit 2，惰性导入 store 函数）、MAX_IMPORT_DOC_BYTES 统一 96MiB",
+        "P0-4：ci.yml 的 Ubuntu 与 Windows job 拆为 PR 非 --final consistency check 与 push/main --final final gate；Makefile check 保持 --final；CONTRIBUTING.md 同步边界与扩展清单",
+        "pyproject.toml dev extra 加 coverage[toml]>=7.18.0 且 uv.lock 精确新增 2 行；scripts/sanitize_fixture.py 自助脱敏工具与 python/tests/contract_fixtures/（claude-code/codex/cursor 各 2 个 manifest fixture + zod_contract_inputs.json）",
+        "协调者侧补齐本仓 release.yml、dependabot.yml，重写 docs/RELEASING.md 并新增 python/tests/test_remediation_release_assets.py"
+      ],
+      "verification": [
+        "w1-cli 自验：域内 211 passed, 1 skipped，只读 test_local_tool 101 passed；临时 repo 副本实测 in_progress 下非 final rc=0 且 --final rc=1、LEDGER.md 失同步非 final rc=1；Node --experimental-strip-types 直接 zod 校验 6 个契约 map 全过",
+        "离线 uv lock --check --offline rc=0（Resolved 15 packages）与 uv sync --frozen --dry-run --extra dev --offline rc=0；uv.lock diff 仅 +2 行",
+        "协调者独立复验 C 的 5 个新测试文件 32 passed；重新运行 regenerate_snapshot 对齐最终 builder 后全量 Python pytest 1357 passed, 2 skipped（含 release_assets、契约快照、CI 门禁测试全过）"
+      ]
     },
     {
       "id": "T27",
       "priority": "P1",
       "title": "清零批次 D（Viewer 与 JSON Schema）：未记录指标次级汇总全点 n/a、大 map gcTime 缩短、at URL 保留并与 playhead 防循环同步、盲改点击展开事件列表并 seek、Python/TS totals/outcome 跨语言差分样本库、httpSource fetch 超时与 abort 区分、JSON Schema skippedLines minimum:0 与差分用例对齐、package version 对齐 0.2.2、viewer 96MiB 上限确认",
       "status": "in_progress",
-      "notes": "Wave 1 并行子任务 D（独占 viewer/** 与 schema/agentplay-v1.schema.json、schema/differential-cases.json 及新建 schema/totals-outcome-differential.json；可读 Python builder 跑脚本生成样本但绝不改 python/** 或 README/LEDGER；Python 侧差分期望若引用旧 skippedLines_negative 由协调者在 T29 统一收口）。",
-      "next_action": "主协调者派发 Viewer/Schema subagent，合并后统一适配 Python 差分测试引用并跑 tsc/vitest coverage"
+      "notes": "w1-viewer 正在 viewer/ 与 schema/ 内完成 P1-5/P1-6/P1-7/P1-10/P2-3/P2-8/P2-9/P2-12 及协调者追加的 CTA 文案与隐私链接常量小项；已观察到 viewer 与 schema 文件在其白名单内推进。T24–T26 已完成并提交 b63785d（合并后端全量 pytest 1357 passed）。",
+      "next_action": "待 w1-viewer 完成通知到达后审阅其报告、添加契约 fixture 的 Vitest zod 校验测试、执行 T28 纯重构（破环/表驱动/_indexers/sessionMapModel 拆分）"
     },
     {
       "id": "T28",
@@ -1183,6 +1212,16 @@
       "at": "2026-12-31T17:26:14+08:00",
       "command": "H_FINAL=9d2c9dc 75th deep-link HTTP check + bare view auto-refresh Chromium no-reload check",
       "result": "PASS: 75th exact map resolved, unknown not_found, 304 on *; auto-refresh navCount=1 in 5.36s"
+    },
+    {
+      "at": "2026-12-31T23:48:58+08:00",
+      "command": "merged Wave 1 backend ruff + py311 AST + full pytest",
+      "result": "PASS: ruff clean, 64 files py311 AST ok, 1357 passed / 2 skipped / 0 failed"
+    },
+    {
+      "at": "2026-12-31T23:48:58+08:00",
+      "command": "Wave 1A/1B/1C independent verification by lead",
+      "result": "PASS: C suites 32 passed; S suites 127 passed; goldens 14/14 unchanged; check_clean --strict clean"
     }
   ],
   "checkpoints": [
@@ -1536,6 +1575,15 @@
       "strategy_review": "策略回顾：本阶段目标是把此前报告与第13节列出的所有保留边界逐项推进清零；只有经代码/权限/隐私评估确认在外部平台、线上凭据或用户私人数据授权边界内无法由代理完成的事项才允许保留，并逐项附详细说明。执行采用两阶段：阶段 I 按严格文件所有权并行派 4 个 subagent（T24–T27，互不写对方文件，不碰 LEDGER/README 主文件）；阶段 II 单独做纯移动重构（T28）以金标零变化验证无副作用；随后集成收口与冻结终检（T29–T30）。所有 agent 在沙箱 ON 下运行：不联网、不装依赖、不读真实用户家目录转录、临时文件一律放仓库内 .remediation-work/ 各自子目录，pytest 使用 nosymlink 插件、日志写文件不接管，禁止 cmd rd 与 wmic，绝不 git push。涉及 map content_hash 的改动只在 T24 集中审计并一次 bump revision 到 4；LEDGER 仅脚本更新并 checkpoint，绝不手改 LEDGER.md。",
       "git_head": "4544fbfa53bbfb78e1e8305872c1e68e757d28d2",
       "next_action": "主协调者派发 Map 域 subagent 后，审查其 diff 与白名单金标报告，并与其他波次成果合并跑全量 pytest"
+    },
+    {
+      "id": "CP-039",
+      "at": "2026-12-31T23:48:59+08:00",
+      "stage": "T24-clear-retained-boundaries",
+      "title": "T24/T25/T26 完成并提交 b63785d，合并后端全量 1357 passed",
+      "strategy_review": "节点策略回顾：Wave 1 严格按文件写白名单并行 4 个子代理效果显著——T24/T25/T26 三方零越界、共享 cache 接口契约一次对接成功，合并后未改任何一行代码即全量 Python 1357 passed、14 组金标 0 diff、ruff 与 py311 AST 全过。主协调者先行提交的代码均用显式白名单排除仍在运行的 V 的文件（viewer/ 与 schema/*.json），避免把半成品混入提交；T28 纯重构必须等 V 完成后基于最新源码行号执行，并同时解掉静态分析发现的两个 SCC（builder↔_builder_claude 与 materialize 包内部环）。沙箱与 hook 纪律继续保持。",
+      "git_head": "b63785d5c24d7da0bd499d2c6a67ae37cb5abe81",
+      "next_action": "等待 w1-viewer（T27）完成后合并前端改动、补 zod 契约测试并执行 T28 纯重构与 T29 全量集成收口"
     }
   ]
 }
