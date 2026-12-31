@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T16:20:08+08:00",
-  "stage": "T22-fix-batch-5-viewer-flows-perf",
+  "updated_at": "2026-12-31T16:59:01+08:00",
+  "stage": "T23-fix-batch-6-ci-gates-docs",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T22：完成 Viewer 深链/刷新/扫描自动刷新/排障跳转/键盘/原因码/20k 性能与小契约加固，全量 Vitest 与覆盖率门槛过",
+  "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T16:20:08+08:00",
+    "reviewed_at": "2026-12-31T16:59:01+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-035"
+    "last_checkpoint": "CP-036"
   },
   "tasks": [
     {
@@ -411,17 +411,28 @@
       "id": "T22",
       "priority": "P1",
       "title": "批次 5 修复：Viewer 深链精确取数与 Not found 态、moment Copy link、拖入文件刷新提示、扫描状态轮询自动刷新、retry/compaction/blindEdits 跳转、键盘焦点与 hook/图片原因码文案、20k 性能基线与大 map 预取/SVG 优化",
-      "status": "in_progress",
-      "notes": "开始 T22 批次 5：Viewer 深链精确取数与 Not found 态（不静默开 sessions[0]）、moment Copy link、拖入文件刷新提示、扫描状态可见与完成后自动刷新、retry/compaction/blindEdits 跳转与键盘焦点、hook/图片原因码文案区分，以及 20k 性能基线合法 op 修正、大 map 预取限制、SVG 边层 memo 和低成本 P2 契约加固（ETag */_map_doc_cache key 含 store/zod .finite()）。",
-      "next_action": "读取 hooks.ts、SessionExplorer.tsx 选中与 at 逻辑、server.py _status/_map_doc/do_GET 与 on-demand 错误码、usePlaybackWindow.ts 键盘过滤、perf.test.ts 夹具，分批写红绿测试"
+      "status": "done",
+      "notes": "T22 已完成并本地提交为 d34d9ca（基于 5496f25）。涵盖 P1-6/P1-7/P1-8 与 P1-10 主体及低成本 P2 契约加固：(1) 服务端与 CLI：view 后台扫描共享固定键集合 scan_state（含预置 error 键避免跨线程字典扩容竞争），仅 scan_state 非空时 /api/status 输出 build（不破坏默认精确响应契约）；_background_scan 同步计数与错误类名并在 finally 复位 running；_map_doc 缓存 ckey 纳入 str(store.maps_dir) 防止跨 Store 串缓存且 If-None-Match: * 返回 304。(2) URL 深链与文件恢复：resolveExplorerSelectedId 保留不在当前页的 session id（经批量 API 精确取数，不存在显示 Map not available 绝不改开 sessions[0]），仅对已加载且被过滤的 subagent/helper 行保留 T2C-13 回退；SidePanels Event 卡新增 Copy link to this moment（momentUrl 写入 srcSeqOf 整会话 seq，useSeekParam 打开时定位后消费 at）；App 打开文件用 useEffect 同步 src=files，Back 清 src，刷新丢失内存文件时展示重选 banner（支持一键唤起文件选择恢复或 Dismiss 清 URL）。(3) 扫描进度与键盘：useSessionExplorerStatus 在 build.running 时 1500ms 轮询，running true→false 失效 sessionExplorerSessions 与 sessionExplorerMapBatch；空态展示实时扫描计数或失败原因；键盘在按钮/链接焦点下放行字母跳转键、保留 Space/Enter/方向键原生语义，新增 C/c 跳 compaction 并同步 REPLAY_LABEL。(4) 排障跳转与文案：retry 详情行可点击回原失败（scope 外从 fullMap 找回原 retryOf seq，提供 clear scope 并跳转按钮，经 at seq 机制在新 scope 下精确定位）；Review 卡 compaction 与 blindEdits 数值可点击跳/seek（blindEditIndices 与 reviewMetrics 同规则）；HookDetail 与 PromptImages 区分 gone(410 已删除)、not_found 合并恢复提示与服务/读取失败三类文案。服务端 404 code 保持统一 not_found 以遵守 test_local_tool.py 钉死的防枚举安全契约，故 404 的两类来源在 UI 用一条同时给出两种恢复动作且不泄露路径差异的文案，差异与理由已如实写入 README Known limitations。(5) 性能与 schema：perf.test.ts 修正 op 为合法 modify 并新增 20k(files≈1.3k) 模型/scope 基线 <2000ms 与单独 zod parse <3000ms；大 map(>10k 事件)不预取邻居且等选中 map parse 完再预取小 map 邻居；edgePathMap 提取到 mapGeometry 并按 layout memo（spy 断言播放步进调用次数为 1）；schema.ts 数值字段补 .finite() 并允许 build.error null（tasks 保持 .catch(undefined) 回退契约，测试断言 Infinity 不进入解析结果）。",
+      "evidence": [
+        "代码提交 d34d9ca（fix(t22): viewer deep links, moment links, scan polling, retry/compaction/blind-edit jumps, perf and schema guards，27 files changed）",
+        "Python 新增 python/tests/test_remediation_t22_server.py；Viewer 新增/扩充 t22PureFixes.test.ts、SessionExplorer.test.tsx、App.test.tsx、SidePanels.test.tsx、HookDetail.test.tsx、PromptImages.test.tsx、SessionMapSvg.test.tsx、usePlaybackWindow.test.tsx、hooks.test.tsx、perf.test.ts",
+        "README.md 同步后台扫描自动刷新、快捷键、深链/Copy moment/src=files、retry/compaction/blindEdits 跳转、too_large 日志及剩余 Known limitations"
+      ],
+      "verification": [
+        "python/.venv ruff check src tests --no-cache: All checks passed",
+        "Python pytest（T22 server + test_local_tool + test_robustness + T18/T19 测试）: 211 passed, 1 skipped",
+        "viewer tsc -b --noEmit 与 strict tsc --noEmit --noUnusedLocals --noUnusedParameters: 均 exit 0",
+        "viewer 全量 vitest run --coverage: 66 files / 595 tests 全部通过；覆盖率 Stmts 95.28% / Branch 86.78% / Funcs 94.68% / Lines 96.51%（过 92/80/90/93 门槛）",
+        "scripts/check_clean.py --strict: clean (exit 0)"
+      ]
     },
     {
       "id": "T23",
       "priority": "P1",
       "title": "批次 6：CI 矩阵（macOS、Python 3.11–3.14、Windows viewer）与 wheel smoke、Makefile 安装与 lock 锁文件约定、全量终检（Python coverage/Vitest coverage/真实 Chromium E2E/金标/压测）与文档同步收官",
-      "status": "pending",
-      "notes": "待启动。保持 context_gate --final 门禁绑定不拆（D-018，外部治理选项留给用户拍板）；CI 只改 YAML 与可本地验证的辅助脚本（离线不实跑 GitHub runner，如实标注）；Makefile setup 补 coverage 并支持 PNPM 变量覆盖；全量门禁在最终冻结代码提交实跑；同步更新 architecture-and-beta-review.md 标记各项修复落地状态。",
-      "next_action": "待 T22 提交后启动：完成 CI/Makefile/文档同步、冻结代码提交并在其上跑全量门禁，T23 标 done 后 context_gate --final PASS 本地提交"
+      "status": "in_progress",
+      "notes": "开始 T23 收官批次。T22 已提交 d34d9ca 并在台账标 done（CP-036）。本批负责 CI 矩阵（macOS、Python 3.11–3.14、Windows viewer）与 wheel smoke 校验、Makefile setup 补 coverage 与 PNPM 可覆盖变量、冻结代码提交上的 Python coverage/金标/benchmark/压测与 Viewer 全量 coverage/真实 Chromium E2E、文档落地状态同步与 --final 双 PASS。保持 context_gate --final 绑定不拆（D-018/D-021），外部治理项与签名/PyPI 等外部事项不擅自修改。",
+      "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final"
     }
   ],
   "decisions": [
@@ -622,6 +633,18 @@
       "at": "2026-12-31T16:20:05+08:00",
       "decision": "遥测可用性放在 viewer 纯 TS 能力表（agentTool 维度）而非新增 map session 字段",
       "rationale": "避免给全部 map 增加新字段导致所有 contentHash 金标再次整体变化，同时覆盖本机与导入的旧 map。"
+    },
+    {
+      "id": "D-033",
+      "at": "2026-12-31T16:59:00+08:00",
+      "decision": "Hook/image 详情服务端 404 错误码维持统一 not_found（不引入 outside_configured_home/transcript_gone 等细分 code），区分文案在前端结合 410 gone 与服务/读取错误码完成",
+      "rationale": "test_local_tool.py 显式钉死非本机/导入副本/越界路径/未知 id 均返回 404 not_found 以防枚举；修改服务端 code 会破坏已验证安全契约。前端在 not_found 文案中同时给出两种可执行恢复动作（回原机器打开 / 配置 AGENTPLAY_CLAUDE_HOMES），对 410 gone 给出恢复 transcript 动作、对服务不可达给出检查 agentplay view 动作，安全与可用性兼顾并在 README 披露。"
+    },
+    {
+      "id": "D-034",
+      "at": "2026-12-31T16:59:00+08:00",
+      "decision": "深链 selected 保留与 T2C-13 helper 行回退通过 hiddenIds 区分，而非统一强制回退或统一不回退",
+      "rationale": "不在已加载 rawSessions 中的 id（超页第 75 个会话、跨窗口深链或不存在的 id）必须原样交给批量 API 解析或显示 Map not available（P1-7 绝不静默开别的会话）；已在 rawSessions 中但因 subagent/helper/calls=0 被列表隐藏的行仍按 T2C-13 回退首个可见主会话，两套既有测试均全绿。"
     }
   ],
   "risks": [
@@ -1036,6 +1059,21 @@
       "at": "2026-12-31T16:20:05+08:00",
       "command": "vitest run (full viewer)",
       "result": "Test Files 65 passed (65), Tests 572 passed (572); tsc -b --noEmit exit 0"
+    },
+    {
+      "at": "2026-12-31T16:59:00+08:00",
+      "command": "python/.venv ruff check src tests --no-cache + pytest (T22/T18/T19/local_tool/robustness)",
+      "result": "PASS: ruff clean; 211 passed, 1 skipped"
+    },
+    {
+      "at": "2026-12-31T16:59:00+08:00",
+      "command": "viewer tsc -b --noEmit + strict tsc + vitest run --coverage",
+      "result": "PASS: tsc 0 errors; 66 files 595 tests passed; coverage 95.28/86.78/94.68/96.51"
+    },
+    {
+      "at": "2026-12-31T16:59:00+08:00",
+      "command": "python scripts/check_clean.py --strict",
+      "result": "PASS: clean"
     }
   ],
   "checkpoints": [
@@ -1362,6 +1400,15 @@
       "strategy_review": "策略回顾：持续按批本地提交、不改 map 字段则金标不动原则有效（viewer 能力判断走纯 TS 表而不加 map 字段，金标零变化且 Vitest 全量一次通过）。OpenCode 缓存孤儿清理严格限定仅完整扫描耗尽后删除不在 expected_rel 中的普通 .jsonl 与 digest，保护链接与非缓存文件。延续防沙箱慢系统调用纪律：pytest 带 -p pytest_plugin_nosymlink、日志直写文件、timeout+faulthandler。",
       "git_head": "324bc5c90e7018808685ff4abab3867225f6bf1f",
       "next_action": "T22：完成 Viewer 深链/刷新/扫描自动刷新/排障跳转/键盘/原因码/20k 性能与小契约加固，全量 Vitest 与覆盖率门槛过"
+    },
+    {
+      "id": "CP-036",
+      "at": "2026-12-31T16:59:01+08:00",
+      "stage": "T23-fix-batch-6-ci-gates-docs",
+      "title": "T22 完成（d34d9ca），进入 T23 CI/Makefile 与全量终检收官",
+      "strategy_review": "节点策略回顾：上下文策略仍适用——LEDGER.json 为唯一机器事实源，仅经脚本与 context_gate checkpoint 更新，LEDGER.md 不手改；每批代码先本地 commit 再将 commit SHA 与实测门禁结果写入 evidence/verification 后标 done，避免先写 SHA 后 amend 导致哈希漂移。T22 验证过程中确认沙箱内避免并行触发多个外部 PreToolUse hook（3s 超时）——必要时把多处文件读取/修改合并进单个 Bash 或原子脚本一次执行，显著降低 hook 超时干扰；pytest 继续使用 gitignored nosymlink 插件与日志直写文件；npm/pnpm 构建和测试直接使用本地 viewer/node_modules/.bin 工具，所有临时 basetemp/TEMP 留在 .remediation-work/。后续 T23 仅做文档/CI/Makefile 与终检验证，代码一旦冻结提交 H_FINAL 后不再修改代码（LEDGER 变更单独提交并用 git diff H_FINAL..HEAD --stat 证明）。所有文本写入前遵守 check_clean 规则，不写家目录绝对路径、邮箱字面量或工单样式编号。",
+      "git_head": "d34d9cac6d70fe2cca51e1f819a63ebd650a3ba3",
+      "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final"
     }
   ]
 }
