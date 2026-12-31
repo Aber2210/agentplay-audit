@@ -32,6 +32,7 @@ import logging
 import mimetypes
 import os
 import re
+import socket
 import sys
 import threading
 from collections import OrderedDict
@@ -210,6 +211,10 @@ def _page_csp(html: bytes) -> str:
 
 
 class _Server(ThreadingHTTPServer):
+    # POSIX SO_REUSEADDR avoids TIME_WAIT rebind errors without allowing a second
+    # active listener on the same port. On Windows SO_REUSEADDR DOES allow two live
+    # sockets to bind the same port, so it is disabled and SO_EXCLUSIVEADDRUSE set.
+    allow_reuse_address = os.name != "nt"
     # The default backlog of 5 resets connections when the viewer fires a burst
     # of requests (about ten at once on a cold load).
     request_queue_size = 128
@@ -222,6 +227,13 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+
+    def server_bind(self):
+        if os.name == "nt":
+            excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -813,9 +825,12 @@ def serve(port: int = 7317, *, store: Store | None = None, host: str = "127.0.0.
     try:
         return _Server((host, port), handler)
     except OSError as exc:
-        # Only a genuinely busy port falls back to a free port; EACCES and other
-        # socket errors must surface to the caller instead of silently rebinding.
-        if port == 0 or getattr(exc, "errno", None) != errno.EADDRINUSE:
+        # Only a genuinely busy port falls back to a free port. On Windows binding
+        # to an already-bound or port-excluded range can report WSAEACCES (10013)
+        # rather than WSAEADDRINUSE (10048); privileged-port EACCES on POSIX and
+        # other permission errors still surface to the caller.
+        busy = exc.errno == errno.EADDRINUSE or (os.name == "nt" and getattr(exc, "winerror", None) == 10013)
+        if port == 0 or not busy:
             raise
         return _Server((host, 0), handler)
 

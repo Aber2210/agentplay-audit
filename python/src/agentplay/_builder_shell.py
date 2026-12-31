@@ -279,6 +279,53 @@ def _next_command(line: str, pos: int) -> tuple[list[tuple[str, str]], int, str]
     return words, n, ""
 
 
+_VALUE_OPTS: dict[str, frozenset[str]] = {
+    "git": frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}),
+    "gh": frozenset({"-R", "--repo", "--hostname"}),
+    "aws": frozenset({
+        "--region", "--profile", "--endpoint-url", "--output", "--query", "--color",
+        "--ca-bundle", "--cli-input-json", "--cli-read-timeout", "--cli-connect-timeout",
+    }),
+    "npm": frozenset({"--prefix", "-C", "--cwd", "--userconfig", "--globalconfig", "--registry", "--cache", "--workspace", "-w"}),
+    "pnpm": frozenset({"--dir", "-C", "--prefix", "--filter", "-F", "--workspace-root"}),
+    "yarn": frozenset({"--cwd", "--cache-folder", "--global-folder"}),
+    "make": frozenset({"-f", "--file", "--makefile", "-C", "--directory", "-I", "--include-dir", "-o", "--old-file", "-W", "--what-if"}),
+    "cargo": frozenset({"--manifest-path", "--target-dir", "--target", "--profile", "--color", "-Z"}),
+    "go": frozenset({"-C"}),
+    "uv": frozenset({"--directory", "--project", "--python", "-p", "--index", "--index-url", "--cache-dir"}),
+    "just": frozenset({"--justfile", "-f", "--working-directory", "-d", "--set"}),
+    "docker": frozenset({"--context", "-H", "--host", "--log-level"}),
+    "kubectl": frozenset({"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "--server", "-s"}),
+}
+_BOOL_FLAGS = frozenset({"--verbose", "--quiet", "--silent", "--yes", "-y", "--force", "--version", "--help", "--no-pager", "-g", "-v", "-q"})
+
+
+def _sub_after_flags(rest: list[str], value_opts: frozenset[str]) -> str:
+    """First positional token after subcommand flags, skipping flag values.
+
+    Known value-taking options consume the following word. Known boolean flags and
+    attached ``--flag=value`` forms skip only themselves. For an unrecognised bare
+    long/short flag without ``=`` we return ``""`` (caller falls back to the bare
+    program verb) so an unknown option's value can never be promoted into `verb`.
+    """
+    i = 0
+    n = len(rest)
+    while i < n:
+        w = rest[i]
+        if w == "--":
+            return rest[i + 1] if i + 1 < n else ""
+        if not w.startswith("-") or w == "-":
+            return w
+        if w in value_opts:
+            i += 2
+            continue
+        if w in _BOOL_FLAGS or w.startswith("--no-") or "=" in w or (w.startswith("-") and not w.startswith("--") and len(w) > 2):
+            i += 1
+            continue
+        return ""
+    return ""
+
+
 def _shell_verb(cmd: str) -> str:
     """First meaningful command word(s) of a shell line; never arguments or env values.
 
@@ -343,8 +390,8 @@ def _shell_verb(cmd: str) -> str:
             first = os.path.basename(rest[0]) or first
     verb = first[:32]
     if first in _MULTI_VERBS and len(words) > 1:
-        sub = next((w for w in words[1:] if not w.startswith("-") and "/" not in w), "")
-        if sub and re.fullmatch(r"[a-z][a-z0-9-]{0,24}", sub):
+        sub = _sub_after_flags(words[1:], _VALUE_OPTS.get(first, frozenset()))
+        if sub and "/" not in sub and re.fullmatch(r"[a-z][a-z0-9-]{0,24}", sub):
             verb = f"{first} {sub}"
     return verb if _VERB_SHAPE.fullmatch(verb) else "sh"
 

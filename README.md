@@ -105,7 +105,7 @@ Viewer → http://127.0.0.1:7317/   (Ctrl+C to stop)
 
 <sub>Illustrative counts. Builds are incremental, so later runs only rebuild sessions whose transcript changed (within freshness checks).</sub>
 
-The default `agentplay` (`view`) command actually starts the server and opens the viewer **first**, then runs the build in a background thread; when it finishes, the terminal prints `Scan done: ... Reload to see them.` and the browser currently needs a manual refresh. To open the viewer with maps already built (the order shown above), run `agentplay build` first and then `agentplay view --no-build`. On Windows, if port 7317 is already in use, port fallback currently has a known issue — start with `agentplay --port 0` (or `agentplay view --port 0`) to get an OS-assigned free port and use the URL printed on stdout.
+The default `agentplay` (`view`) command actually starts the server and opens the viewer **first**, then runs the build in a background thread; when it finishes, the terminal prints `Scan done: ... Reload to see them.` and the browser currently needs a manual refresh. To open the viewer with maps already built (the order shown above), run `agentplay build` first and then `agentplay view --no-build`. If port 7317 is busy the server automatically binds a free port and prints `Port 7317 is busy; using <port> instead`; you can also pass `--port 0` to always request an OS-assigned free port and use the URL printed on stdout.
 
 In the viewer:
 
@@ -187,7 +187,7 @@ AGENTPLAY_HOME=/tmp/agentplay-share agentplay build --path-mode hashed
 AGENTPLAY_HOME=/tmp/agentplay-share agentplay export <session-id> -o share.json.gz
 ```
 
-For public posts prefer `hashed` with a private key over `dirs_only` (guessable filenames), and still review the repo names, remotes, PR URLs and web hosts listed above. Known producer caveat before sharing: with certain leading value flags (such as `kubectl -n <namespace>` or `git -C <dir>` with a plain single-word value), the command's `verb` field can include that flag value despite `pathMode`; inspect `events[].verb` if command metadata must not leave the machine.
+For public posts prefer `hashed` with a private key over `dirs_only` (guessable filenames), and still review the repo names, remotes, PR URLs and web hosts listed above. Command `verb` values only keep the program and subcommand (skipping value-taking options such as `-C`, `-n` or `--prefix`), never flag values — still review `repos[].remote`, PR URLs and web hosts as noted above.
 
 The full contract, and the tests that enforce it, are described in [docs/format.md](docs/format.md#redaction-contract).
 
@@ -215,7 +215,7 @@ agentplay reindex     rebuild the index from maps/ (use when list looks wrong)
 | `--force` | import, reindex | `import`: replace a session that already exists (different content, or a map with no index row); `reindex`: rebuild even when `maps/` is empty and the index is not |
 | `-o`, `--output PATH` | export | write the exported map to a specific path (`.json` or `.json.gz`; default `<session-id>.json.gz`) |
 | `--port 7317`, `--no-open`, `--no-build` | view | server options (default port `7317`; `--port 0` binds an OS-assigned free port and prints the actual URL) |
-| `--json` | build, list | machine-readable JSON on stdout (progress/logs go to stderr). `build --json` currently exits `0` even when `failed > 0`, so scripts must check the JSON `failed` field; `list --json` dumps full local index rows including `taskTitles` (prompt snippets) and `sourcePath`, so do not forward it to public logs |
+| `--json` | build, list | machine-readable JSON on stdout (progress/logs go to stderr). `build` and `build --json` exit `1` when `failed > 0` (normal filtered skips with `failed == 0` still exit `0`); `list --json` dumps full local index rows including `taskTitles` (prompt snippets) and `sourcePath`, so do not forward it to public logs |
 | `-v`, `--verbose` | top-level or any subcommand | debug logging on stderr and failed-session details in `build` |
 | `--version` | top-level | print the `agentplay` version and exit |
 
@@ -390,7 +390,7 @@ Contributions are very welcome. The most valuable ones are:
 - **Shared copies omit local-only context.** Session titles, task labels, pasted images and hook text never travel in a map. After `import` or drag-and-drop, the recipient sees `<Agent> session in <repo>` titles and `Prompt n` labels without an inline explanation of why; `import --title` sets only the session title. Some viewer spots also read zero-filled `totals` inconsistently for minimal `totals: {}` files.
 - **Links and dropped files are not fully persistent.** Deep links to a session id beyond the first 50 loaded sessions can open the newest session instead; applying an `at` link consumes and clears the parameter. Dropped files live only in tab memory — refreshing a dropped-file URL can fall back to showing your local store's newest session. Hook/image 404 messages also use the same "stays on the machine that recorded it" wording even when the file is on this machine but outside `AGENTPLAY_CLAUDE_HOMES`.
 - **Titles are local index data, not map data.** If `index.json` is damaged and the store rebuilds it from `maps/`, every session's title comes back empty (the map never carried it). The sessions themselves are intact; `agentplay build` re-derives titles it can still find in a transcript.
-- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows as well. Windows port-conflict handling has a known bug (`SO_REUSEADDR` lets two instances bind the same port, or a non-reuse listener causes `WinError 10013` without fallback) — use `--port 0` when the default port may be busy. Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, and macOS (which currently has no CI job), are exercised less. Over SSH/headless sessions `127.0.0.1` URLs are not reachable from your laptop without port forwarding (`ssh -L <port>:127.0.0.1:<port> user@host`, plus `--no-open`).
+- **Windows** is supported by the parsers but less tested than macOS and Linux. CI runs the Python tests on Windows as well. On Windows the server disables `SO_REUSEADDR` and sets `SO_EXCLUSIVEADDRUSE` so two instances never bind the same port; a busy default port falls back to a free port. Paths outside the user's home, such as `%APPDATA%` for Copilot in VS Code, and macOS (which currently has no CI job), are exercised less. Over SSH/headless sessions `127.0.0.1` URLs are not reachable from your laptop without port forwarding (`ssh -L <port>:127.0.0.1:<port> user@host`, plus `--no-open`).
 
 For the full code-verified assessment of architecture health, cross-agent fidelity, MVP tiering, pre-beta gaps and external release items, see [docs/architecture-and-beta-review.md](docs/architecture-and-beta-review.md) and the archived sub-reviews in [docs/reviews/](docs/reviews/README.md).
 

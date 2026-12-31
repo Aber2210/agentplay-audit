@@ -255,6 +255,28 @@ def _background_scan(args: argparse.Namespace) -> None:
     print(_dim(f"Scan done: {built} of {rep.found} sessions{skipped}{failed} in {rep.seconds}s. Reload to see them."), flush=True)
 
 
+def _open_browser(url: str, port: int) -> None:
+    """Open the viewer URL, or print a manual URL and SSH forwarding hint."""
+    try:
+        opened = webbrowser.open(url)
+    except Exception:
+        opened = False
+    remote = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+    if not opened:
+        print(
+            f"Could not open a browser automatically. Open {url} in your browser manually.",
+            file=sys.stderr,
+            flush=True,
+        )
+    if not opened or remote:
+        print(
+            f"On a remote/SSH machine, forward the port from your local computer with: "
+            f"ssh -L {port}:127.0.0.1:{port} <ssh-host> (then open http://127.0.0.1:{port}/).",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def cmd_view(args: argparse.Namespace) -> int:
     from .server import serve, viewer_root
 
@@ -277,7 +299,9 @@ def cmd_view(args: argparse.Namespace) -> int:
         print(_dim("Scanning for new sessions in the background…"), flush=True)
         threading.Thread(target=_background_scan, args=(args,), daemon=True).start()
     if not args.no_open:
-        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+        timer = threading.Timer(0.3, lambda: _open_browser(url, port))
+        timer.daemon = True
+        timer.start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -731,7 +755,11 @@ def main(argv: list[str] | None = None) -> int:
         # Disk/bind failures surface as one stderr line and exit 1, never a traceback.
         print(f"agentplay: {exc}", file=sys.stderr)
         return 1
-    return 0 if rv is None or isinstance(rv, pipeline.BuildReport) else int(rv)
+    if isinstance(rv, pipeline.BuildReport):
+        # Machine callers must not see exit 0 when sessions failed to build.
+        # Normal filtered skips (skipped > 0 with failed == 0) still exit 0.
+        return 1 if rv.failed else 0
+    return 0 if rv is None else int(rv)
 
 
 if __name__ == "__main__":

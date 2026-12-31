@@ -520,14 +520,14 @@ def _report(**kw: Any) -> pipeline.BuildReport:
 def test_verbose_is_accepted_before_or_after_the_subcommand(monkeypatch, capsys, argv) -> None:
     monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: _report())
     monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
-    assert cli.main(argv) == 0
+    assert cli.main(argv) == 1  # failed build reports non-zero; -v controls error detail text
     assert "s1: boom" in capsys.readouterr().out
 
 
 def test_failures_are_hidden_without_verbose(monkeypatch, capsys) -> None:
     monkeypatch.setattr(cli.pipeline, "build_all", lambda **_kw: _report())
     monkeypatch.setattr(cli, "_configure_logging", lambda verbose: None)
-    assert cli.main(["build"]) == 0
+    assert cli.main(["build"]) == 1
     assert "s1: boom" not in capsys.readouterr().out
 
 
