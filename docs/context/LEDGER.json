@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T15:55:25+08:00",
-  "stage": "T20-fix-batch-3-span-bridge",
+  "updated_at": "2026-12-31T16:09:24+08:00",
+  "stage": "T21-fix-batch-4-n-a-trae-guards-cache",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T20：收敛非 Claude span→map 桥错误/outcome/promptChars/textChars/no_result 语义漂移并做双路径差分与金标审查",
+  "next_action": "T21：viewer 未知遥测 n/a、Trae 默认 opt-in preview、扩展守卫、孤儿缓存清理与超限归类",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T15:55:25+08:00",
+    "reviewed_at": "2026-12-31T16:09:24+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-033"
+    "last_checkpoint": "CP-034"
   },
   "tasks": [
     {
@@ -371,17 +371,29 @@
       "id": "T20",
       "priority": "P1",
       "title": "批次 3 修复：非 Claude span→map 桥错误分类/exitCode/no_result/Turn 请求错误/promptChars/textChars/outcome 对齐与双路径语义差分测试及金标审查",
-      "status": "in_progress",
-      "notes": "开始 T20 批次 3：非 Claude span→map 桥错误分类/exitCode/no_result/Turn 请求错误/promptChars/textChars/outcome/compaction 对齐。将读 builder.py 的 build_map_from_spans、_builder_rules.classify_tool_error、parser 共享 tool span 构造与 classify_outcome 规则，补非文本 span 属性（prompt.chars、exit/error 元数据、textChars）与 bridge 消费，写双路径语义差分与 Copilot quota 错误桥测试，逐条 diff 审查 contentHash 金标。",
-      "next_action": "读取 builder.py:776-930 的 build_map_from_spans、_builder_claude.py 错误/收尾处理、_common.py tool/turn span 构造函数与 classify_outcome，写 T20 红测"
+      "status": "done",
+      "notes": "完成 T20 非 Claude span→map 桥语义对齐并提交。桥按 Turn 聚合处理 user/工具/Turn 错误/尾部 llm 元数据，保留原 llm 时间戳避免扰动时间轴与 delay 派生；补齐错误分类、exitCode、UNSET no_result、Turn 请求错误与 textChars/last_text 信号；Codex parser 记录非文本数值 llm.text_chars（按内容摘要跨 response_item/event_msg 去重）与 prompt.chars。",
+      "evidence": [
+        "builder.py build_map_from_spans 重构：Turn span 与直接子 span 预分组；工具事件对 status_code=UNSET 标 err=True、errClass='no_result'（并将未完成 pr_create 动作转 pr_create_failed，与 Claude 直读 _builder_claude 一致），对 ERROR 调用 classify_tool_error 并用 _SPAN_EXIT_CODE_RE 兜底识别 Process exited with code N/exit code N 形式得到 exit_code 与 exitCode（显式数值 exit_code 属性优先）；正常 OK 保持 err=False。Turn 级 attrs['error.code'] 或 Turn ERROR 且无子工具失败时发 b.signal(source='llm', err_class=闭集 usage_limit/spend_limit/classify_api_error 值) error 事件（实测 Copilot VS Code errorDetails code=quotaExceeded 正确产出 usage_limit 且 errors>=1）。",
+        "outcome 与 token 对齐：聚合 llm 事件通过 meta 写非空 textChars，b.last_agent_text['main'] 置内部非文本标记供 classify_outcome 布尔判定（不落 map）；保留原 ts 不移动时间轴事件，golden diff 验证 delay 与 t 零漂移。usage input_tokens 兼容 llm.token_count.prompt（Copilot VS Code）。支持 attrs['prompt.chars'] 精确长度回退。",
+        "Codex parser 非文本信号补齐：新增 _record_turn_reply_text 用内存 blake2b 摘要集合去重同一回复在 response_item 与 event_msg.agent_message 的重复出现，只累计整数长度（绝不存文本）；Turn attributes 增加纯数值 prompt.chars 与 llm.text_chars，桥据此产出精确 textChars（修复 Codex 在 Edit 后正常回复仍被判 incomplete 的根因）。",
+        "金标逐条 diff 审查：自写脚本对比 git HEAD 旧 builder 与新 builder 的全部 14 组样本，断言差异严格仅允许 llm 新增 textChars、session/agents.outcome 变化与错误分类字段；最终 7 个金标变化（fixture:antigravity/qoder/trae/workbuddy/zed 仅增 textChars，synthetic:copilot 与 synthetic:cursor_store 的 session/agents.outcome 从误报 incomplete 改为 completed），无时间戳/delay/事件增删漂移；7 个其余金标（含全部 Claude 直读金标）完全未变。MAP_BUILD_REVISION 升至 3。",
+        "新增 tracked 测试 python/tests/test_remediation_t20_bridge.py（4 项：Codex 失败命令+Edit+最终回复完整断言、UNSET 对 OK 对照、Copilot VS Code 真实 parser quotaExceeded 桥、Claude 直读与 parse_claude_code 桥在相同 JSONL 上的错误分类/错误数/outcome 一致性），修复前 4/4 红灯（span_errs=[None] vs direct ['exit_code'] 等），修复后全绿。README Known limitations 的 Non-Claude 说明同步更新为当前真实行为。"
+      ],
+      "verification": [
+        "pytest tests/test_remediation_t20_bridge.py tests/test_map_contenthash_baseline.py -> 全部通过（14/14 金标经审查更新后全绿）",
+        "T20 广定向（builder 系列、outcome_index、coverage_paths、parsers、parse_structure、tpir_b5、tpir_2026_11_12、t19、t20、goldens 共 12 个文件）-> 239 passed in 16.68s",
+        "pytest tests/core/ tests/test_local_tool.py tests/test_tpir_b7_regressions.py -> 566 passed in 69.74s",
+        "ruff check src tests --no-cache -> All checks passed!；python scripts/check_clean.py --strict -> clean"
+      ]
     },
     {
       "id": "T21",
       "priority": "P1",
       "title": "批次 4 修复：未知遥测 viewer 统一 n/a（不污染金标）、Trae 默认 opt-in preview、新增 agent 扩展表驱动与防静默断点守卫、materialize 孤儿缓存清理、索引分批保存与字节上限归类",
-      "status": "pending",
-      "notes": "待启动。viewer 按 agentTool 能力表把未采集 token/cost/latency 显示为 n/a 而不改 map 字段（避免全量金标漂移）；Trae 默认全量扫描排除、显式 --agents trae 可跑并标 plan-only preview（保持 Homes/AGENTS 集合守卫不变）；新增 agent 接线表驱动与守卫测试；OpenCode 等缓存孤儿清理；build_all 每 50 个会话批量 save_index、OversizedSessionError 归 skipped(too_large) 并打会话级 warning 日志。",
-      "next_action": "待 T20 提交后启动：读 materialize 各 finder 与 discover 物化/缓存表、viewer 数值展示组件"
+      "status": "in_progress",
+      "notes": "开始 T21 批次 4：viewer 未采集遥测按能力表统一显示 n/a（不改 map 字段避免金标再漂移）、Trae 默认扫描排除仅显式 --agents trae opt-in 运行（plan-only preview 说明）、新增 agent 扩展接线表与防静默断点守卫、OpenCode 等物化孤儿缓存清理、OversizedSessionError 归 skipped(too_large) 与 too_large 会话级 warning 日志。",
+      "next_action": "读取 pipeline/discover 的 agents 默认解析与字节上限捕获、materialize 各 finder 写缓存与 _trae 孤儿清理参考实现、viewer 显示成本/token/latency 的组件位置，写红测后实施"
     },
     {
       "id": "T22",
@@ -574,6 +586,18 @@
       "at": "2026-12-31T15:55:25+08:00",
       "decision": "import 校验器采用对齐 viewer zod 的纯 Python 结构检查而非在运行时引入 jsonschema，并对缺失/null 数值 totals 按事件派生补全",
       "rationale": "保持 pyproject dependencies=[] 零运行时依赖硬约束；import 接受则 viewer 可开是用户体验核心承诺。按事件补全缺失 totals 同时消除索引 calls=0 导致 /api/sessions 隐藏最小导入 map 的缺陷。"
+    },
+    {
+      "id": "D-029",
+      "at": "2026-12-31T16:09:23+08:00",
+      "decision": "bridge 的 llm 事件保留原 turn 起始时间戳而不移到 turn 末尾，outcome 收尾改由非文本 last_text 标记与 textChars 信号保证",
+      "rationale": "实测把 llm 时间戳移到 turn_end 会改变 MapBuilder._derive 的延迟/stall 派生并移动事件 t（金标里 zed/antigravity delay 事件顺序和 ms 被扰动）；保留 ts 仅补 textChars/last_text 可在完全不动时间轴与 delay 的前提下修复 outcome，金标 diff 收敛到纯语义改进。"
+    },
+    {
+      "id": "D-030",
+      "at": "2026-12-31T16:09:23+08:00",
+      "decision": "Codex 的文本长度信号在 parser 内用 blake2b 内容摘要集合去重并只写数值属性 llm.text_chars 和 prompt.chars",
+      "rationale": "Codex 同时写 response_item 和 event_msg 重复回复，直接累加会翻倍；内存摘要集合去重跨格式重复且长度/摘要均不进入 map 正文，不违反脱敏契约。"
     }
   ],
   "risks": [
@@ -963,6 +987,21 @@
       "at": "2026-12-31T15:55:25+08:00",
       "command": "verify_package_bundle.py --check-bundled && ruff check src tests ../scripts/verify_package_bundle.py",
       "result": "verify_package_bundle: OK; All checks passed!"
+    },
+    {
+      "at": "2026-12-31T16:09:23+08:00",
+      "command": "pytest T20 bridge + goldens",
+      "result": "passed (7 goldens updated after strict allowed-field diff assertion, 7 unchanged)"
+    },
+    {
+      "at": "2026-12-31T16:09:23+08:00",
+      "command": "pytest 12 builder/parser/bridge suites",
+      "result": "239 passed"
+    },
+    {
+      "at": "2026-12-31T16:09:23+08:00",
+      "command": "pytest tests/core/ test_local_tool.py test_tpir_b7_regressions.py",
+      "result": "566 passed"
     }
   ],
   "checkpoints": [
@@ -1271,6 +1310,15 @@
       "strategy_review": "策略回顾：继续保持每批红绿测试 + 定向回归 + 金标零变化核验后本地提交（不 push）。本批证明文档与测试同步应在同批完成（旧的 fix hint 文案断言依赖固定短语，恢复短语即可兼容），import 校验严格对齐 zod 时要区分 zod .optional()（拒绝 null）与 .nullish()/preprocess（允许 null）的精确差异，不能一律 x is not None 处理。沙箱 symlink 规避插件仅本地加载，CI 不加载不受影响。",
       "git_head": "9d2b2096148a793f6147a66236072606d387022f",
       "next_action": "T20：收敛非 Claude span→map 桥错误/outcome/promptChars/textChars/no_result 语义漂移并做双路径差分与金标审查"
+    },
+    {
+      "id": "CP-034",
+      "at": "2026-12-31T16:09:24+08:00",
+      "stage": "T21-fix-batch-4-n-a-trae-guards-cache",
+      "title": "T20 done: span-to-map bridge error/no_result/turn-error/textChars parity with reviewed golden updates",
+      "strategy_review": "策略回顾：Claude 直读 vs span 桥共享 MapBuilder 内核已稳，漂移集中在抽取层；本次通过给 Codex 记非文本数值长度属性 + 桥保留原 ts 并补 last_text/textChars 信号完成收敛，避免全量改动时间轴。金标更新纪律有效：先用 git archive 基线跑旧 map 与新 map 做字段白名单断言（拦下了 agents[].outcome 这一预期内差异并要求显式列入白名单核实），确认无隐式变化后才更新 EXPECTED_HASHES 并在文件注释写明原因与 revision。lu.py 补了 __main__ 入口后每次核对 checkpoint 输出和 done 计数，杜绝静默未执行。",
+      "git_head": "3c57ddc3ad07790e6e79234d47d8c452a5cda7c6",
+      "next_action": "T21：viewer 未知遥测 n/a、Trae 默认 opt-in preview、扩展守卫、孤儿缓存清理与超限归类"
     }
   ]
 }

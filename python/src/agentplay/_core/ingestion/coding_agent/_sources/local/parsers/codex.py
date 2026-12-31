@@ -9,6 +9,7 @@ arrive as native `token_usage_record` records or legacy `event_msg` lines
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -182,6 +183,8 @@ def parse_codex(
                 "llm.token_count.cache_read": cache_read,
                 "llm.token_count.cache_write": 0,
                 "llm.token_count.input_fresh": max(0, total_prompt - cache_read),
+                "prompt.chars": len(turn["user_query"]) if isinstance(turn.get("user_query"), str) else 0,
+                "llm.text_chars": int(turn.get("text_chars") or 0),
                 "llm.cost_events": turn["cost_events"],
                 # Per-turn model — Codex can switch models mid-session; fall
                 # back to the session model when a turn carries none.
@@ -303,6 +306,23 @@ def _is_codex_context_injection(text: object) -> bool:
     paste ``<...>`` snippets, which must open turns just like any other prompt.
     """
     return isinstance(text, str) and text.startswith(_CODEX_INJECTED_PREFIXES)
+
+
+def _record_turn_reply_text(turn: dict | None, text: object) -> None:
+    """Accumulate non-text assistant reply length on a turn, deduping identical text.
+
+    Codex transcripts repeat the same reply in both `response_item` and `event_msg`
+    (`agent_message`); an in-memory content digest prevents double counting. Only
+    the integer length and a private digest set are kept — never reply text.
+    """
+    if turn is None or not isinstance(text, str) or not text:
+        return
+    digests = turn.setdefault("_reply_digests", set())
+    key = hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest()
+    if key in digests:
+        return
+    digests.add(key)
+    turn["text_chars"] = int(turn.get("text_chars") or 0) + len(text)
 
 
 def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
@@ -428,6 +448,8 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
 
         elif line_type == "event_msg":
             evt_type = payload.get("type", "")
+            if evt_type == "agent_message":
+                _record_turn_reply_text(current_turn, payload.get("message"))
             if evt_type == "user_message" and not current_turn:
                 msg_text = payload.get("message")
                 if isinstance(msg_text, str) and msg_text and not _is_codex_context_injection(msg_text):
@@ -628,6 +650,16 @@ def _group_into_turns(lines: list[dict]) -> tuple[list[dict], bool]:
 
             if current_turn and ts:
                 current_turn["end_ts"] = ts
+
+        elif line_type == "response_item" and payload.get("type") == "message" and payload.get("role") == "assistant":
+            content = payload.get("content")
+            parts = [
+                b["text"]
+                for b in (content if isinstance(content, list) else [])
+                if isinstance(b, dict) and b.get("type") in ("output_text", "text") and isinstance(b.get("text"), str)
+            ]
+            if parts:
+                _record_turn_reply_text(current_turn, "\n".join(parts))
 
         elif line_type == "response_item" and payload.get("type") in _TOOL_CALL_TYPES:
             call_id = payload.get("call_id", "")

@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
@@ -78,7 +79,8 @@ from ._builder_rules import (
     _parse_ts,
     _safe_label,
     classify,
-    classify_tool_error,  # noqa: F401
+    classify_api_error,
+    classify_tool_error,
     clean_compaction_trigger,
     clean_stop_reason,
     clean_uuid_label,
@@ -138,7 +140,7 @@ def _clean_event_for_map(ev: dict[str, Any]) -> None:
 
 # Bump when map extraction, redaction or outcome/totals rules change so existing
 # stores rebuild once even when the package version string is unchanged.
-MAP_BUILD_REVISION = 2
+MAP_BUILD_REVISION = 3
 
 
 class MapBuilder:
@@ -778,6 +780,18 @@ def _span_ts(v: Any) -> float | None:
     return None
 
 
+_SPAN_EXIT_CODE_RE = re.compile(r"(?:exit(?:ed)?(?:\s+with)?\s+code)\s*:?\s*(\d+)", re.I)
+
+
+def _classify_turn_error(err_code: Any, msg: str) -> str:
+    low = f"{err_code or ''} {msg}".lower()
+    if "quota" in low:
+        return "usage_limit"
+    if "spend limit" in low:
+        return "spend_limit"
+    return classify_api_error(err_code, msg)
+
+
 def build_map_from_spans(
     spans: Iterable[Any],
     *,
@@ -816,97 +830,159 @@ def build_map_from_spans(
         b.default_model = _safe_label(
             (getattr(root, "attributes", {}) or {}).get("llm.model_name"), 60
         )
+    # Group by turn so each turn's user prompt and tool calls are emitted together;
+    # keep original `llm` timestamps so timeline positions and delays do not shift,
+    # and attach non-text `textChars` so trailing-summary outcome parity holds.
+    children_by_turn: dict[str, list[Any]] = {}
+    turn_spans: list[Any] = []
     for s in spans:
+        pid = getattr(s, "parent_id", None)
+        if s.span_id in turn_ids:
+            turn_spans.append(s)
+        elif pid in turn_ids:
+            children_by_turn.setdefault(pid, []).append(s)
+
+    for s in turn_spans:
         attrs = getattr(s, "attributes", {}) or {}
         ts = _span_ts(getattr(s, "start_time", None))
-        if s.span_id in turn_ids:
-            prompt = attrs.get("input.value")
-            if prompt:
-                b.add(
-                    {
-                        "kind": "user",
-                        "agent": "main",
-                        "chars": len(str(prompt)),
-                        "images": 0,
-                        "urls": len(_URL_RE.findall(str(prompt))),
-                    },
-                    ts,
+        prompt = attrs.get("input.value")
+        if prompt:
+            pc = attrs.get("prompt.chars")
+            chars = int(pc) if isinstance(pc, int | float) and not isinstance(pc, bool) and pc > 0 else len(str(prompt))
+            b.add(
+                {
+                    "kind": "user",
+                    "agent": "main",
+                    "chars": chars,
+                    "images": 0,
+                    "urls": len(_URL_RE.findall(str(prompt))),
+                },
+                ts,
+            )
+
+        # Batched-request producers (ZCode) report per-request usage on the turn:
+        # emit their per-request events in their original position and usage form.
+        per_request = attrs.get("llm.requests")
+        if isinstance(per_request, list) and per_request:
+            for req in per_request:
+                if not isinstance(req, dict):
+                    continue
+                req_ts = req.get("ts")
+                b.llm_event(
+                    agent="main",
+                    model=req.get("model") or attrs.get("llm.model_name"),
+                    usage=req.get("usage") if isinstance(req.get("usage"), dict) else {},
+                    ts=float(req_ts) if isinstance(req_ts, int | float) else ts,
+                    meta={"latency": req.get("latency")} if req.get("latency") else None,
                 )
-            usage = {
-                "input_tokens": attrs.get("llm.token_count.input_fresh") or 0,
-                "cache_creation_input_tokens": attrs.get("llm.token_count.cache_write") or 0,
-                "cache_read_input_tokens": attrs.get("llm.token_count.cache_read") or 0,
-                "output_tokens": attrs.get("llm.token_count.completion") or 0,
-            }
-            # One request per turn even when the parser has no usage (Cursor stamps zeros).
-            per_request = attrs.get("llm.requests")
-            if isinstance(per_request, list) and per_request:
-                # A producer whose turn batches several requests (ZCode) reports
-                # each one, so `totals.requests` and the timeline keep their
-                # documented per-request meaning instead of collapsing to one
-                # lumped event per turn.
-                for req in per_request:
-                    if not isinstance(req, dict):
-                        continue
-                    req_ts = req.get("ts")
-                    b.llm_event(
-                        agent="main",
-                        model=req.get("model") or attrs.get("llm.model_name"),
-                        usage=req.get("usage") if isinstance(req.get("usage"), dict) else {},
-                        ts=float(req_ts) if isinstance(req_ts, int | float) else ts,
-                        meta={"latency": req.get("latency")} if req.get("latency") else None,
-                    )
-                continue
+
+        child_spans = children_by_turn.get(s.span_id, [])
+        for cs in child_spans:
+            cattrs = getattr(cs, "attributes", {}) or {}
+            cts = _span_ts(getattr(cs, "start_time", None))
+            raw = cattrs.get("input.value")
+            tool_name = str(cattrs.get("tool.name") or cs.name)
+            try:
+                inp = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except ValueError:
+                # Codex code mode: the input is a JS snippet wrapping the shell command.
+                inp = (
+                    {"command": loose_command(raw)}
+                    if tool_name in SHELL_TOOLS or tool_name == "js"
+                    else {}
+                )
+            if isinstance(inp, dict) and not any(
+                key in inp for key in ("file_path", "path", "notebook_path")
+            ):
+                # Parsers truncate `input.value` at 2000 chars, which turns an Edit's
+                # `old_string`/`new_string` payload into invalid JSON. Without this
+                # stamp the file target was lost and the edit rendered as an event
+                # with no file (about 40% of edits on a real WorkBuddy install).
+                stamped = cattrs.get("file_path")
+                if isinstance(stamped, str) and stamped:
+                    inp = {**inp, "file_path": stamped}
+            ev = b.tool_event(
+                tool=tool_name,
+                inp=inp if isinstance(inp, dict) else {},
+                cwd=cattrs.get("cwd"),
+                agent="main",
+                ts=cts,
+            )
+            cstatus = str(getattr(cs, "status_code", "") or "")
+            out = cattrs.get("output.value")
+            out_text = str(out)[:4000] if out is not None else ""
+            if cstatus == "UNSET":
+                # Span parsers use UNSET specifically for a tool call with no result
+                # in the transcript; mirror the direct path's `no_result` contract.
+                ev["err"] = True
+                ev["errClass"] = "no_result"
+                ev.pop("_prIntent", None)
+                if (ev.get("vcs") or {}).get("action") == "pr_create":
+                    ev["vcs"]["action"] = "pr_create_failed"
+            elif cstatus == "ERROR" or ev.get("err"):
+                ev["err"] = True
+                cls, code = classify_tool_error(out_text) if out_text else ("other", None)
+                if code is None and out_text:
+                    m = _SPAN_EXIT_CODE_RE.search(out_text)
+                    if m:
+                        cls, code = "exit_code", int(m.group(1))
+                attr_code = cattrs.get("exit_code", cattrs.get("exitCode"))
+                if isinstance(attr_code, int) and not isinstance(attr_code, bool):
+                    code = attr_code
+                    if attr_code != 0 and cls == "other":
+                        cls = "exit_code"
+                ev["errClass"] = cls
+                if code is not None:
+                    ev["exitCode"] = int(code)
+            else:
+                ev["err"] = False
+            end_ts = _span_ts(getattr(cs, "end_time", None))
+            if cts is not None and end_ts is not None and end_ts >= cts:
+                ev["dur"] = int((end_ts - cts) * 1000)
+            if out is not None:
+                ev["outBytes"] = len(str(out))
+            b.resolve_outputs(
+                ev, str(out or "")[:20_000], ev["err"], end_ts if end_ts is not None else cts
+            )
+
+        # Standalone request/API error on the Turn (e.g. Copilot VS Code errorDetails),
+        # avoiding double counting when Turn ERROR only mirrors a failed child tool.
+        err_code = attrs.get("error.code") or attrs.get("error_code")
+        has_child_tool_err = any(str(getattr(cs, "status_code", "") or "") == "ERROR" for cs in child_spans)
+        t_status = str(getattr(s, "status_code", "") or "")
+        if err_code or (t_status == "ERROR" and not has_child_tool_err):
+            emsg = str(attrs.get("error.message") or "")[:2000]
+            cls = _classify_turn_error(err_code, emsg)
+            b.signal(agent="main", source="llm", err_class=cls, ts=ts)
+
+        usage = {
+            "input_tokens": attrs.get("llm.token_count.input_fresh") or attrs.get("llm.token_count.prompt") or 0,
+            "cache_creation_input_tokens": attrs.get("llm.token_count.cache_write") or 0,
+            "cache_read_input_tokens": attrs.get("llm.token_count.cache_read") or 0,
+            "output_tokens": attrs.get("llm.token_count.completion") or 0,
+        }
+        t_out = attrs.get("output.value")
+        raw_tc = attrs.get("llm.text_chars", attrs.get("output.value.chars"))
+        if isinstance(raw_tc, int | float) and not isinstance(raw_tc, bool):
+            text_chars = int(raw_tc)
+        else:
+            text_chars = len(t_out) if isinstance(t_out, str) else 0
+        # Non-empty marker consumed only by classify_outcome's boolean length check;
+        # never stored in the map or index. Keep `llm` timestamps unchanged so
+        # timeline positions and derived delay events do not shift.
+        b.last_agent_text["main"] = "present" if text_chars > 0 else ""
+        # One request per turn even when the parser has no usage (Cursor stamps zeros).
+        if not (isinstance(per_request, list) and per_request):
             events = attrs.get("llm.cost_events")
             b.llm_event(
                 agent="main",
                 model=attrs.get("llm.model_name"),
                 usage=usage,
                 ts=ts,
+                meta={"textChars": text_chars} if text_chars > 0 else None,
                 aggregate=True,
                 cost_events=events if isinstance(events, list) else None,
             )
-            continue
-        if getattr(s, "parent_id", None) not in turn_ids:
-            continue
-        raw = attrs.get("input.value")
-        tool_name = str(attrs.get("tool.name") or s.name)
-        try:
-            inp = json.loads(raw) if isinstance(raw, str) else (raw or {})
-        except ValueError:
-            # Codex code mode: the input is a JS snippet wrapping the shell command.
-            inp = (
-                {"command": loose_command(raw)}
-                if tool_name in SHELL_TOOLS or tool_name == "js"
-                else {}
-            )
-        if isinstance(inp, dict) and not any(
-            key in inp for key in ("file_path", "path", "notebook_path")
-        ):
-            # Parsers truncate `input.value` at 2000 chars, which turns an Edit's
-            # `old_string`/`new_string` payload into invalid JSON. Without this
-            # stamp the file target was lost and the edit rendered as an event
-            # with no file (about 40% of edits on a real WorkBuddy install).
-            stamped = attrs.get("file_path")
-            if isinstance(stamped, str) and stamped:
-                inp = {**inp, "file_path": stamped}
-        ev = b.tool_event(
-            tool=tool_name,
-            inp=inp if isinstance(inp, dict) else {},
-            cwd=attrs.get("cwd"),
-            agent="main",
-            ts=ts,
-        )
-        ev["err"] = getattr(s, "status_code", "") == "ERROR"
-        end_ts = _span_ts(getattr(s, "end_time", None))
-        if ts is not None and end_ts is not None and end_ts >= ts:
-            ev["dur"] = int((end_ts - ts) * 1000)
-        out = attrs.get("output.value")
-        if out is not None:
-            ev["outBytes"] = len(str(out))
-        b.resolve_outputs(
-            ev, str(out or "")[:20_000], ev["err"], end_ts if end_ts is not None else ts
-        )
     return b.finish(
         session={
             "id": session_id,

@@ -32,18 +32,19 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers.zed import pa
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-EXPECTED_HASHES: dict[str, str] = {'fixture:antigravity': '9fdd76b19ce02ba1d843895fe6929c9fc6789ea7d60d028f4e184d944b076529',
- 'fixture:qoder': 'f17971a2d6ecaac036d25ceb2d57e7f29d35da587a449bc93b0df0e97d523d23',
- 'fixture:trae': '77abf2e6b6f3a33d282cfd631d6dc05ecf07bdbce6b361ec424c1603c2d11a82',
- 'fixture:workbuddy': '4637fd89075897be3ffbc7e08dea823884de6967497573f3bdb54566dc926370',
+# Updated for T20 bridge alignment: non-text textChars/outcome/errClass parity (MAP_BUILD_REVISION=3); see docs/architecture-and-beta-review.md.
+EXPECTED_HASHES: dict[str, str] = {'fixture:antigravity': '255ab505fbd08bcb580ad1345cf9547a98cbbcb8361db4887bd93cae9364b4e4',
+ 'fixture:qoder': '4474ac9aefa7101a249a9d56f352b6a70bedee738ea55c30b4a3170ee1214289',
+ 'fixture:trae': '105eabab9fd73562ddefc63cce13cb2bc022ae1b1610fe79c13908078abe02b4',
+ 'fixture:workbuddy': '5e1fe002ff7faa3c9c533fa5dc0cfd3529ec28712ffcb4610853fa1175942022',
  'fixture:zcode': 'c7b737cca418f302ef99c5ac89c0d9cfbdc5b63f43d31951cda8204f9763bed1',
- 'fixture:zed': 'ef470293fe2e8ea904b2f6bc8cf156ad2232ac98e7569fd2b15e274f7e5cf1d3',
+ 'fixture:zed': '0acc491f94c88be7c3c6957627edfbc5c58d413b8d78fe743952e6033721de61',
  'synthetic:claude_direct': '1c39ba111fe908869b7d3d2b6576bbb689ce15afefea249d192895e28bd27a92',
  'synthetic:claude_spans': 'ef3fa6f89c6f7609266a08f086dad619e9956b4ceed1c7a16bcf22d2568a3886',
  'synthetic:codex': 'd78e171f1892090e4000ac324022de5a6239b00dd01fd008a13bd61a2ca53ae8',
- 'synthetic:copilot': 'b45976a818f3ee74d1493a1eefaba962ac354368f4404caca71f1c05b8a209a7',
+ 'synthetic:copilot': '30ed2c045930ee4e7a21ad84e594bff6684e1d1a5335379556927fb5cafb7c58',
  'synthetic:cursor_agent_transcript': 'b78550647ee406108f9b7802da66d868fa00d920f618f672e7a6b1f4037e72c0',
- 'synthetic:cursor_store': '4d352e95d85e501034733824f3b28abdeeebb503df1e64daf5496deb7f6c555a',
+ 'synthetic:cursor_store': '03b55b8b878abb47a8a3961efc8e961f4df9d47d7dc8fd130161094bb08abdc0',
  'synthetic:kiro': '851134f3099c5b564b59b659163af6e687b27ae6dcb512077685d5c9be3a960a',
  'synthetic:opencode': '21de5e31267cbd37ca8073263fbe5c2ce7a361641c4749731f4a09bfae6c4435'}
 
