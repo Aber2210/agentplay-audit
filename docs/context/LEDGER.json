@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T04:37:43+08:00",
-  "stage": "T13-complete-all-tasks-done",
+  "updated_at": "2026-12-31T11:32:47+08:00",
+  "stage": "T14-feature-architecture-review",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T01–T13 已全部 done 且通过 context_gate check --final；若需正式独立 TPIR PASS，由独立上下文新评审席在 9304cc95dee9cd66b35b60ff3afae9ccea52aff1 上重跑 16 条回归断言并独立签发裁决",
+  "next_action": "运行功能地图与架构指标脚本，结合 README/format/schema 核对设计目标达成度，输出 T14 结论并落盘 checkpoint",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T04:37:43+08:00",
+    "reviewed_at": "2026-12-31T11:32:47+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-023"
+    "last_checkpoint": "CP-024"
   },
   "tasks": [
     {
@@ -247,6 +247,38 @@
         "audit.py verify --repo . --strict --json -> exit 0, ok=true, active=0, anomalies=0",
         "git diff --stat 9304cc95dee9cd66b35b60ff3afae9ccea52aff1..HEAD -- python/ viewer/ scripts/ Makefile schema/ .github/ -> 空输出（收官台账提交未改任何产品、测试或脚本代码）"
       ]
+    },
+    {
+      "id": "T14",
+      "priority": "P1",
+      "title": "功能地图与设计目标达成度核实、架构健康核查（分层依赖、循环依赖、模块规模、接口面、文档漂移初查）",
+      "status": "in_progress",
+      "notes": "刚完成磁盘恢复核对：HEAD=c2442bbe53edb8509316b3510d2bce8a108f99cc（T01–T13 已全 done 并过 --final），工作区干净。已读 AGENTS.md、STRATEGY.md、layout.md。正在系统盘点 README/design 承诺 vs 实际 CLI/server/schema/解析器/viewer 功能地图，并用脚本分析 Python/TS 模块依赖图、循环引用、超大模块与公共接口面。",
+      "next_action": "运行功能地图与架构指标脚本，结合 README/format/schema 核对设计目标达成度，输出 T14 结论并落盘 checkpoint"
+    },
+    {
+      "id": "T15",
+      "priority": "P1",
+      "title": "派 subagent 从产品经理与程序开发专家等视角独立审查项目架构与功能，协调者核实后给出上线测试差距清单",
+      "status": "pending",
+      "notes": "待启动。角度覆盖需求拆解、MVP 划定、核心流程、数据模型与接口、性能与安全；要求每个 subagent 给出文件/行号证据、不修改产品代码、不提交 git、临时产物只写仓库内 gitignored 目录、不递归进入 node_modules 或含 junction 的历史快照目录。",
+      "next_action": "并行派遣 PM、架构开发、数据接口与性能安全 subagent，回收报告后由协调者逐条对照源码验证真伪与优先级，区分上线前必修与后续迭代，签名/证书/分发等外部事项单独列节"
+    },
+    {
+      "id": "T16",
+      "priority": "P1",
+      "title": "整理、归档、对齐文档（清理过时模块/参数引用，归档历史评审与过程文档，将核实后的功能地图与上线前评估结论落盘到正式文档）",
+      "status": "pending",
+      "notes": "待启动。跟踪文档 16 个 md 文件；另有 gitignored 的 _tpir/、.audit/、.workbuddy/ 与 LEDGER 历史引用。归档以移动+索引链接为主，不销毁有证据价值的审查报告；所有正式文档改动须过 check_clean --strict（避免大写字母横线数字工单样式串）与现有文档相关测试。",
+      "next_action": "依据 T14/T15 核实结论修正文档漂移、建立 docs 归档与索引、写功能地图与上线前就绪评估文档并更新 README/layout/AGENTS 互链"
+    },
+    {
+      "id": "T17",
+      "priority": "P1",
+      "title": "清理项目产生的无用文件与临时产物，复跑门禁与回归，完成最终台账收官",
+      "status": "pending",
+      "notes": "待启动。清理目标：临时复现脚本/压测库/basetemp、测试与 lint 缓存、孤儿临时文件；明确保留 .git、.venv、node_modules、构建产物与 bundled viewer（保证 CLI/viewer 可用）、.codebuddy 等 IDE 数据，以及台账证据引用的关键评审报告（先归档保全再清理大体积临时目录）。严禁 git clean -fdx 一刀切。",
+      "next_action": "在 T16 完成后盘点并安全清理无用文件（不穿透 junction），复跑 ruff、pytest/coverage、vitest、context_gate check --final，提交本地 git commit（不 push）"
     }
   ],
   "decisions": [
@@ -389,6 +421,12 @@
       "risk": "外部环境 PreToolUse hook 3s 超时偶发阻断工具调用。",
       "mitigation": "PreToolUse hook 3s 超时偶发出现，已固化为先单跑轻量 context_gate check 确认状态再重发、不盲目并发重发的纪律；本轮另有 shell 子进程误入 Junction 导致 rglob 遍历缓慢现象，已通过 TaskStop/精确 PID 清理并改 python -I 与非递归顶层读取解决，台账数据零损坏。",
       "status": "mitigated"
+    },
+    {
+      "id": "R05",
+      "risk": "清理本地无用文件或移动归档文档时误删 IDE 数据、依赖环境、台账证据引用文件或穿透 Windows Junction。",
+      "status": "mitigated",
+      "mitigation": "严禁 git clean -fdx；所有删除脚本不穿透 reparse point/junction；保留 .codebuddy/.workbuddy/.git/依赖与构建产物；先归档关键评审报告再清理临时工作目录；删后跑全量 pytest 与 vitest 验证。"
     }
   ],
   "verification": [
@@ -884,6 +922,15 @@
       "strategy_review": "最终策略回顾：T01–T13 全部完成，无限上下文机制（context_gate.py + LEDGER.json + LEDGER.md 脚本渲染 + STRATEGY.md + CI/Makefile 接入）从 T01 到收官全程运转正常，历经多次上下文压缩无事实丢失。本阶段坚持对话只是缓存、状态以磁盘 LEDGER 与 git HEAD 为准：每次恢复先跑 context_gate check 与 git rev-parse/status 核实；每个节点/压缩前均更新台账、写 strategy_review、执行 checkpoint + check + check_clean --strict + 本地 commit（绝不 push）。最终代码冻结在 H_CODE3，收官提交仅含 LEDGER.json 与脚本生成的 LEDGER.md，确保测试代码在冻结点之后零漂移。诚实保留独立性与环境边界（不合成双检 PASS、不虚报外部 macOS/Sheet 实测、不将真缺陷标 false_positive、不改历史 round-01 FAIL）。",
       "git_head": "9304cc95dee9cd66b35b60ff3afae9ccea52aff1",
       "next_action": "T01–T13 已全部 done 且通过 context_gate check --final；若需正式独立 TPIR PASS，由独立上下文新评审席在 9304cc95dee9cd66b35b60ff3afae9ccea52aff1 上重跑 16 条回归断言并独立签发裁决"
+    },
+    {
+      "id": "CP-024",
+      "at": "2026-12-31T11:32:47+08:00",
+      "stage": "T14-feature-architecture-review",
+      "title": "Open T14-T17: feature/architecture audit, subagent PM/dev review, doc alignment, artifact cleanup",
+      "strategy_review": "策略回顾：T01–T13 已在上一阶段全部 done 并本地提交。新用户指令开启新阶段，继续沿用磁盘 LEDGER 为唯一事实源，扩展 T14–T17 而不改写 T01–T13 历史证据。新增环境经验：体积/文件扫描脚本禁止无限制递归含大量小文件的 node_modules/.venv 与含 junction 的 round-01/work，统计脚本立即 flush 输出且跳过 reparse point；LEDGER 与正式文档禁止出现 check_clean 白名单外的大写字母横线两位以上数字串。沙箱保持开启、零联网、零 git push。",
+      "git_head": "c2442bbe53edb8509316b3510d2bce8a108f99cc",
+      "next_action": "运行功能地图与架构指标脚本，结合 README/format/schema 核对设计目标达成度，输出 T14 结论并落盘 checkpoint"
     }
   ]
 }
