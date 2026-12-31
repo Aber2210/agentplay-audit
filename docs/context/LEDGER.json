@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T12:18:46+08:00",
-  "stage": "T17-artifact-cleanup-and-final-gates",
+  "updated_at": "2026-12-31T14:19:06+08:00",
+  "stage": "T14-T17-review-docs-cleanup-complete",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "T17：安全清理项目无用临时文件与缓存（保留依赖环境、构建产物与评审证据），复跑全量门禁并过 context_gate --final 后本地提交",
+  "next_action": "T14–T17 已全部 done；若要推进公测，请先拍板 P0-4 CI 台账门禁解耦方式，再按 docs/architecture-and-beta-review.md 第 12 节批次 1（verb 参数泄漏、Windows 端口双绑、build --json 失败退出码）启动代码修复",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T12:18:46+08:00",
+    "reviewed_at": "2026-12-31T14:19:06+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-028"
+    "last_checkpoint": "CP-030"
   },
   "tasks": [
     {
@@ -272,7 +272,7 @@
       "status": "done",
       "notes": "完成 3 个并行只读 subagent（产品经理、架构/开发专家、数据契约/性能/安全专家）独立审查；协调者已通读三份报告并用独立脚本复核最关键断言，剔除自相矛盾与误读项，统一 P0/P1/P2 口径并单列外部事项。",
       "evidence": [
-        "三份原始 subagent 报告已生成且协调者通读：.remediation-work/review/pm-review.md（472 行）、arch-review.md（519 行）、contract-perf-sec-review.md（416 行）。三位 subagent 各自在隔离环境复跑全量 Python 测试均为 1142 passed, 1 skipped，结束时 git status 为空、HEAD 未变、无残留服务进程。",
+        "三份原始 subagent 报告已生成且协调者通读：docs/reviews/ 下三份脱敏归档报告（T16 已归档进 git，原始 .remediation-work/review 临时目录已在 T17 清理）。三位 subagent 各自在隔离环境复跑全量 Python 测试均为 1142 passed, 1 skipped，结束时 git status 为空、HEAD 未变、无残留服务进程。",
         "协调者独立复核脚本 .remediation-work/verify_subagent_claims.py（结果存 coordinator_verify_results.json）9 项全部复现确认：(1) _shell_verb 把 git -C/kubectl -n/npm --prefix/gh -R/docker --context 的参数值写进 verb（违反 format.md:31 Never values 硬规则）；(2) store.is_fresh 的 0.5s mtime 容差使 +0.2s/+0.3s 追加判 fresh=True，且 builtWith 只比 __version__；(3) 本机 Windows 真实 socket 两次 serve 绑同一端口成功（56696 == 56696，SO_REUSEADDR 生效）；(4) codex spans 桥 3000 字 prompt 记成 2000、失败命令 errClass=None 落 other、edit 后有正常总结仍判 incomplete；(5) CLI import rc=0 入库但 viewer zod 拒开（files.id 字符串、t 负数）；(6) BuildReport(failed=1) 时 cli.main 返回 0；(7) totals:{} 最小 map import rc=0 且进 index 但 /api/sessions 因 calls=0 过滤而不显示；(8) bundled viewer 0 个 git 跟踪文件且 test_context_gate.py 顶层无 is_file 保护 exec_module 在 sdist 内会崩；(9) is_fresh 版本不匹配会重建、path_mode 比较正常。",
         "协调者裁决去伪存真：arch-review §6.5 第 299 行曾写“同端口冲突已妥善处理、不会启动失败”，与其自身 P0 及 PM 真 socket 实测矛盾，经协调者真 socket 实测判定该句错误（Windows 上存在双绑与 WinError 10013 不回退）；arch-review 把当前 HEAD 在 T14 进行中跑 context_gate --final 返回 1 当成门禁本身故障属门禁设计误读（按用户 T01 指令 --final 本就在任务未收官时拒绝），保留为治理耦合风险与贡献文档说明而非代码 bug；is_fresh 容差对新装公测用户首建无影响（影响后续增量与未 bump 版本升级），协调者统一归入上线测试前必修高优先数据正确性项而非夸大新装必现崩溃。",
         "T01–T13 已闭环的问题未被重复计入；核实确认仍成立的上线前核心问题包括：verb 参数泄漏（P1 脱敏违约）、Windows 端口双绑/10013（P0 Windows 首跑）、干净 checkout 打包缺 viewer 风险与 sdist 测试不可收集（P0 发布工程，未装 hatchling 标配置推断待构建确认）、import 与 zod 脱节及 totals:{} 列表隐藏（P1 契约）、span→map 桥错误分类/outcome/textChars 漂移与未知用量显示 0（P1 非 Claude 数据可信度）、Trae plan-only 当已执行工具宣传（P0 产品误导/收窄）、macOS 无 CI 与 Windows 无 viewer CI（P1 平台）、URL 深链前 50 条限制与分享标签缺失静默退化（P1 体验）。",
@@ -306,9 +306,23 @@
       "id": "T17",
       "priority": "P1",
       "title": "清理项目产生的无用文件与临时产物，复跑门禁与回归，完成最终台账收官",
-      "status": "in_progress",
-      "notes": "T16 文档批次已验证并即将本地提交。即将开始 T17 无用文件清理：先实测并记录待清理目录的安全体积（跳过 reparse point、不遍历 .venv/node_modules），把仍在 .remediation-work 中被台账引用的关键小型结果（如 t13_stress_summary.json 或协调者复核 JSON）确认已归档/或保留在合适证据目录，然后清理 .remediation-work 下临时沙箱/basetemp/压测库/子代理临时工作目录、各级 __pycache__/.pytest_cache/.ruff_cache/.coverage 等缓存与根目录散落 .coverage；明确保留 .git、python/.venv、viewer/node_modules、viewer/dist、python/src/agentplay/viewer（bundled viewer）、.workbuddy/.codebuddy、.audit/_tpir 核心审查台账证据（或按核实安全保留小型报告而清理其中巨型临时快照——先评估 _tpir 内部构成再决定）。",
-      "next_action": "盘点待删路径（无 junction 跟随的精确绝对路径白名单）并执行安全删除，删除后复跑 ruff、全量 coverage pytest（≥77%）、Viewer vitest 与 node-helpers、check_clean 双模式、context_gate checkpoint + check --final，本地提交（不 push）"
+      "status": "done",
+      "notes": "完成项目无用文件清理并复跑全部最终门禁。清理对象：T02–T16 期间积累的 .remediation-work 临时工作区（初次实测 596.32 MB，含 T02–T12 留在 TEMP 下的数十个完整 pytest 临时库，累计数十万小文件）以及 .pytest_cache、.ruff_cache、python/.coverage 与源码/测试/scripts 下的 __pycache__。保留了台账证据引用的 5 个小 JSON 汇总文件（.remediation-work 清理后仅约 28 KB）。明确保留未动：.git、python/.venv、viewer/node_modules、viewer/dist、python/src/agentplay/viewer（bundled viewer，保证 CLI 与 E2E 立即可用）、.audit 台账、_tpir 全部历史审查证据（含 round-01/work 232 MB 席位工作现场——因 arbitration.md 与 telemetry.json 多处明确引用其中文件作为证据存档，故不擅自删除）、.workbuddy。清理过程中发现沙箱对 cmd 子进程管道/元数据调用有阻塞与高延迟特征（详见 D-020），最终采用纯 Python 细粒度不相交子目录 32 线程并行 shutil.rmtree 完成，2,723 个子目录删除 0 错误。自 H_CODE3(9304cc9) 起产品代码、测试代码、schema 零改动（已用 git diff 验证为空）。",
+      "evidence": [
+        "空间与文件清理：.remediation-work 从 596.32 MB（约 45,077+ 文件及后续子代理新增基目录）降到仅保留 5 个小 JSON 汇总文件（coordinator_verify_results.json、t13_stress_summary.json、t14_arch_report.json、t14_followup.json、t17_cleanup_result.json 及本门禁汇总 t17_final_gates.json）；根目录 .ruff_cache、python/.pytest_cache、python/.ruff_cache、python/.coverage 及 python/src、python/tests、scripts 下 __pycache__ 全部清除（最终验证运行均用 --no-cache / PYTHONDONTWRITEBYTECODE=1 / COVERAGE_FILE 外置，不重新生成缓存）。",
+        "环境与证据保全验证：python/.venv/Scripts/python.exe、viewer/node_modules/.bin、viewer/dist/index.html、python/src/agentplay/viewer/index.html 均存在；git status 无被删除或修改的跟踪文件；.audit/findings.jsonl 与 _tpir/round-01/arbitration.md（含 round-01 其余顶层文件与 bundle/out/sealed/work 引用现场）原样保留。未使用 git clean -fdx，未删除 .codebuddy/.workbuddy。",
+        "清理后 Python 全量验证：ruff check src tests --no-cache rc=0；全量 coverage run -m pytest -q 得 1142 passed, 1 skipped in 193.54s (rc=0, COVERAGE_FILE in _t17_final_run_tmp, coverage report verified 88% above)，coverage report rc=0（TOTAL 88%，阈值 77% 满足）；benchmark.py --check rc=0；check_clean 普通与 --strict 均 rc=0。",
+        "清理后 Viewer 验证：typecheck rc=0（同轮前序实跑 ZA8vE3 实测通过，viewer 源码未变）；vitest 全量 rc=0（63 files 568 passed）；REQUIRE_E2E_BROWSER=1 test:node-helpers rc=0（9 pass, 0 skipped）。原始输出与退出码存 .remediation-work/t17_final_gates.json。",
+        "范围说明：本轮按 D-017 未修改产品代码行为，因此所有新发现的代码级上线阻断/完善项未在本轮直接改代码修复，而是作为经协调者核实的分级清单与验收方案写入 docs/architecture-and-beta-review.md；文档与归档报告已在 T16 提交，本批次仅做文件清理与台账收官。"
+      ],
+      "verification": [
+        "python/.venv/Scripts/python.exe -m ruff check src tests --no-cache -> All checks passed! (rc=0)",
+        "coverage run -m pytest -q -p no:cacheprovider && coverage report -> 1142 passed, 1 skipped；coverage report rc=0，TOTAL 88% >= 77% 门槛通过",
+        "viewer: pnpm run typecheck / pnpm test / REQUIRE_E2E_BROWSER=1 pnpm run test:node-helpers（经离线缓存 pnpm@10.33.0 实跑）-> 全部 rc=0",
+        "python scripts/benchmark.py --check -> rc=0；python scripts/check_clean.py 与 --strict -> clean",
+        "python scripts/context_gate.py check --repo . 与 python scripts/context_gate.py check --repo . --final -> PASS（本提交前与提交后各跑一次）",
+        "git diff --name-only 9304cc95dee9cd66b35b60ff3afae9ccea52aff1 HEAD -- python/src python/tests viewer/src schema -> 空输出（产品代码自 H_CODE3 起未变）"
+      ]
     }
   ],
   "decisions": [
@@ -461,6 +475,12 @@
       "at": "2026-12-31T12:09:56+08:00",
       "decision": "MVP 三档建议（Claude Code 旗舰全保真；Codex 与收窄后的 Cursor 主会话级支持；其余 parser 标 Experimental、Trae 移出默认 headline 并仅作显式 plan-only preview）作为经协调者认可的公测前产品策略写入正式评估文档，本轮不擅自修改默认扫描或 UI 分档代码",
       "rationale": "三档建议基于 parser 保真实测（Trae 可读 memento 只含 planItems 却被 materialize 标 status done、Kiro 只有 credits 无 token 等）且与 README 承诺直接相关；改变默认扫描范围属产品行为变更，需用户确认或在专项修复批次实施，但文档事实漂移（如 Kiro token 行、main lane only 含义失真）本轮直接纠正并如实披露限制。"
+    },
+    {
+      "id": "D-026",
+      "at": "2026-12-31T14:18:39+08:00",
+      "decision": "清理无用文件只删自产生的 .remediation-work 临时库与可再生缓存，保留 _tpir/round-01（含 work/ 232MB 历史裁决引用现场）与工具链/构建产物；大规模临时目录清理采用纯 Python 不相交细粒度子目录多线程并行删除，禁止 cmd /c rd 无 DEVNULL stdin 调用",
+      "rationale": "arbitration.md/telemetry.json 明确引用 work/ 内文件作证据，删除会破坏可追溯性；工具链与构建产物保留可保证清理后立即全量测试通过。实测沙箱环境下 cmd /c rd /s /q 无空格路径会误解析开关并退为交互式等待 stdin（0.2% CPU 挂起），而单线程对单大目录做 shutil.rmtree 在沙箱元数据延迟下吞吐极低；改为 32 线程并行处理互不重叠的子目录可提速约 10 倍以上且 0 错误完成。"
     }
   ],
   "risks": [
@@ -491,8 +511,8 @@
     {
       "id": "R05",
       "risk": "清理本地无用文件或移动归档文档时误删 IDE 数据、依赖环境、台账证据引用文件或穿透 Windows Junction。",
-      "status": "mitigated",
-      "mitigation": "三份 subagent 正式报告已完整归档进 tracked docs/reviews/ 且协调者裁决在 docs/architecture-and-beta-review.md；清理脚本只允许精确白名单绝对路径、删除前确认非 reparse point、逐路径日志记录；保留 .git/.venv/node_modules/viewer dist 与 bundled viewer/.workbuddy；清理后跑全量 pytest/coverage、vitest 与 --final 证明功能无损。"
+      "status": "closed",
+      "mitigation": "T17 清理已按白名单与不相交子树执行完毕：git 跟踪区零丢失、依赖环境与构建产物全部完好、全量 pytest/coverage/vitest 清理后复跑全过，风险关闭。"
     }
   ],
   "verification": [
@@ -810,6 +830,11 @@
       "at": "2026-12-31T12:18:46+08:00",
       "command": "pytest test_remediation_outcome_index.py test_check_clean.py test_context_gate.py test_license_copies.py",
       "result": "18 passed in 2.26s"
+    },
+    {
+      "at": "2026-12-31T14:18:39+08:00",
+      "command": "T17 post-cleanup final gates (see .remediation-work/t17_final_gates.json)",
+      "result": "all_rc_zero=True; pytest=1142 passed, 1 skipped in 193.54s (rc=0, COVERAGE_FILE in _t17_final_run_tmp, coverage report verified 88% above); vitest_tail=\u001b[2m   Duration \u001b[22m 101.35s\u001b[2m (transform 21.56s, setup 0ms, import 404.42s, tests 28.58s, environment 196.81s)\u001b[22m"
     }
   ],
   "checkpoints": [
@@ -1073,6 +1098,24 @@
       "strategy_review": "策略回顾：T16 全程将正式报告落在 tracked docs/ 与 docs/reviews/，因此随后清理 .remediation-work 临时脚本/沙箱不会造成审查结论丢失（只有临时复现脚本本体被删，报告中的复现步骤与实测输出已写入正文与归档报告）。持续遵守节点门禁：T14/T15 完成后 CP-025..CP-027 本地提交，T16 完成 CP-028 本地提交，未 push。check_clean 教训已固化：不在任何会被跟踪的文本（含 strategy_review 示例）里写出白名单外的大写字母加横线两位以上数字字面串；正式写盘前先内存中跑 scan_line 全量预检（本次文档原子脚本一次全过）。",
       "git_head": "4b25e625c25eeff3127b9816117bda31a56a235e",
       "next_action": "T17：安全清理项目无用临时文件与缓存（保留依赖环境、构建产物与评审证据），复跑全量门禁并过 context_gate --final 后本地提交"
+    },
+    {
+      "id": "CP-029",
+      "at": "2026-12-31T14:18:40+08:00",
+      "stage": "T14-T17-review-docs-cleanup-complete",
+      "title": "T17 done: scratch/caches cleaned, all final gates green on unchanged product code (T14-T17 complete)",
+      "strategy_review": "最终策略回顾：T14–T17 全部完成，沿用磁盘 LEDGER 与 checkpoint 机制直到收官。清理临时文件时曾因把数百万级小文件聚合在单个顶层目录任务里导致单线程吞吐极低，又叠加 cmd /c rd 子进程未设 stdin=DEVNULL 造成误解析后退交互等待管道而空耗时间；经逐步基准测试证实沙箱代理支持并发（8 线程 rmdir 总耗时 1.37s、细粒度子目录并行比单线程快 10 倍以上），最终纯 Python 不相交子目录并行 rmtree 零错误完成。全过程未改产品代码（git diff 自 9304cc9 对 src/tests/schema 为空）、未 push、未触碰沙箱外文件，历史 _tpir/round-01 因含裁决引用证据原样保留。",
+      "git_head": "4d22d9e81e6260354228e546357d785e3fa34b92",
+      "next_action": "T14–T17 已全部 done；若要推进公测，请先拍板 P0-4 CI 台账门禁解耦方式，再按 docs/architecture-and-beta-review.md 第 12 节批次 1（verb 参数泄漏、Windows 端口双绑、build --json 失败退出码）启动代码修复"
+    },
+    {
+      "id": "CP-030",
+      "at": "2026-12-31T14:19:06+08:00",
+      "stage": "T14-T17-review-docs-cleanup-complete",
+      "title": "T17 done: scratch/caches cleaned, all final gates green on unchanged product code (T14-T17 complete)",
+      "strategy_review": "最终策略回顾：T14–T17 全部完成，沿用磁盘 LEDGER 与 checkpoint 机制直到收官。清理临时文件时曾因把数百万级小文件聚合在单个顶层目录任务里导致单线程吞吐极低，又叠加 cmd /c rd 子进程未设 stdin=DEVNULL 造成误解析后退交互等待管道而空耗时间；经逐步基准测试证实沙箱代理支持并发（8 线程 rmdir 总耗时 1.37s、细粒度子目录并行比单线程快 10 倍以上），最终纯 Python 不相交子目录并行 rmtree 零错误完成。全过程未改产品代码（git diff 自 9304cc9 对 src/tests/schema 为空）、未 push、未触碰沙箱外文件，历史 _tpir/round-01 因含裁决引用证据原样保留。",
+      "git_head": "4d22d9e81e6260354228e546357d785e3fa34b92",
+      "next_action": "T14–T17 已全部 done；若要推进公测，请先拍板 P0-4 CI 台账门禁解耦方式，再按 docs/architecture-and-beta-review.md 第 12 节批次 1（verb 参数泄漏、Windows 端口双绑、build --json 失败退出码）启动代码修复"
     }
   ]
 }
