@@ -272,3 +272,46 @@ describe('usePlaybackWindow', () => {
     expect(caf.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
+function FocusHarness({ map }: { map: SessionMap }): ReactNode {
+  const { pb, onKeyDown } = usePlaybackWindow(map);
+  return (
+    <div data-testid="region" tabIndex={0} onKeyDown={onKeyDown}>
+      <output data-testid="p">{pb.p}</output>
+      <output data-testid="playing">{String(pb.playing)}</output>
+      <button data-testid="btn">action</button>
+      <div contentEditable suppressContentEditableWarning data-testid="ce" />
+    </div>
+  );
+}
+
+describe('T22 keyboard focus and compaction jump', () => {
+  it('allows letter jumps on focused buttons while keeping Space/Arrows and editable fields', () => {
+    const m = makeMap([
+      { kind: 'user', chars: 5 }, // 0
+      { kind: 'edit', tool: 'Edit' }, // 1
+      { kind: 'mcp', server: 'ctx', err: true }, // 2
+      { kind: 'edit', tool: 'Edit', err: true, retryOf: 1 }, // 3 (retry)
+      { kind: 'compaction' }, // 4
+    ]);
+    const view = mount(<FocusHarness map={m} />);
+    const btn = view.q<HTMLButtonElement>('[data-testid="btn"]')!;
+    act(() => btn.focus());
+
+    view.key(btn, 'x');
+    expect(view.p()).toBe(2);
+    view.key(btn, 'r');
+    expect(view.p()).toBe(3);
+    view.key(btn, 'c');
+    expect(view.p()).toBe(4);
+
+    view.key(btn, ' ');
+    view.key(btn, 'ArrowRight');
+    expect(view.p()).toBe(4);
+    expect(view.playing()).toBe(false);
+
+    const ce = view.q<HTMLElement>('[data-testid="ce"]')!;
+    view.key(ce, 'x');
+    view.key(ce, 'c');
+    expect(view.p()).toBe(4);
+  });
+});

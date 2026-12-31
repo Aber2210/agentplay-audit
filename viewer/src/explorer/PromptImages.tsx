@@ -22,6 +22,7 @@ import {
 } from '@/core/promptImages';
 import { usePromptImages } from '@/data/hooks';
 import { useSessionMapSource } from '@/data/SourceContext';
+import { SessionExplorerError } from '@/data/errors';
 import { cn } from '@/lib/utils';
 
 const TILE =
@@ -39,17 +40,30 @@ interface Slot {
 
 const imagesLabel = (n: number) => `${n} ${n === 1 ? 'image' : 'images'}`;
 
-function Unavailable({ count }: { count: number }) {
+export function promptImagesUnavailableText(
+  count: number,
+  code: string | null
+): string {
+  if (code === 'gone') {
+    return `${imagesLabel(count)} attached. The transcript on this machine was deleted, so these image bytes are gone. Restore the transcript file to view them again.`;
+  }
+  if (code === 'not_found') {
+    return `${imagesLabel(count)} attached. Images stay on the machine that recorded the session. Open this session on the recording machine, or add a custom home folder to AGENTPLAY_CLAUDE_HOMES and restart.`;
+  }
+  if (code === null) {
+    return `${imagesLabel(count)} attached. Images stay on the machine that recorded the session.`;
+  }
+  return `${imagesLabel(count)} attached. Could not load images from the local agentplay server. Check that agentplay view is still running, then reopen this session.`;
+}
+
+function Unavailable({ count, code }: { count: number; code: string | null }) {
   return (
     <div
       role="note"
       className="flex items-start gap-2 rounded-lg border border-dashed border-ds-border-subtler p-3 ds-text-body-xs-medium text-ds-text-subtle"
     >
       <WarningCircle size={14} aria-hidden className="mt-px shrink-0" />
-      <span>
-        {imagesLabel(count)} attached. Images stay on the machine that recorded
-        the session.
-      </span>
+      <span>{promptImagesUnavailableText(count, code)}</span>
     </div>
   );
 }
@@ -90,7 +104,14 @@ export function PromptImages({
   }, [turns, query.data]);
 
   if (total === 0) return null;
-  if (!canServe || query.isError) return <Unavailable count={total} />;
+  if (!canServe) return <Unavailable count={total} code={null} />;
+  if (query.isError)
+    return (
+      <Unavailable
+        count={total}
+        code={query.error instanceof SessionExplorerError ? query.error.code : 'request_failed'}
+      />
+    );
   if (query.isPending) {
     return (
       <div

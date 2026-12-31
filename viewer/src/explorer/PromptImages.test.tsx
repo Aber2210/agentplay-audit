@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePromptImages } from '@/data/hooks';
 import { useSessionMapSource } from '@/data/SourceContext';
+import { SessionExplorerError } from '@/data/errors';
 import { PromptImages } from './PromptImages';
 
 vi.mock('@/data/hooks', () => ({ usePromptImages: vi.fn() }));
@@ -333,5 +334,31 @@ describe('PromptImages', () => {
     });
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
     view.unmount();
+  });
+});
+describe('T22 PromptImages missing-reason recovery copy', () => {
+  it('renders three distinct recovery messages for gone, not_found and server error', async () => {
+    const texts: string[] = [];
+    for (const code of ['gone', 'not_found', 'internal_error']) {
+      vi.mocked(usePromptImages).mockReturnValue(
+        queryResult({
+          isError: true,
+          data: undefined,
+          error: new SessionExplorerError(`failed: ${code}`, code),
+        }) as never
+      );
+      const view = await mount(
+        <PromptImages sessionId="s1" turns={[{ turn: 1, count: 2 }]} />
+      );
+      expect(view.host.textContent?.startsWith('2 images attached.')).toBe(true);
+      texts.push(view.host.textContent ?? '');
+      view.unmount();
+    }
+    expect(texts[0]).toContain('transcript on this machine was deleted');
+    expect(texts[0]).toContain('Restore the transcript file');
+    expect(texts[1]).toContain('Images stay on the machine that recorded the session.');
+    expect(texts[1]).toContain('AGENTPLAY_CLAUDE_HOMES');
+    expect(texts[2]).toContain('agentplay view is still running');
+    expect(new Set(texts).size).toBe(3);
   });
 });

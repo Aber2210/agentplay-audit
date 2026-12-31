@@ -116,7 +116,7 @@ function makeLargeMap(events = EVENTS, files = FILES, subagents = SUBAGENTS): Se
       path: `src/pkg${i % 20}/file${i}.ts`,
       reads: i % 5,
       edits: (i % 4) + 1,
-      op: 'edit',
+      op: 'modify',
     })),
     agents: [
       { id: 'main', parent: null, kind: 'main', cost: 30, calls: events - subagents },
@@ -183,8 +183,44 @@ describe('large-session performance baseline', () => {
     expect(coverage).toBeDefined();
     expect(signals).toBeDefined();
     expect(taskNoun(tasks).many).toBeTruthy();
+    expect(map.files.every((f) => f.op === 'modify')).toBe(true);
     // Very generous cap: catches order-of-magnitude regressions without
     // failing on slow shared CI runners (laptop baseline is well under 500 ms).
+    expect(totalMs).toBeLessThan(2000);
+  });
+
+  it('models, scopes and lays out a 20,000-event session at the producer cap within budget', () => {
+    const map = makeLargeMap(20_000, 1_333, 12);
+    // Zod parse timed separately from model/scope derivation (subagent measured ~0.6s).
+    const plainJson = JSON.parse(JSON.stringify(map)) as unknown;
+    const tParse = performance.now();
+    const parsed = sessionMapSchema.parse(plainJson);
+    const parseMs = performance.now() - tParse;
+    console.info(`[perf] 20k zod parse=${parseMs.toFixed(1)}ms`);
+    expect(parsed.events).toHaveLength(20_000);
+    expect(parseMs).toBeLessThan(3000);
+    expect(map.files.every((f) => f.op === 'modify')).toBe(true);
+    let t = performance.now();
+    const tree = buildTree(map);
+    const nodes = layoutTree(tree, MAP_RADIUS);
+    const refs = eventNodeRefs(map, tree);
+    const extrasMs = (() => {
+      const t0 = performance.now();
+      cumulativeCost(map.events);
+      reviewMetrics(map);
+      fileCoverage(map);
+      sessionSignals(map);
+      return performance.now() - t0;
+    })();
+    const tasks = sessionTasks(map).tasks;
+    const scope = deriveScopeDoc(map, { task: null, model: null });
+    deriveLensDoc(scope, 'sa-1');
+    const totalMs = performance.now() - t;
+
+    expect(nodes.length).toBeGreaterThan(100);
+    expect(refs.length).toBe(map.events.length);
+    expect(tasks.length).toBeGreaterThan(50);
+    expect(extrasMs).toBeGreaterThanOrEqual(0);
     expect(totalMs).toBeLessThan(2000);
   });
 });

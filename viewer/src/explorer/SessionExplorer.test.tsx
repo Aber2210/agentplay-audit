@@ -11,12 +11,17 @@ import {
   type SessionMap,
 } from '@/core/schema';
 import { SessionExplorerError } from '@/data/errors';
-import { useSessionExplorerMap, useSessionExplorerSessions } from '@/data/hooks';
+import {
+  useSessionExplorerMap,
+  useSessionExplorerSessions,
+  useSessionExplorerStatus,
+} from '@/data/hooks';
 import { SessionExplorer } from './SessionExplorer';
 
 vi.mock('@/data/hooks', () => ({
   useSessionExplorerSessions: vi.fn(),
   useSessionExplorerMap: vi.fn(),
+  useSessionExplorerStatus: vi.fn(),
 }));
 vi.mock('./PromptImages', () => ({
   PromptImages: () => <div data-testid="prompt-images" />,
@@ -174,6 +179,8 @@ let client: QueryClient;
 beforeEach(() => {
   vi.mocked(useSessionExplorerSessions).mockReset();
   vi.mocked(useSessionExplorerMap).mockReset();
+  vi.mocked(useSessionExplorerStatus).mockReset();
+  vi.mocked(useSessionExplorerStatus).mockReturnValue({ data: undefined } as never);
   listReturn = listState();
   mapReturn = mapState();
   vi.mocked(useSessionExplorerSessions).mockImplementation(
@@ -428,6 +435,49 @@ describe('SessionExplorer', () => {
     expect(view.host.textContent).toContain('Nothing recorded in this session');
     expect(view.host.querySelector('section[aria-label="Timeline"]')).toBeNull();
     view.unmount();
+  });
+
+  it('keeps a deep-linked session outside the first page instead of opening sessions[0]', async () => {
+    const deepId = 'local:claude-code:s75-outside-page';
+    window.history.replaceState(null, '', `/?session=${encodeURIComponent(deepId)}`);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mapReturn = mapState({
+      isError: true,
+      data: undefined,
+      error: new SessionExplorerError('missing', 'not_found'),
+    });
+    const view = await mountExplorer();
+    expect(vi.mocked(useSessionExplorerMap).mock.lastCall?.[0]).toBe(deepId);
+    expect(view.host.textContent).toContain('Map not available');
+    expect(errorSpy.mock.calls.some((c) => c[0] === 'session explorer: map failed')).toBe(false);
+    view.unmount();
+
+    errorSpy.mockClear();
+    mapReturn = mapState({ data: { ...map, session: { ...map.session, id: deepId } } });
+    const ok = await mountExplorer();
+    expect(vi.mocked(useSessionExplorerMap).mock.lastCall?.[0]).toBe(deepId);
+    expect(ok.host.querySelector('svg[role="img"]')).not.toBeNull();
+    expect(errorSpy.mock.calls.some((c) => c[0] === 'session explorer: map failed')).toBe(false);
+    ok.unmount();
+  });
+
+  it('shows live scan progress and scan failure copy in the empty state', async () => {
+    listReturn = listState({ data: { pages: [{ sessions: [], hasMore: false, nextCursor: null }] } });
+    vi.mocked(useSessionExplorerStatus).mockReturnValue({
+      data: { build: { running: true, found: 12, built: 5, failed: 1, error: null } },
+    } as never);
+    const running = await mountExplorer();
+    expect(running.host.textContent).toContain('Scanning for session maps…');
+    expect(running.host.textContent).toContain('found 12, built 5, failed 1');
+    running.unmount();
+
+    vi.mocked(useSessionExplorerStatus).mockReturnValue({
+      data: { build: { running: false, found: 12, built: 5, failed: 1, error: 'RuntimeError' } },
+    } as never);
+    const failed = await mountExplorer();
+    expect(failed.host.textContent).toContain('Background scan failed (RuntimeError)');
+    expect(failed.host.textContent).not.toContain('Scanning for session maps…');
+    failed.unmount();
   });
 
   it('consumes ?at= deep links and clears the param after seeking', async () => {

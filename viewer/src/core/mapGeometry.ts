@@ -13,6 +13,8 @@
  * the padding, and those are shortened to fit it.
  */
 
+import type { TreeNode } from './sessionMapModel';
+
 export const MAP_RADIUS = 250;
 /** Horizontal room for the leaf labels on the left / right: enough for a
  * full LABEL_MAX_CHARS label at the largest leaf font (14px) starting just
@@ -89,3 +91,28 @@ export const mapViewBox = (padY: number, R = MAP_RADIUS): string =>
 /** `s` cut to at most `n` characters, the last one an ellipsis. */
 export const truncateLabel = (s: string, n: number): string =>
   s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s;
+
+/** Cubic/line path for one tree edge; depends only on layout coordinates. */
+export function edgePath(n: TreeNode, root: TreeNode): string {
+  const p = n.parent;
+  if (!p) return '';
+  if (p === root) return `M0 0 L${n.x} ${n.y}`;
+  const rm = (p.r + n.r) / 2;
+  const c1x = Math.cos(p.a) * rm;
+  const c1y = Math.sin(p.a) * rm;
+  const c2x = Math.cos(n.a) * rm;
+  const c2y = Math.sin(n.a) * rm;
+  return `M${p.x} ${p.y} C${c1x} ${c1y} ${c2x} ${c2y} ${n.x} ${n.y}`;
+}
+
+/** All parent-edge `d` strings keyed by child node id (layout-only memo target). */
+export function edgePathMap(
+  nodes: readonly TreeNode[],
+  root: TreeNode
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const n of nodes) {
+    if (n.parent) out.set(n.id, edgePath(n, root));
+  }
+  return out;
+}

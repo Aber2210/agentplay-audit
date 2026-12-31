@@ -27,6 +27,7 @@ import {
   nodeColor,
 } from '@/core/eventColors';
 import {
+  edgePathMap,
   labelChars,
   mapPadY,
   mapViewBox,
@@ -110,18 +111,6 @@ interface Props {
   selected?: ReadonlySet<Category>;
 }
 
-
-function edgePath(n: TreeNode, root: TreeNode): string {
-  const p = n.parent;
-  if (!p) return '';
-  if (p === root) return `M0 0 L${n.x} ${n.y}`;
-  const rm = (p.r + n.r) / 2;
-  const c1x = Math.cos(p.a) * rm;
-  const c1y = Math.sin(p.a) * rm;
-  const c2x = Math.cos(n.a) * rm;
-  const c2y = Math.sin(n.a) * rm;
-  return `M${p.x} ${p.y} C${c1x} ${c1y} ${c2x} ${c2y} ${n.x} ${n.y}`;
-}
 
 const isBig = (n: TreeNode) => n.type === 'repo' || n.type === 'group';
 /** Nodes whose label runs along their spoke whenever it is shown. */
@@ -222,6 +211,9 @@ export function SessionMapSvg({
       ),
     [nodes]
   );
+  // Edge geometry depends only on layout, not playhead: compute `d` strings once
+  // per layout instead of twice per node on every playback tick.
+  const edgeD = useMemo(() => edgePathMap(nodes, tree.root), [nodes, tree.root]);
   const fade = (id: string) => (focus && !focus.has(id) ? FOCUS_DIM : 1);
   // A narrowing chip selection also scopes what counts as "recently
   // touched": otherwise unselected activity (e.g. MCP calls while only
@@ -400,7 +392,7 @@ export function SessionMapSvg({
               return (
                 <path
                   key={`e-${n.id}`}
-                  d={edgePath(n, tree.root)}
+                  d={edgeD.get(n.id) ?? ''}
                   fill="none"
                   strokeWidth={2.2}
                   strokeLinecap="round"
@@ -412,7 +404,7 @@ export function SessionMapSvg({
             return (
               <path
                 key={`e-${n.id}`}
-                d={edgePath(n, tree.root)}
+                d={edgeD.get(n.id) ?? ''}
                 fill="none"
                 strokeWidth={n.parent === tree.root ? 1.4 : 1}
                 stroke={

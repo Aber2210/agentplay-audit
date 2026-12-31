@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -21,12 +21,26 @@ export const sessionExplorerStatusKey = (sourceId: string) =>
  * as "not available" in the caller. */
 export function useSessionExplorerStatus() {
   const source = useSessionMapSource();
-  return useQuery({
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: sessionExplorerStatusKey(source.id),
     queryFn: ({ signal }) => source.status({ signal }),
     staleTime: 3 * 60 * 1000,
     retry: false,
+    // While `agentplay view` is scanning in the background, poll build progress.
+    refetchInterval: (q) => (q.state.data?.build?.running ? 1500 : false),
   });
+  const running = query.data?.build?.running ?? false;
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      // Scan just finished: refresh session lists and map batches without F5.
+      void queryClient.invalidateQueries({ queryKey: ['sessionExplorerSessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['sessionExplorerMapBatch'] });
+    }
+    wasRunning.current = running;
+  }, [running, queryClient]);
+  return query;
 }
 
 const SESSION_EXPLORER_PAGE_SIZE = 50;
@@ -169,8 +183,11 @@ export function useSessionExplorerMap(
     retry: false,
   });
 
-  // Prefetch the neighbours without blocking the selected map.
+  // Prefetch the neighbours without blocking the selected map; skip for large
+  // maps (>10k events, each ~0.6s of main-thread zod parse) and wait until the
+  // selected map itself has parsed so neighbour parses never compete with it.
   useEffect(() => {
+    if (!doc.data || doc.data.events.length > 10_000) return;
     for (const m of batch.data?.maps ?? []) {
       if (m.sessionId === sessionId || !isMapFound(m)) continue;
       void queryClient.prefetchQuery({
@@ -180,7 +197,7 @@ export function useSessionExplorerMap(
         gcTime: 10 * 60 * 1000,
       });
     }
-  }, [batch.data, sessionId, queryClient, loadDoc, source.id]);
+  }, [batch.data, sessionId, queryClient, loadDoc, source.id, doc.data]);
 
   // Third response shape beyond explicit `not_found` and valid meta: batch succeeded
   // (not a placeholder from another session) but omitted `sessionId` entirely. Without

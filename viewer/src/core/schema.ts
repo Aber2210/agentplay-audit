@@ -27,6 +27,18 @@ export const sessionExplorerStatusSchema = z
     available: z.boolean().catch(false).default(false),
     mapCount: z.number().catch(0).default(0),
     latestSessionDate: z.string().nullable().catch(null).default(null),
+    // Additive progress info from `agentplay view`'s background scanner; absent otherwise.
+    build: z
+      .object({
+        running: z.boolean().catch(false),
+        found: z.number().catch(0),
+        built: z.number().catch(0),
+        failed: z.number().catch(0),
+        error: z.string().nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
   })
   .passthrough();
 export type SessionExplorerStatus = z.infer<typeof sessionExplorerStatusSchema>;
@@ -217,12 +229,12 @@ const fileOpSchema = z.preprocess(
 // and normalize to the same output the field already produced for `undefined`
 // (zod `.default()` alone only fires on `undefined`). Keep `optStr`/`optNum`/
 // `optInt` nullish so existing `x ?? default` readers behave identically.
-const optNum = z.number().nullish();
-const optInt = z.number().int().nullish();
+const optNum = z.number().finite().nullish();
+const optInt = z.number().int().finite().nullish();
 const optStr = z.string().nullish();
-const nonNegInt = z.number().int().nonnegative();
+const nonNegInt = z.number().int().finite().nonnegative();
 const numDefault = (d: number) =>
-  z.preprocess((v) => (v == null ? undefined : v), z.number().default(d));
+  z.preprocess((v) => (v == null ? undefined : v), z.number().finite().default(d));
 const strDefault = (d: string) =>
   z.preprocess((v) => (v == null ? undefined : v), z.string().default(d));
 const boolDefault = (d: boolean) =>
@@ -267,7 +279,7 @@ const targetSchema = z
 export const sessionMapEventSchema = z
   .object({
     seq: nonNegInt.nullish(),
-    t: z.number().nonnegative().default(0),
+    t: z.number().finite().nonnegative().default(0),
     kind: z.string(),
     agent: strDefault('main'),
     err: boolDefault(false),
@@ -346,7 +358,7 @@ export const sessionMapEventSchema = z
  * inclusive event sequence numbers. */
 export const sessionMapTaskSchema = z
   .object({
-    n: z.number().int(),
+    n: z.number().int().finite(),
     id: optStr,
     name: optStr,
     source: optStr,
@@ -435,7 +447,7 @@ export const sessionMapSchema = z
       .array(
         z
           .object({
-            id: z.number().int(),
+            id: z.number().int().finite(),
             repo: z.string(),
             path: z.string(),
             reads: numDefault(0),
@@ -456,9 +468,9 @@ export const sessionMapSchema = z
           .object({
             provider: z.string(),
             repo: optStr,
-            number: z.number(),
+            number: z.number().finite(),
             url: z.string(),
-            seq: z.number().int(),
+            seq: z.number().int().finite(),
             state: optStr,
           })
           .passthrough()

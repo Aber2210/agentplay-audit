@@ -1,5 +1,21 @@
 import { Skeleton } from '@/components/ui/skeleton';
 import { useHookDetail } from '@/data/hooks';
+import { SessionExplorerError } from '@/data/errors';
+
+/** Recovery copy for unavailable hook details. The server intentionally
+ * unifies non-local / unconfigured / unknown refs into `not_found` (anti-
+ * enumeration); `gone` (410, transcript deleted) and transport/server
+ * failures each get their own recovery action. */
+export function hookDetailFallbackText(error: unknown, isError: boolean): string {
+  const code = error instanceof SessionExplorerError ? error.code : '';
+  if (isError && code === 'gone') {
+    return 'The session transcript was deleted from this machine, so hook details are no longer on disk. Restore the transcript file (or re-run the session) to read them again.';
+  }
+  if (isError && code !== 'not_found') {
+    return 'Could not load hook details from the local agentplay server. Check that agentplay view is still running, then reopen this event.';
+  }
+  return 'Details stay on the machine that recorded the session. Open this session on that machine; if the transcript is in a custom folder on this machine, add it to AGENTPLAY_CLAUDE_HOMES and restart.';
+}
 
 /** What a failed hook said and ran. A map never carries this text, so it is
  * read from the transcript on demand and only on the recording machine. */
@@ -22,7 +38,7 @@ export function HookDetail({
   if (!message && !command)
     return (
       <p className="mt-2 ds-text-body-xs-medium text-ds-text-subtler">
-        Details stay on the machine that recorded the session.
+        {hookDetailFallbackText(query.error, query.isError)}
       </p>
     );
   return (

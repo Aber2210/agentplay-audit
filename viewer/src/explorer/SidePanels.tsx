@@ -11,6 +11,7 @@ import {
   ERROR_SOURCES,
   ERROR_SOURCE_LABEL,
   agentLabel,
+  blindEditIndices,
   catBucket,
   catLabel,
   clockAt,
@@ -25,12 +26,14 @@ import {
   fmtTok,
   fmtUsd,
   isOutputEvent,
+  srcSeqOf,
   type ErrorSource,
   type ReviewMetrics,
 } from '@/core/sessionMapModel';
 import { hasRecordedCost, hasRecordedTokens } from '@/core/telemetry';
 import {
   detailRows,
+  momentUrl,
   signalsAt,
   type SessionSignals,
 } from '@/core/sessionSignals';
@@ -120,6 +123,10 @@ interface Props {
   review: ReviewMetrics;
   signals: SessionSignals;
   onSeek: (index: number) => void;
+  /** Jump to a whole-session `seq` after clearing task/model/agent scope. */
+  onJumpToSeq?: (seq: number) => void;
+  /** Jump to the next compaction event. */
+  onJumpCompaction?: () => void;
   onJumpSource: (source: ErrorSource) => void;
   /** Task windows of the session, and the selected one. Their
    * offsets are from `sessionStart` (the full session), not from the scoped
@@ -164,6 +171,7 @@ function SidePanelsImpl({
   ordinals,
   cumCost,
   onSeek,
+  onJumpToSeq,
   fullMap,
   tasks = [],
   sessionStart,
@@ -247,11 +255,13 @@ function SidePanelsImpl({
           {tab === 'event' ? (
             <EventCard
               map={map}
+              fullMap={fullMap}
               p={p}
               ordinals={ordinals}
               cumCost={cumCost}
               sessionId={(fullMap ?? map).session.id}
               onSeek={onSeek}
+              onJumpToSeq={onJumpToSeq}
             />
           ) : (
             <FeedCard
@@ -279,6 +289,8 @@ function InsightsPanelImpl({
   review,
   signals,
   onJumpSource,
+  onSeek,
+  onJumpCompaction,
   models = [],
   model = null,
   onSelectModel,
@@ -291,12 +303,17 @@ function InsightsPanelImpl({
   | 'review'
   | 'signals'
   | 'onJumpSource'
+  | 'onJumpCompaction'
   | 'models'
   | 'model'
   | 'onSelectModel'
   | 'inScope'
->) {
+> & { onSeek?: (index: number) => void }) {
   const at = useMemo(() => signalsAt(map.events, p), [map.events, p]);
+  const nextBlindIndex = useMemo(() => {
+    const list = blindEditIndices(map);
+    return list.find((i) => i > p) ?? list[0];
+  }, [map, p]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <CountersCard map={map} p={p} ctxNow={at.ctxNow} />
@@ -304,7 +321,14 @@ function InsightsPanelImpl({
       <CategoriesCard map={map} />
       <AgentsCard map={map} ordinals={ordinals} />
       <ModelsCard models={models} model={model} onSelect={onSelectModel} />
-      <ReviewCard review={review} signals={signals} inScope={inScope} />
+      <ReviewCard
+        review={review}
+        signals={signals}
+        inScope={inScope}
+        nextBlindIndex={nextBlindIndex}
+        onSeek={onSeek}
+        onJumpCompaction={onJumpCompaction}
+      />
     </div>
   );
 }
@@ -939,21 +963,33 @@ function SignalsCard({
 
 function EventCard({
   map,
+  fullMap,
   p,
   ordinals,
   cumCost,
   sessionId,
   onSeek,
+  onJumpToSeq,
 }: {
   map: SessionMap;
+  fullMap?: SessionMap;
   p: number;
   ordinals: Map<string, number>;
   cumCost: Float64Array;
   sessionId: string;
   onSeek: (index: number) => void;
+  onJumpToSeq?: (seq: number) => void;
 }) {
   const e = map.events[p];
   if (!e) return null;
+  // `deriveScopeDoc` drops `retryOf` when the first failure fell outside the
+  // task/model scope; recover its whole-session seq from the full map so the
+  // reader can clear scope and still land on that failure.
+  const outOfScopeRetrySeq = (() => {
+    if (e.retryOf != null || !fullMap || fullMap === map || !onJumpToSeq) return null;
+    const orig = fullMap.events.find((x) => srcSeqOf(x) === srcSeqOf(e));
+    return orig?.retryOf != null ? orig.retryOf : null;
+  })();
   const K = kindStyle(e);
   const D = describeEvent(map, e, ordinals);
   const failedCall = e.err && e.kind !== 'error';
@@ -997,6 +1033,31 @@ function EventCard({
           rows={detailRows(map, p, cumCost, ordinals, false)}
           onSeek={onSeek}
         />
+        {outOfScopeRetrySeq != null && onJumpToSeq ? (
+          <button
+            type="button"
+            className="mt-1 self-start cursor-pointer ds-text-body-xs-medium text-ds-text-subtle underline-offset-2 hover:underline"
+            title="Clear task/model/agent scope and jump to the first failure"
+            onClick={() => onJumpToSeq(outOfScopeRetrySeq)}
+          >
+            {`Jump to first failure #${outOfScopeRetrySeq} (clear scope)`}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="mt-1 self-start ds-text-body-xs-medium text-ds-text-subtle underline-offset-2 hover:underline"
+          title="Copy a URL that opens this session at this moment"
+          onClick={() => {
+            const seq = srcSeqOf(e);
+            const link = momentUrl(
+              window.location.href,
+              typeof seq === 'number' ? seq : p
+            );
+            void navigator.clipboard?.writeText(link);
+          }}
+        >
+          Copy link to this moment
+        </button>
         {e.source === 'hook' && e.srcUuid ? (
           <HookDetail sessionId={sessionId} uuid={e.srcUuid} />
         ) : null}
@@ -1242,10 +1303,16 @@ function ReviewCard({
   review,
   signals,
   inScope = false,
+  nextBlindIndex,
+  onSeek,
+  onJumpCompaction,
 }: {
   review: ReviewMetrics;
   signals: SessionSignals;
   inScope?: boolean;
+  nextBlindIndex?: number;
+  onSeek?: (index: number) => void;
+  onJumpCompaction?: () => void;
 }) {
   const bySource =
     ERROR_SOURCES.filter((s) => signals.bySource[s])
@@ -1257,7 +1324,7 @@ function ReviewCard({
       : 'n/a';
   const rows: {
     label: string;
-    value: string;
+    value: ReactNode;
     tone?: 'bad' | 'warn';
     sub?: string;
   }[] = [
@@ -1280,11 +1347,35 @@ function ReviewCard({
     { label: 'LLM latency p50 / p95', value: latency },
     {
       label: 'Compactions · peak context',
-      value: `${signals.compactions} · ${fmtTok(signals.maxContext)}`,
+      value:
+        signals.compactions > 0 && onJumpCompaction ? (
+          <button
+            type="button"
+            onClick={onJumpCompaction}
+            title="Jump to the next compaction (C)"
+            className="cursor-pointer underline-offset-2 hover:underline"
+          >
+            {`${signals.compactions} · ${fmtTok(signals.maxContext)}`}
+          </button>
+        ) : (
+          `${signals.compactions} · ${fmtTok(signals.maxContext)}`
+        ),
     },
     {
       label: 'Edits to files never read first',
-      value: String(review.blindEdits),
+      value:
+        review.blindEdits > 0 && nextBlindIndex != null && onSeek ? (
+          <button
+            type="button"
+            onClick={() => onSeek(nextBlindIndex)}
+            title="Seek to the next edit of a file never read first"
+            className="cursor-pointer underline-offset-2 hover:underline"
+          >
+            {String(review.blindEdits)}
+          </button>
+        ) : (
+          String(review.blindEdits)
+        ),
       tone: review.blindEdits ? 'warn' : undefined,
     },
     {

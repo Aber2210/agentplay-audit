@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_MAP_SCHEMA_V1, sessionMapSchema, type SessionMap } from '@/core/schema';
 import { MAP_RADIUS } from '@/core/mapGeometry';
+import * as mapGeometryModule from '@/core/mapGeometry';
 import {
   buildTree,
   eventNodeRefs,
@@ -338,5 +339,46 @@ describe('SessionMapSvg', () => {
     });
     expect(playingView.q('svg')).not.toBeNull();
     playingView.unmount();
+  });
+});
+describe('T22 edge geometry memoization', () => {
+  it('does not recompute edge geometry across playhead ticks', () => {
+    const spy = vi.spyOn(mapGeometryModule, 'edgePathMap');
+    try {
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      const target = host;
+      const renderAt = (p: number) => {
+        act(() => {
+          root!.render(
+            <SessionMapSvg
+              map={map}
+              tree={tree}
+              nodes={nodes}
+              refs={refs}
+              p={p}
+              onSeek={() => undefined}
+              playing={false}
+            />
+          );
+        });
+      };
+      renderAt(1);
+      const before = Array.from(target.querySelectorAll('path'))
+        .map((el) => el.getAttribute('d'))
+        .join('|');
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      renderAt(2);
+      renderAt(4);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const after = Array.from(target.querySelectorAll('path'))
+        .map((el) => el.getAttribute('d'))
+        .join('|');
+      expect(after).toBe(before);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -545,6 +545,90 @@ describe('App', () => {
     expect(view.text()).not.toContain('Demo sessions. Run');
   });
 
+  it('marks opened files with ?src=files and clears it on Back', async () => {
+    const view = renderApp();
+    await waitFor(() => Boolean(view.explorer()), 'explorer');
+
+    const file = new File(['{}'], 'session.json');
+    h.addFiles.mockImplementationOnce(async () => {
+      h.filesState.id = 'files:1';
+      h.filesState.size = 1;
+      return { added: ['sess-file-1'], failed: [] };
+    });
+    view.setFilesAndChange([file]);
+    await waitFor(
+      () =>
+        window.location.search.includes('src=files') &&
+        window.location.search.includes('session=sess-file-1') &&
+        view.explorer()?.getAttribute('data-source') === 'files:1',
+      'src=files synced after opening file'
+    );
+    expect(view.q('[aria-label="Reloaded file session notice"]')).toBeNull();
+
+    view.click(view.button('Back to demo sessions')!);
+    await waitFor(
+      () =>
+        view.explorer()?.getAttribute('data-source') === 'demo' &&
+        !window.location.search.includes('src=files'),
+      'src=files cleared on Back'
+    );
+    expect(view.q('[aria-label="Reloaded file session notice"]')).toBeNull();
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+  });
+
+  it('shows the reload prompt for a fresh ?src=files URL and reopens the file from it', async () => {
+    window.history.replaceState(null, '', '/?src=files&session=sess-file-1');
+    const reloaded = renderApp();
+    await waitFor(
+      () => Boolean(reloaded.q('[aria-label="Reloaded file session notice"]')),
+      'reload prompt shown'
+    );
+    expect(reloaded.text()).toContain('Opened files live only in this browser tab');
+    expect(window.location.search).toContain('session=sess-file-1');
+
+    const clickSpy = vi
+      .spyOn(HTMLInputElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    reloaded.click(reloaded.button('Choose map file')!);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
+
+    const file = new File(['{}'], 'session.json');
+    h.addFiles.mockImplementationOnce(async () => {
+      h.filesState.id = 'files:1';
+      h.filesState.size = 1;
+      return { added: ['sess-file-1'], failed: [] };
+    });
+    reloaded.setFilesAndChange([file]);
+    await waitFor(
+      () =>
+        !reloaded.q('[aria-label="Reloaded file session notice"]') &&
+        reloaded.explorer()?.getAttribute('data-source') === 'files:1',
+      'file reopened from reload prompt'
+    );
+    expect(window.location.search).toContain('session=sess-file-1');
+    expect(window.location.search).toContain('src=files');
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+  });
+
+  it('dismisses the file reload prompt and clears src=files from the URL', async () => {
+    window.history.replaceState(null, '', '/?src=files&session=sess-gone');
+    const view = renderApp();
+    await waitFor(
+      () => Boolean(view.q('[aria-label="Reloaded file session notice"]')),
+      'reload prompt shown'
+    );
+    view.click(view.q('[aria-label="Dismiss file reload notice"]')!);
+    await waitFor(
+      () =>
+        !view.q('[aria-label="Reloaded file session notice"]') &&
+        !window.location.search.includes('src=files'),
+      'reload prompt dismissed'
+    );
+    expect(window.location.search).toContain('session=sess-gone');
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+  });
+
   it('ignores a probe that settles after unmount', async () => {
     let resolveProbe!: (value: boolean) => void;
     h.probeServer.mockReturnValueOnce(

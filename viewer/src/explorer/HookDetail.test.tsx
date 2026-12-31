@@ -2,6 +2,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useHookDetail } from '@/data/hooks';
+import { SessionExplorerError } from '@/data/errors';
 import { HookDetail } from './HookDetail';
 
 vi.mock('@/data/hooks', () => ({ useHookDetail: vi.fn() }));
@@ -108,5 +109,53 @@ describe('HookDetail', () => {
     expect(commandOnly.host.querySelector('code')?.textContent).toBe('ls');
     expect(commandOnly.host.textContent).not.toContain('message');
     commandOnly.unmount();
+  });
+});
+describe('T22 HookDetail missing-reason recovery copy', () => {
+  const show = (over: Record<string, unknown>) => {
+    vi.mocked(useHookDetail).mockReturnValue({
+      isPending: false,
+      fetchStatus: 'idle',
+      isError: false,
+      data: undefined,
+      ...over,
+    } as never);
+    return mount(<HookDetail sessionId="s1" uuid="u1" />);
+  };
+
+  it('distinguishes deleted transcript, unshared/not-found and server failure with distinct actions', () => {
+    const gone = show({
+      isError: true,
+      error: new SessionExplorerError('gone failed: 410', 'gone'),
+    });
+    const goneText = gone.host.textContent ?? '';
+    gone.unmount();
+
+    const nf = show({
+      isError: true,
+      error: new SessionExplorerError('not found', 'not_found'),
+    });
+    const nfText = nf.host.textContent ?? '';
+    nf.unmount();
+
+    const err = show({
+      isError: true,
+      error: new SessionExplorerError('boom', 'internal_error'),
+    });
+    const errText = err.host.textContent ?? '';
+    err.unmount();
+
+    expect(goneText).toContain('transcript was deleted from this machine');
+    expect(goneText).toContain('Restore the transcript file');
+    expect(goneText).not.toContain('AGENTPLAY_CLAUDE_HOMES');
+
+    expect(nfText).toContain('Details stay on the machine that recorded the session.');
+    expect(nfText).toContain('AGENTPLAY_CLAUDE_HOMES');
+    expect(nfText).not.toContain('transcript was deleted');
+
+    expect(errText).toContain('agentplay view is still running');
+    expect(errText).not.toContain('transcript was deleted');
+    expect(errText).not.toContain('AGENTPLAY_CLAUDE_HOMES');
+    expect(new Set([goneText, nfText, errText]).size).toBe(3);
   });
 });

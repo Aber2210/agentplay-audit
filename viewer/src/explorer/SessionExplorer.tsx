@@ -36,6 +36,7 @@ import { useDebounce } from '@/hooks/useDebounce';
 import {
   useSessionExplorerMap,
   useSessionExplorerSessions,
+  useSessionExplorerStatus,
 } from '@/data/hooks';
 import { WINDOW_OPTIONS, type WindowKey } from '@/core/windowOptions';
 import { ExplorerToolbar } from './ExplorerToolbar';
@@ -128,6 +129,22 @@ function useWindowRange(windowKey: WindowKey) {
 
 /** The sessions in the window (search-filtered), the effective selection,
  * and its map. */
+/** URL `?session=` is honoured even when outside the loaded page (the map hook
+ * resolves it via the batch API); only fall back to the first row when unset. */
+export function resolveExplorerSelectedId(
+  selected: string | null,
+  firstSessionId: string | undefined,
+  hiddenIds?: ReadonlySet<string>
+): string | null {
+  // A loaded row that is known to be a subagent/helper (hidden from the main
+  // list) still falls back to the first visible session (T2C-13). An id that is
+  // NOT in the loaded page (e.g. session #75) is never swapped for sessions[0]:
+  // `useSessionExplorerMap` resolves it exactly through the batch API and shows
+  // Not found when no such map exists (P1-7).
+  if (selected && hiddenIds?.has(selected)) return firstSessionId ?? null;
+  return selected ?? firstSessionId ?? null;
+}
+
 function useExplorerSessions(windowKey: WindowKey) {
   const [search, setSearch] = useQueryState(
     'sq',
@@ -137,17 +154,29 @@ function useExplorerSessions(windowKey: WindowKey) {
   const debouncedSearch = useDebounce(search.trim(), 300);
   const range = useWindowRange(windowKey);
   const list = useSessionExplorerSessions(debouncedSearch, range);
-  const sessions = useMemo<SessionExplorerSession[]>(
-    () =>
-      dedupeSessions(list.data?.pages.flatMap((pg) => pg.sessions) ?? []).filter(
-        (s) => s.calls > 0 && isMainSession(s)
-      ),
+  const rawSessions = useMemo(
+    () => dedupeSessions(list.data?.pages.flatMap((pg) => pg.sessions) ?? []),
     [list.data]
   );
+  const sessions = useMemo<SessionExplorerSession[]>(
+    () => rawSessions.filter((s) => s.calls > 0 && isMainSession(s)),
+    [rawSessions]
+  );
+  const hiddenIds = useMemo(
+    () =>
+      new Set(
+        rawSessions
+          .filter((s) => !(s.calls > 0 && isMainSession(s)))
+          .map((s) => s.sessionId)
+      ),
+    [rawSessions]
+  );
   const listIds = useMemo(() => sessions.map((s) => s.sessionId), [sessions]);
-  const selectedId = sessions.some((s) => s.sessionId === selected)
-    ? selected
-    : (sessions[0]?.sessionId ?? null);
+  const selectedId = resolveExplorerSelectedId(
+    selected,
+    sessions[0]?.sessionId,
+    hiddenIds
+  );
   const selectedRow = sessions.find((s) => s.sessionId === selectedId) ?? null;
   const mapQuery = useSessionExplorerMap(selectedId, listIds);
   return {
@@ -216,6 +245,7 @@ export function SessionExplorer({
   emptyAction,
 }: Props) {
   const data = useExplorerSessions(windowKey);
+  const status = useSessionExplorerStatus();
   const { list, sessions, selectedId } = data;
   const [, setScopeParams] = useQueryStates(SCOPE_PARAMS);
   // One sidebar: the list until a session is picked (or one is linked), then
@@ -264,13 +294,21 @@ export function SessionExplorer({
     // The window select lives in the sidebar, which this state replaces, so
     // it is rendered here too -- otherwise "try a longer window" would have
     // no control to act on.
+    const build = status.data?.build ?? null;
+    const scanning = build?.running === true;
+    const description =
+      build?.error && !scanning
+        ? `Background scan failed (${build.error}). Check the terminal running agentplay view for details; maps already built still appear here.`
+        : scanning
+          ? `Scanning session sources in the background… found ${build.found}, built ${build.built}, failed ${build.failed}. This list refreshes automatically when the scan finishes.`
+          : 'Session maps appear here once a coding-agent session has been indexed. Try a longer window if you expected one.';
     return (
       <div className="flex flex-col gap-3">
         {windowSelect ? <div className="w-48">{windowSelect}</div> : null}
         <EmptyState
           icon={<MapTrifold size={24} weight="duotone" />}
-          title="No session maps yet"
-          description="Session maps appear here once a coding-agent session has been indexed. Try a longer window if you expected one."
+          title={scanning ? 'Scanning for session maps…' : 'No session maps yet'}
+          description={description}
           action={emptyAction}
         />
       </div>
@@ -362,7 +400,10 @@ function ExplorerBody({
   sidebar: SidebarCtl;
 }) {
   useEffect(() => {
-    if (mapQuery.isError) {
+    if (
+      mapQuery.isError &&
+      !(mapQuery.error instanceof SessionExplorerError && mapQuery.error.code === 'not_found')
+    ) {
       console.error('session explorer: map failed', mapQuery.error);
     }
   }, [mapQuery.isError, mapQuery.error]);
@@ -564,7 +605,7 @@ function useScopeActions(x: ExplorerScope) {
 }
 
 const REPLAY_LABEL =
-  'Session replay. Space plays or pauses, arrow keys step, Shift steps 10, E jumps to the next edit, X to the next error, D to the next delay, O to the next output, R to the next retry.';
+  'Session replay. Space plays or pauses, arrow keys step, Shift steps 10, E jumps to the next edit, X to the next error, D to the next delay, O to the next output, R to the next retry, C to the next compaction.';
 
 /**
  * The fit-viewport replay: sidebar | (header with the filters on its line,
@@ -618,6 +659,13 @@ function MapPlayerBody({
       void setAt(seq);
     },
     [x, url, setAt]
+  );
+  const jumpToSeqClearingScope = useCallback(
+    (seq: number) => {
+      x.setScope((s0) => ({ ...s0, task: null, model: null }), { clearLens: true });
+      void setAt(seq);
+    },
+    [x, setAt]
   );
   const subInfo = sub ? (x.subs.find((s) => s.id === sub) ?? null) : null;
   const hasEvents = hasReplayEvents(map);
@@ -694,6 +742,8 @@ function MapPlayerBody({
       review={model.review}
       signals={model.signals}
       onJumpSource={playback.jumpSource}
+      onSeek={playback.seek}
+      onJumpCompaction={() => playback.jump('compaction')}
       models={scopedModels}
       model={scope.model}
       onSelectModel={selectModel}
@@ -764,6 +814,7 @@ function MapPlayerBody({
               ordinals={model.ordinals}
               cumCost={model.cumCost}
               onSeek={playback.seek}
+              onJumpToSeq={jumpToSeqClearingScope}
               tasks={x.tasks}
               sessionStart={x.fullMap.session.startedAt}
               task={scope.task}

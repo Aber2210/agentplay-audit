@@ -1156,6 +1156,33 @@ export function reviewMetrics(map: SessionMap): ReviewMetrics {
   };
 }
 
+
+/** Event indices of blind edits (one entry per blind file touch, so its length
+ * always equals `reviewMetrics(map).blindEdits`). */
+export function blindEditIndices(map: SessionMap): number[] {
+  const readSoFar = new Set<number>();
+  const lastEditAt = new Map<number, number>();
+  const out: number[] = [];
+  map.events.forEach((e, i) => {
+    for (const t of e.targets ?? []) {
+      if (t.scope === 'outside' || t.file == null) continue;
+      const f = t.file;
+      if (t.touch === 'read') {
+        readSoFar.add(f);
+      } else if (t.touch === 'edit') {
+        const creates =
+          CREATE_TOOLS.has(e.tool ?? '') &&
+          !lastEditAt.has(f) &&
+          !readSoFar.has(f);
+        if (!readSoFar.has(f) && !creates) out.push(i);
+        readSoFar.add(f);
+        lastEditAt.set(f, i);
+      }
+    }
+  });
+  return out;
+}
+
 export interface FileCoverage {
   edited: number;
   read: number;

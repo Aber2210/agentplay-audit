@@ -458,3 +458,151 @@ describe('SidePanels', () => {
     view.unmount();
   });
 });
+const jumpMap: SessionMap = sessionMapSchema.parse({
+  schema: SESSION_MAP_SCHEMA_V1,
+  session: {
+    id: 'local:claude-code:jump-t22',
+    agentTool: 'claude-code',
+    startedAt: '2026-09-10T01:00:00Z',
+    durationMs: 5_000,
+    models: [],
+  },
+  totals: { calls: 5, requests: 0 },
+  repos: [{ id: 'r0', name: 'backend' }],
+  files: [
+    { id: 0, repo: 'r0', path: 'src/a.py', reads: 0, edits: 1 },
+    { id: 1, repo: 'r0', path: 'src/b.py', reads: 0, edits: 1 },
+  ],
+  agents: [{ id: 'main', parent: null, kind: 'main', cost: 0, calls: 5 }],
+  events: [
+    { seq: 9, t: 0, agent: 'main', kind: 'exec', tool: 'Bash', err: true },
+    { seq: 10, t: 1_000, agent: 'main', kind: 'edit', tool: 'Edit', err: false, targets: [{ file: 0, touch: 'edit' }] },
+    { seq: 11, t: 2_000, agent: 'main', kind: 'compaction', err: false, trigger: 'auto' },
+    { seq: 12, t: 3_000, agent: 'main', kind: 'edit', tool: 'Edit', err: false, targets: [{ file: 1, touch: 'edit' }] },
+    { seq: 13, t: 4_000, agent: 'main', kind: 'edit', tool: 'Edit', err: false, retryOf: 9, attempt: 2 },
+  ],
+});
+
+describe('T22 review jumps and retry scope clearing', () => {
+  it('clicks compaction and blind-edit values in Review to jump/seek', async () => {
+    const onSeek = vi.fn();
+    const onJumpCompaction = vi.fn();
+    const view = await mount(
+      <InsightsPanel
+        map={jumpMap}
+        p={0}
+        ordinals={subagentOrdinal(jumpMap)}
+        review={reviewMetrics(jumpMap)}
+        signals={sessionSignals(jumpMap)}
+        onJumpSource={vi.fn()}
+        onSeek={onSeek}
+        onJumpCompaction={onJumpCompaction}
+      />
+    );
+    const compBtn = view.host.querySelector<HTMLButtonElement>(
+      'button[title="Jump to the next compaction (C)"]'
+    );
+    const blindBtn = view.host.querySelector<HTMLButtonElement>(
+      'button[title="Seek to the next edit of a file never read first"]'
+    );
+    expect(compBtn).not.toBeNull();
+    expect(blindBtn).not.toBeNull();
+    expect(jumpMap.events).toBeDefined();
+    await clickAsync(compBtn!);
+    expect(onJumpCompaction).toHaveBeenCalledTimes(1);
+    await clickAsync(blindBtn!);
+    expect(onSeek).toHaveBeenCalledWith(1);
+
+    // From a later playhead the blind edit target advances to the next blind edit.
+    await view.rerender(
+      <InsightsPanel
+        map={jumpMap}
+        p={1}
+        ordinals={subagentOrdinal(jumpMap)}
+        review={reviewMetrics(jumpMap)}
+        signals={sessionSignals(jumpMap)}
+        onJumpSource={vi.fn()}
+        onSeek={onSeek}
+        onJumpCompaction={onJumpCompaction}
+      />
+    );
+    await clickAsync(
+      view.host.querySelector('button[title="Seek to the next edit of a file never read first"]')!
+    );
+    expect(onSeek).toHaveBeenLastCalledWith(3);
+    view.unmount();
+  });
+
+  it('renders plain values when Review jump handlers are omitted even with non-zero counts', async () => {
+    const view = await mount(
+      <InsightsPanel
+        map={jumpMap}
+        p={0}
+        ordinals={subagentOrdinal(jumpMap)}
+        review={reviewMetrics(jumpMap)}
+        signals={sessionSignals(jumpMap)}
+        onJumpSource={vi.fn()}
+      />
+    );
+    expect(view.host.querySelector('button[title="Jump to the next compaction (C)"]')).toBeNull();
+    expect(view.host.querySelector('button[title="Seek to the next edit of a file never read first"]')).toBeNull();
+    view.unmount();
+  });
+
+  it('seeks an in-scope retry row to the first failure index via Rows', async () => {
+    window.history.replaceState(null, '', '/?panel=event');
+    const onSeek = vi.fn();
+    const onJumpToSeq = vi.fn();
+    const view = await mount(
+      <SidePanels
+        map={jumpMap}
+        fullMap={jumpMap}
+        p={4}
+        ordinals={subagentOrdinal(jumpMap)}
+        cumCost={cumulativeCost(jumpMap.events)}
+        onSeek={onSeek}
+        onJumpToSeq={onJumpToSeq}
+      />
+    );
+    expect(view.host.textContent).toContain('after #9');
+    const retryBtn = Array.from(view.host.querySelectorAll('dd button')).find(
+      (b) => b.textContent?.includes('attempt 2 · after #9')
+    );
+    expect(retryBtn).toBeDefined();
+    await clickAsync(retryBtn ?? null);
+    expect(onSeek).toHaveBeenCalledWith(0);
+    expect(onJumpToSeq).not.toHaveBeenCalled();
+    expect(view.host.textContent).not.toContain('(clear scope)');
+    view.unmount();
+  });
+
+  it('offers a clear-scope jump for a retry whose original failure fell out of scope', async () => {
+    window.history.replaceState(null, '', '/?panel=event');
+    const origRetry = jumpMap.events[4];
+    const scoped: SessionMap = {
+      ...jumpMap,
+      events: [{ ...origRetry, seq: 0, srcSeq: 13, retryOf: undefined }],
+    };
+    const onSeek = vi.fn();
+    const onJumpToSeq = vi.fn();
+    const view = await mount(
+      <SidePanels
+        map={scoped}
+        fullMap={jumpMap}
+        p={0}
+        ordinals={new Map()}
+        cumCost={new Float64Array(1)}
+        onSeek={onSeek}
+        onJumpToSeq={onJumpToSeq}
+      />
+    );
+    expect(view.host.textContent).toContain('Jump to first failure #9 (clear scope)');
+    const btn = Array.from(view.host.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Jump to first failure #9 (clear scope)'
+    );
+    await clickAsync(btn ?? null);
+    expect(onJumpToSeq).toHaveBeenCalledWith(9);
+    expect(onSeek).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});

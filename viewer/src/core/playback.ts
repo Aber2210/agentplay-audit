@@ -108,7 +108,7 @@ export type ReplayKeyAction =
   | { type: 'step'; delta: number }
   | { type: 'jump'; kind: JumpKey };
 
-type JumpKey = 'edit' | 'err' | 'delay' | 'out' | 'retry';
+type JumpKey = 'edit' | 'err' | 'delay' | 'out' | 'retry' | 'compaction';
 
 const JUMP_KEYS: Record<string, JumpKey> = {
   e: 'edit',
@@ -117,12 +117,15 @@ const JUMP_KEYS: Record<string, JumpKey> = {
   o: 'out',
   // Retries have no category chip; R keeps the jump the old Next… menu had.
   r: 'retry',
+  // Compaction has no category chip either; C jumps to the next compaction.
+  c: 'compaction',
 };
 
 /**
  * Space plays or pauses, the arrow keys step (Shift steps 10), and E / X / D /
- * O / R jump to the next edit / error / delay / output / retry. Any modifier
- * other than Shift means the key belongs to the browser, so it maps to nothing.
+ * O / R / C jump to the next edit / error / delay / output / retry / compaction.
+ * Any modifier other than Shift means the key belongs to the browser, so it
+ * maps to nothing.
  */
 export function replayKeyAction(e: {
   key: string;

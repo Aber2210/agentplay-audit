@@ -86,6 +86,8 @@ export function App() {
   // bumped when files are added: `files.id` changes, this re-renders onto it
   const [filesVersion, setFilesVersion] = useState(0);
   const [notice, setNotice] = useState<OpenResult | null>(null);
+  const [srcParam, setSrcParam] = useQueryState('src', parseAsString);
+  const [fileNoticeDismissed, setFileNoticeDismissed] = useState(false);
   // `demo` doubles as the sample switch: present means show the bundled
   // sessions, absent means the user's own. `sample` is the reveal state of
   // the locked block, kept in the URL so it survives the source swap.
@@ -103,6 +105,7 @@ export function App() {
       const result = await files.addFiles(list);
       setNotice(result.failed.length || !result.added.length ? result : null);
       if (result.added.length) {
+        setFileNoticeDismissed(false);
         setFilesVersion((v) => v + 1);
         setShowFiles(true);
         // Opening a file leaves the sample: it is the user replacing the
@@ -147,6 +150,18 @@ export function App() {
     fileCount: files.size,
     sampleActive,
   });
+  useEffect(() => {
+    if (openedFiles && srcParam !== 'files') void setSrcParam('files');
+  }, [openedFiles, srcParam, setSrcParam]);
+  useEffect(() => {
+    if (srcParam !== 'files') setFileNoticeDismissed(false);
+  }, [srcParam]);
+  const showFileReloadNotice =
+    srcParam === 'files' &&
+    files.size === 0 &&
+    !openedFiles &&
+    !sampleActive &&
+    !fileNoticeDismissed;
   const source: SessionMapSource = useMemo(
     () => (openedFiles ? files : baseSource),
     [openedFiles, files, baseSource, filesVersion]
@@ -180,7 +195,14 @@ export function App() {
           mode={mode}
           source={source}
           picker={picker}
-          onBack={openedFiles ? () => setShowFiles(false) : undefined}
+          onBack={
+            openedFiles
+              ? () => {
+                  setShowFiles(false);
+                  void setSrcParam(null);
+                }
+              : undefined
+          }
           baseLabel={baseSource.label}
           account={mode === 'server' ? <AccountChip base={base} state={account.data} /> : null}
         />
@@ -211,6 +233,36 @@ export function App() {
             <code className="font-mono">pipx run agentplay</code>) to see your own, or drop a map
             file anywhere on this page.
           </Banner>
+        ) : null}
+        {showFileReloadNotice ? (
+          <div
+            role="note"
+            aria-label="Reloaded file session notice"
+            className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-ds-brand-subtlest bg-ds-brand-lightest px-3 py-2 ds-text-body-xs-medium text-ds-text-default"
+          >
+            <span>
+              Opened files live only in this browser tab, so refreshing lost the map file
+              behind this link. Re-select its <code className="font-mono">.json</code> or{' '}
+              <code className="font-mono">.json.gz</code> file to reopen this session;
+              the viewer will not swap in an unrelated session.
+            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              <Button variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+                Choose map file
+              </Button>
+              <button
+                type="button"
+                aria-label="Dismiss file reload notice"
+                onClick={() => {
+                  setFileNoticeDismissed(true);
+                  void setSrcParam(null);
+                }}
+                className="shrink-0"
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          </div>
         ) : null}
         {notice ? <OpenNotice result={notice} onClose={() => setNotice(null)} /> : null}
         {mode === 'probing' ? (

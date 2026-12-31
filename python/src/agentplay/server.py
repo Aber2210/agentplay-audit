@@ -293,6 +293,7 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = 15
     store: Store
     static: Path | None
+    scan_state: dict | None = None
     lock = threading.Lock()
 
     def log_message(self, fmt: str, *args: Any) -> None:  # quiet by default
@@ -636,7 +637,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _status(self) -> None:
         rows = self._rows()
         latest = max((r.get("sessionDate") or "" for r in rows), default="") or None
-        self._json({"success": True, "available": bool(rows), "mapCount": len(rows), "latestSessionDate": latest})
+        payload = {"success": True, "available": bool(rows), "mapCount": len(rows), "latestSessionDate": latest}
+        if self.scan_state is not None:
+            payload["build"] = dict(self.scan_state)
+        self._json(payload)
 
     def _sessions(self, q: dict[str, list[str]]) -> None:
         rows = self._rows()
@@ -709,7 +713,7 @@ class _Handler(BaseHTTPRequestHandler):
                 mstamp = None
         tt = row.get("taskTitles")
         ckey = (
-            sid, row.get("contentHash"), rkey, row.get("sessionTitle"),
+            str(self.store.maps_dir), sid, row.get("contentHash"), rkey, row.get("sessionTitle"),
             tuple(tt) if isinstance(tt, list) else None, mstamp,
         )
         with self.lock:
@@ -736,7 +740,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             etag, data = cached
         tags = {tag.strip() for tag in (self.headers.get("If-None-Match") or "").split(",")}
-        not_modified = etag in tags
+        not_modified = "*" in tags or etag in tags
         self.send_response(304 if not_modified else 200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", "0" if not_modified else str(len(data)))
@@ -819,9 +823,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"success": True, "message": message, "command": command})
 
 
-def serve(port: int = 7317, *, store: Store | None = None, host: str = "127.0.0.1") -> ThreadingHTTPServer:
-    """Create (but do not start) the local server. Call ``serve_forever()`` on the result."""
-    handler = type("Handler", (_Handler,), {"store": store or Store(), "static": viewer_root()})
+def serve(
+    port: int = 7317, *, store: Store | None = None, host: str = "127.0.0.1", scan_state: dict | None = None
+) -> ThreadingHTTPServer:
+    """Create (but do not start) the local server. Call ``serve_forever()`` on the result.
+
+    ``scan_state`` is an optional shared dict from ``agentplay view``'s background
+    scanner, surfaced read-only on ``/api/status`` as ``build`` so the viewer can
+    show progress and refresh itself when scanning finishes.
+    """
+    handler = type("Handler", (_Handler,), {"store": store or Store(), "static": viewer_root(), "scan_state": scan_state})
     try:
         return _Server((host, port), handler)
     except OSError as exc:

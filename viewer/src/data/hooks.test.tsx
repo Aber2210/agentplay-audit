@@ -597,3 +597,67 @@ describe('useHookDetail', () => {
     expect(m.hookDetail).toHaveBeenCalledTimes(1);
   });
 });
+describe('T22 status polling invalidation and large-map prefetch guard', () => {
+  it('invalidates sessions and map batches when background scan transitions running true -> false', async () => {
+    const m = makeSource();
+    m.status
+      .mockResolvedValueOnce({
+        ...STATUS,
+        build: { running: true, found: 3, built: 1, failed: 0, error: null },
+      })
+      .mockResolvedValue({
+        ...STATUS,
+        build: { running: false, found: 3, built: 2, failed: 0, error: null },
+      });
+    const sessKey = ['sessionExplorerSessions', 'test-source', '', null, null] as const;
+    const batchKey = ['sessionExplorerMapBatch', 'test-source', ['s1']] as const;
+    client.setQueryData(sessKey, { marker: 'sessions' });
+    client.setQueryData(batchKey, { marker: 'batch' });
+
+    const view = mount(m.source, <StatusProbe />);
+    await waitFor(
+      () => (m.status.mock.calls.length >= 1 && view.text('status') === 'ok:true:2:2026-09-10'),
+      'initial status loaded'
+    );
+    expect(client.getQueryState(sessKey)?.isInvalidated ?? false).toBe(false);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: sessionExplorerStatusKey('test-source') });
+    });
+    await waitFor(
+      () =>
+        (client.getQueryState(sessKey)?.isInvalidated ?? false) &&
+        (client.getQueryState(batchKey)?.isInvalidated ?? false),
+      'running -> false invalidated dependent queries'
+    );
+    expect(m.status.mock.calls.length).toBe(2);
+  });
+
+  it('skips neighbour prefetch for maps above 10,000 events', async () => {
+    const m = makeSource();
+    m.maps.mockImplementation(async (ids: string[]) => batch(ids.map((id) => found(id))));
+    const bigEvents = Array.from({ length: 10_001 }, (_, i) => ({
+      seq: i,
+      t: i,
+      agent: 'main',
+      kind: 'read',
+      err: false,
+    }));
+    m.fetchMap.mockImplementation(async (meta: SessionExplorerMapMeta) => ({
+      ...mapDoc(meta.sessionId),
+      events: meta.sessionId === 's1' ? bigEvents : [],
+    }));
+    const view = mount(m.source, <MapProbe sessionId="s1" listIds={['s1', 's2', 's3']} />);
+    await waitFor(() => view.text('m-data') === 's1', 'large selected map loaded');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(m.fetchMap).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's2' }),
+      expect.anything()
+    );
+    expect(
+      client.getQueryData(sessionExplorerMapDocKey('test-source', 's2', 'h-s2'))
+    ).toBeUndefined();
+  });
+});

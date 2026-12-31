@@ -124,10 +124,12 @@ export function usePlaybackWindow(map: SessionMap) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
+    if (t.closest('input, textarea, select, [contenteditable]')) return;
+    // Focused buttons/tabs keep Space/Enter/arrows for their own activation and
+    // roving navigation, but letter jumps (E/X/D/O/R) still work after clicking.
     if (
-      t.closest(
-        'input, textarea, select, button, a[href], summary, [contenteditable], [role="button"], [role="tab"], [role="option"]'
-      )
+      t.closest('button, a[href], summary, [role="button"], [role="tab"], [role="option"]') &&
+      (e.key === ' ' || e.key === 'Enter' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')
     )
       return;
     const action = replayKeyAction(e);

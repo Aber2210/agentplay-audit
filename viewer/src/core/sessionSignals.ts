@@ -312,8 +312,15 @@ export function detailRows(
       add('error', e.errClass ? errClassLabel(e.errClass) : 'failed', 'bad');
       if (e.exitCode != null) add('exit code', String(e.exitCode), 'bad');
     }
-    if (e.retryOf != null)
-      add('retry', `attempt ${e.attempt ?? 2} · after #${e.retryOf}`, 'warn');
+    if (e.retryOf != null) {
+      const firstIdx = map.events.findIndex((x, j) => (x.seq ?? j) === e.retryOf);
+      rows.push({
+        k: 'retry',
+        v: `attempt ${e.attempt ?? 2} · after #${e.retryOf}`,
+        tone: 'warn',
+        seek: firstIdx >= 0 ? firstIdx : undefined,
+      });
+    }
   }
   if (!e.err && e.errClass === 'truncated') {
     add('result', errClassLabel(e.errClass), 'warn');
@@ -321,4 +328,11 @@ export function detailRows(
   if (!compact || e.agent !== 'main')
     add('agent', agentLabel(map, e.agent, ordinals));
   return rows;
+}
+
+/** Absolute URL for a shareable link to one moment (`seq` in whole-session coords). */
+export function momentUrl(href: string, at: number): string {
+  const u = new URL(href, 'http://localhost');
+  u.searchParams.set('at', String(Math.max(0, Math.trunc(at))));
+  return u.toString();
 }

@@ -241,21 +241,32 @@ def cmd_build(args: argparse.Namespace, *, quiet: bool = False) -> pipeline.Buil
 
 
 # --------------------------------------------------------------------------- view
-def _background_scan(args: argparse.Namespace) -> None:
+def _background_scan(args: argparse.Namespace, scan_state: dict | None = None) -> None:
     """Scan for new sessions beside a running viewer.
 
     Failures are reported and dropped: a bad transcript must not take the viewer
-    down with it, and everything already built stays servable.
+    down with it, and everything already built stays servable. Progress is mirrored
+    into ``scan_state`` (when provided) for `/api/status`.
     """
     try:
         rep = cmd_build(args, quiet=True)
+        if scan_state is not None:
+            scan_state.update(
+                found=rep.found, built=rep.built, unchanged=rep.unchanged,
+                skipped=rep.skipped, failed=rep.failed,
+            )
     except Exception as exc:  # the viewer outlives a failed scan
+        if scan_state is not None:
+            scan_state["error"] = type(exc).__name__
         print(_dim(f"Scan failed: {type(exc).__name__}: {exc}"), file=sys.stderr, flush=True)
         return
+    finally:
+        if scan_state is not None:
+            scan_state["running"] = False
     built = f"{rep.built} new" if rep.built else "nothing new"
     skipped = f", {rep.skipped} skipped{_skip_breakdown(rep)}" if rep.skipped else ""
     failed = f", {rep.failed} failed" if rep.failed else ""
-    print(_dim(f"Scan done: {built} of {rep.found} sessions{skipped}{failed} in {rep.seconds}s. Reload to see them."), flush=True)
+    print(_dim(f"Scan done: {built} of {rep.found} sessions{skipped}{failed} in {rep.seconds}s."), flush=True)
 
 
 def _open_browser(url: str, port: int) -> None:
@@ -287,7 +298,12 @@ def cmd_view(args: argparse.Namespace) -> int:
     # (decoding database-backed agents such as Cursor dominates it), and
     # everything already built is servable immediately; the index is re-read
     # as new maps land.
-    httpd = serve(args.port)
+    scan_state: dict | None = None
+    if not args.no_build:
+        # Fixed key set: only values are updated from the scanner thread while the
+        # HTTP thread reads snapshots (never insert new keys concurrently).
+        scan_state = {"running": True, "found": 0, "built": 0, "unchanged": 0, "skipped": 0, "failed": 0, "error": None}
+    httpd = serve(args.port, scan_state=scan_state)
     port = httpd.server_address[1]
     if args.port and port != args.port:
         print(f"Port {args.port} is busy; using {port} instead.", file=sys.stderr, flush=True)
@@ -300,7 +316,7 @@ def cmd_view(args: argparse.Namespace) -> int:
     print(f"Viewer → {_b(url)}   {_dim('(Ctrl+C to stop)')}", flush=True)
     if not args.no_build:
         print(_dim("Scanning for new sessions in the background…"), flush=True)
-        threading.Thread(target=_background_scan, args=(args,), daemon=True).start()
+        threading.Thread(target=_background_scan, args=(args, scan_state), daemon=True).start()
     if not args.no_open:
         timer = threading.Timer(0.3, lambda: _open_browser(url, port))
         timer.daemon = True
