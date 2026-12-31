@@ -22,12 +22,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: python/uv.lock
 
       - name: Sync python env
         working-directory: python
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --python 3.12
 
       - name: Ruff
         working-directory: python
@@ -40,7 +41,8 @@ jobs:
           uv run --frozen --no-sync coverage report
 
       - name: Parse benchmark gate
-        run: python3 scripts/benchmark.py --check
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
 
       - uses: actions/setup-node@v4
         with:
@@ -63,6 +65,11 @@ jobs:
         working-directory: viewer
         run: pnpm run test:coverage
 
+      # Install Chromium before helper tests that require a real browser.
+      - name: Install E2E browser
+        working-directory: viewer
+        run: pnpm exec playwright-core install --with-deps chromium
+
       - name: Viewer E2E helper unit tests
         working-directory: viewer
         env:
@@ -84,13 +91,9 @@ jobs:
       - name: Smoke install built wheel in isolated venv
         working-directory: python
         run: |
-          uv venv "$RUNNER_TEMP/wheel-smoke-venv"
+          uv venv "$RUNNER_TEMP/wheel-smoke-venv" --python 3.12
           uv pip install --python "$RUNNER_TEMP/wheel-smoke-venv/bin/python" dist/*.whl
           "$RUNNER_TEMP/wheel-smoke-venv/bin/python" -I ../scripts/verify_package_bundle.py --smoke-installed
-
-      - name: Install E2E browser
-        working-directory: viewer
-        run: pnpm exec playwright-core install --with-deps chromium
 
       - name: E2E smoke (real browser)
         working-directory: viewer
@@ -103,24 +106,129 @@ jobs:
         run: python3 scripts/context_gate.py check --repo . --final
 
       - name: CLI smoke
-        run: |
-          cd python && uv run --frozen --no-sync agentplay --version
+        working-directory: python
+        run: uv run --frozen --no-sync agentplay --version
 
   windows:
-    name: lint + test (windows)
+    name: lint + python & viewer tests (windows)
     runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python env
+        working-directory: python
+        run: uv sync --frozen --extra dev --python 3.12
+
+      - name: Ruff
+        working-directory: python
+        run: uv run --frozen --no-sync ruff check src tests
+
+      # Includes test_remediation_t18_fixes.py's unmocked real-socket port tests.
+      - name: Pytest
+        working-directory: python
+        run: uv run --frozen --no-sync pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Install viewer deps
+        working-directory: viewer
+        run: pnpm install --frozen-lockfile
+
+      - name: Viewer typecheck
+        working-directory: viewer
+        run: pnpm run typecheck
+
+      - name: Viewer tests (vitest)
+        working-directory: viewer
+        run: pnpm test
+
+      # Chromium is not installed on this job; the browser-launch helper test
+      # skips cleanly while all pure helper and bundle-sync tests run.
+      - name: Viewer E2E helper unit tests
+        working-directory: viewer
+        run: pnpm run test:node-helpers
+
+      - name: Build and verify bundled viewer
+        working-directory: viewer
+        run: pnpm run build:bundled
+
+      - name: Verify package bundle contents
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/verify_package_bundle.py --check-bundled
+
+      - name: Clean-tree guard
+        run: python scripts/check_clean.py --strict
+
+      - name: Context ledger gate
+        run: python scripts/context_gate.py check --repo . --final
+
+      - name: CLI smoke
+        working-directory: python
+        run: uv run --frozen --no-sync agentplay --version
+
+  # Explicit Python 3.11-3.14 test matrix (supersedes the old python-3-11-floor job).
+  # Branch-protection required checks, if pinned externally, must point at the new matrix names.
+  python-versions:
+    name: python ${{ matrix.python-version }} pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: python/uv.lock
+
+      - name: Sync python env
+        working-directory: python
+        run: uv sync --frozen --extra dev --python ${{ matrix.python-version }}
+
+      - name: Verify interpreter version
+        working-directory: python
+        env:
+          EXPECT_PY: ${{ matrix.python-version }}
+        run: uv run --frozen --no-sync python -c "import os, sys; want = tuple(int(x) for x in os.environ['EXPECT_PY'].split('.')); assert sys.version_info[:2] == want, sys.version"
+
+      - name: Pytest
+        working-directory: python
+        run: uv run --frozen --no-sync pytest -q
+
+  macos:
+    name: lint + test + viewer build (macos)
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
         with:
+          python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: python/uv.lock
 
       - name: Sync python env
         working-directory: python
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --python 3.12
 
       - name: Ruff
         working-directory: python
@@ -130,34 +238,38 @@ jobs:
         working-directory: python
         run: uv run --frozen --no-sync pytest -q
 
-      - name: Clean-tree guard
-        run: python scripts/check_clean.py --strict
+      - name: Parse benchmark gate
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
 
-      - name: Context ledger gate
-        run: python scripts/context_gate.py check --repo . --final
-
-  python-3-11-floor:
-    name: python 3.11 compatibility floor
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.11"
-          enable-cache: true
-          cache-dependency-glob: python/uv.lock
+          node-version: 22
 
-      - name: Sync python 3.11 env
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: false
+
+      - name: Install viewer deps
+        working-directory: viewer
+        run: pnpm install --frozen-lockfile
+
+      - name: Viewer typecheck
+        working-directory: viewer
+        run: pnpm run typecheck
+
+      - name: Viewer tests (vitest)
+        working-directory: viewer
+        run: pnpm test
+
+      - name: Build viewer and sync bundle
+        working-directory: viewer
+        run: pnpm run build:bundled
+
+      - name: Verify bundled viewer
         working-directory: python
-        run: uv sync --frozen --extra dev --python 3.11
+        run: uv run --frozen --no-sync python ../scripts/verify_package_bundle.py --check-bundled
 
-      - name: Verify interpreter is 3.11
-        working-directory: python
-        run: uv run --frozen --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
-
-      - name: Pytest on 3.11 floor
-        working-directory: python
-        run: uv run --frozen --no-sync pytest -q
-
+      - name: Clean-tree guard
+        run: python3 scripts/check_clean.py --strict

@@ -16,7 +16,7 @@ agentplay is maintained by Entelligence on a product roadmap. Parsers for new ag
 ## Setup
 
 ```bash
-make setup        # python/.venv (pytest, ruff, jsonschema) + viewer/node_modules (uses bare pnpm; corepack pnpm recommended)
+make setup        # python/.venv (pytest, ruff, jsonschema, coverage) + viewer/node_modules (corepack pnpm --frozen-lockfile)
 make lint test    # code-only checks: ruff + tsc + pytest/vitest + E2E helper tests
 make check        # lint + tests + strict hygiene guard + final context-ledger gate (CI adds coverage gates, a benchmark and E2E)
 ```
@@ -30,7 +30,7 @@ cd python
 
 Notes on `make setup` and `make check`:
 
-- `make setup` runs `pip install -e "python[dev]"`. `coverage` is declared in `[dependency-groups].dev` (PEP 735, installed by `uv sync`), not in the `python[dev]` extra, so after `make setup` install it explicitly into the venv (`python -m pip install coverage`) or use `cd python && uv sync --frozen --extra dev` before running coverage commands. `make setup` runs `pnpm install` without `--frozen-lockfile` and via bare `pnpm`; prefer `corepack pnpm install --frozen-lockfile` in `viewer/` when your global `pnpm` is not the pinned version (`10.33.0`).
+- `make setup` runs `pip install -e "python[dev]" "coverage[toml]>=7.18.0"`, so `coverage` is installed even though `pyproject.toml` declares it in the PEP 735 `[dependency-groups].dev` group (installed by `uv sync`) rather than only the `python[dev]` extra. It installs viewer dependencies with `corepack pnpm install --frozen-lockfile` via the Makefile `PNPM` variable (default `corepack pnpm`); override with `make PNPM=pnpm ...` when corepack is unavailable.
 - `make check` (and `.github/workflows/ci.yml`) also runs `python scripts/context_gate.py check --repo . --final`. That final check passes only when every task in `docs/context/LEDGER.json` is `done` or `deferred`; during an active maintainer/agent batch it intentionally fails. For external code-only PRs use `make lint test` plus `python3 scripts/check_clean.py --strict` (and `python3 scripts/context_gate.py check --repo .` for non-final ledger consistency if the ledger is untouched). `docs/context/` and `AGENTS.md` are maintainer/agent session-continuity files — do not edit them in an unrelated code PR.
 
 Python code lives in `python/src/agentplay`, and its tests are in `python/tests`, with parser tests in `python/tests/core`. The viewer lives in `viewer/`; see [viewer/README.md](viewer/README.md). For the full tracked directory tree, per-module responsibilities and every command, see [docs/layout.md](docs/layout.md).
