@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T16:59:01+08:00",
-  "stage": "T23-fix-batch-6-ci-gates-docs",
+  "updated_at": "2026-12-31T17:26:15+08:00",
+  "stage": "done-all-T01-T23-beta-remediation",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final",
+  "next_action": "T01–T23 全部完成并本地提交；外部与治理待办清单（P0-4 门禁解耦拍板、P0-5 订阅默认开关与合规、GitHub 分支保护检查名与新 CI 首跑等）见 docs/architecture-and-beta-review.md 第 13.5 节，等待用户审阅",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T16:59:01+08:00",
+    "reviewed_at": "2026-12-31T17:26:15+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-036"
+    "last_checkpoint": "CP-037"
   },
   "tasks": [
     {
@@ -430,9 +430,24 @@
       "id": "T23",
       "priority": "P1",
       "title": "批次 6：CI 矩阵（macOS、Python 3.11–3.14、Windows viewer）与 wheel smoke、Makefile 安装与 lock 锁文件约定、全量终检（Python coverage/Vitest coverage/真实 Chromium E2E/金标/压测）与文档同步收官",
-      "status": "in_progress",
-      "notes": "开始 T23 收官批次。T22 已提交 d34d9ca 并在台账标 done（CP-036）。本批负责 CI 矩阵（macOS、Python 3.11–3.14、Windows viewer）与 wheel smoke 校验、Makefile setup 补 coverage 与 PNPM 可覆盖变量、冻结代码提交上的 Python coverage/金标/benchmark/压测与 Viewer 全量 coverage/真实 Chromium E2E、文档落地状态同步与 --final 双 PASS。保持 context_gate --final 绑定不拆（D-018/D-021），外部治理项与签名/PyPI 等外部事项不擅自修改。",
-      "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final"
+      "status": "done",
+      "notes": "T23 已完成并本地提交，未 push。最终代码/配置冻结提交 H_FINAL=9d2c9dcf2d98a451f2befa0fb09226cfc78c918f（9d2c9dc）。过程：先提交 2a2656a（CI/Makefile/CONTRIBUTING），首轮全量 pytest 在 2a2656a 上抓到 T22 cmd_view 对 --no-build 也传 scan_state= 导致 test_cli_output.py 单参 mock serve 3 项失败；改为 scan_state is not None 才传关键字参数（1 行修复）形成 9d2c9dc，随后在该冻结提交上全量重跑全部终检并全部通过。9d2c9dc 之后仅改 README.md、docs/layout.md、docs/architecture-and-beta-review.md 与 LEDGER，零代码/测试/CI/Makefile 变更。CI/Makefile 已改：macOS job、python-versions 显式 3.11–3.14 matrix（取代 python-3-11-floor）、主/Windows Python 固定 3.12、Windows viewer install/typecheck/vitest/node-helpers/build/bundle verify、Ubuntu Install E2E browser 前移到 REQUIRE_E2E_BROWSER=1 的 helper 测试之前、Makefile PNPM 默认 corepack pnpm 可覆盖且 install 用 --frozen-lockfile、setup 显式装 coverage[toml]>=7.18.0；--final 门禁在 Ubuntu/Windows CI 与 Makefile check 原样保留（D-018/D-021）。pyproject.toml/uv.lock 未改（离线空仓库内 uv 缓存下 uv lock --offline 缺 coverage[toml] extra index 元数据，保持 lock 与 --frozen 一致性）；真实脱敏 fixture 语料与各 P2 未做项、hook/image 404 统一 code 防枚举与盲改 seek 差异、以及离线未在 GitHub runner 实测/本机未装 hatchling 未跑 uv build 均已在 docs/architecture-and-beta-review.md 第 13 节逐项如实披露。新增两个真实环境补充实证：第 75 个会话 HTTP 精确取数与 reindex 真实 FS 写失败、裸 agentplay view 空 store 后台扫描真 Chromium 零刷新(navCount=1) 5.36s 自动出现会话。",
+      "evidence": [
+        "冻结提交 9d2c9dc（完整哈希 9d2c9dcf2d98a451f2befa0fb09226cfc78c918f），父链含 2a2656a（CI/Makefile/CONTRIBUTING）与 T18–T22 提交 b1378c5、9d2b209、324bc5c、5496f25、d34d9ca",
+        ".github/workflows/ci.yml、Makefile、CONTRIBUTING.md（提交 2a2656a）与 cli.py --no-build 兼容修复（提交 9d2c9dc）；README.md、docs/layout.md 与 docs/architecture-and-beta-review.md 第 13 节同步了全部修复落地状态、残余差异与外部待办",
+        "本地实测日志与脚本保存在 gitignored 的 .remediation-work/（final_pytest_2.log、final_coverage_report_2.log、final_vitest_cov.log、final_e2e.log、final_node_helpers.log、final_extra_checks.log、final_deep75_check.log、final_autoscan_check.log、verify_pkg_selftest.log 等）"
+      ],
+      "verification": [
+        "ruff check src tests --no-cache：All checks passed (exit 0)；check_clean.py 与 --strict：均输出 clean",
+        "Python 全量 coverage run -m pytest（含 14 组金标比对）：1207 passed, 1 skipped, 0 failed（151.14s，exit 0）；coverage report TOTAL 88%（10897 语句 miss 1332，约 87.78%，floor 77，rc=0）",
+        "Python 3.11 AST feature_version=(3,11)：python/src 64 文件全过；benchmark.py --check：exit 0（claude median 0.186s<=3.600s、codex 0.180s<=4.502s）",
+        "16 进程 barrier 并发 Store.put/save_index：16/16 行保留、字段匹配、index.json 可解析、0 个 .corrupt-*（2.86s）；reindex 目录占位真实 WinError 5：rc=1 且 stderr 含 could not write rebuilt index，去占位正对照 rc=0 成功 Reindexed 1",
+        "Viewer tsc -b --noEmit 与 strict tsc(noUnusedLocals/noUnusedParameters)：均 exit 0；vitest run --coverage：66 files / 595 passed，覆盖率 95.28/86.78/94.68/96.51 全过 92/80/90/93（20k zod parse 1299.9ms<3000ms，3k model/scope 45.7ms）",
+        "build:bundled（corepack pnpm 10.33.0）成功（52 许可包、21 文件同步），diff -r viewer/dist 与 bundled viewer exit 0；verify_package_bundle.py --check-bundled OK；校验器正负 wheel/sdist/bundle 样本自测通过；隔离包目录 python -I smoke_installed 返回 200 text/html 且 0 warnings",
+        "真实 Chromium test:node-helpers（REQUIRE_E2E_BROWSER=1 + CHROMIUM_PATH）：9 tests / 9 pass / 0 fail / 0 skipped；真实 Chromium 三场景 e2e/smoke.mjs：exit 0，零非豁免 console/page/network 错误（1 条本机 adguard 注入按规则豁免）",
+        "第 75 个会话真实 Store+HTTP 实证：不在首页 50，/api/map 批量精确返回其 map doc，未知 id 返回 not_found，If-None-Match: * 返回 304；裸 agentplay view 空 store（120 个合成会话）真 Chromium 零刷新（navCount=1）5.36s 自动出现会话，子进程干净退出",
+        "CI YAML 自写严格子集解析与结构断言通过、Ubuntu/macOS run 脚本 bash -n 全过、Makefile 17 行配方 tab 与 $(PNPM) 检查通过（runner 实测待线上）；提交前 context_gate check --repo . --final 与 --strict 检查 PASS，提交后再次复核"
+      ]
     }
   ],
   "decisions": [
@@ -645,6 +660,24 @@
       "at": "2026-12-31T16:59:00+08:00",
       "decision": "深链 selected 保留与 T2C-13 helper 行回退通过 hiddenIds 区分，而非统一强制回退或统一不回退",
       "rationale": "不在已加载 rawSessions 中的 id（超页第 75 个会话、跨窗口深链或不存在的 id）必须原样交给批量 API 解析或显示 Map not available（P1-7 绝不静默开别的会话）；已在 rawSessions 中但因 subagent/helper/calls=0 被列表隐藏的行仍按 T2C-13 回退首个可见主会话，两套既有测试均全绿。"
+    },
+    {
+      "id": "D-035",
+      "at": "2026-12-31T17:26:14+08:00",
+      "decision": "pyproject.toml 与 uv.lock 保持不变，Makefile setup 显式安装 coverage[toml]>=7.18.0 来解决 pip 路径缺 coverage 问题",
+      "rationale": "coverage 在 PEP 735 [dependency-groups].dev 中（uv sync 自动安装），uv.lock 已锁定 coverage 7.18.0 且 CI uv sync --frozen --extra dev 可正常获得。离线环境下 uv lock 默认缓存目录在仓库外被沙箱/挂载拒绝，改用仓库内空 UV_CACHE_DIR 后 uv lock --offline 因无 index 的 extra 元数据缓存而报 only coverage[toml]<7.18.0 is available。手工改 lock 风险大，故不碰 pyproject/uv.lock，改由 Makefile setup 显式安装覆盖版本，既让 make setup 装出 coverage 又保证 uv sync --frozen 绝不因 lock 过期失败。"
+    },
+    {
+      "id": "D-036",
+      "at": "2026-12-31T17:26:14+08:00",
+      "decision": "CI 矩阵用 python-versions (3.11/3.12/3.13/3.14) 取代旧 python-3-11-floor job，并在 YAML 与文档中明确提示外部 required checks 名称需线上同步",
+      "rationale": "P1-11 明确要求显式 Python 3.11/3.12/3.13/3.14 matrix。保留旧单版本 3.11 job 再开 4 版本 matrix 会重复跑 3.11 浪费 runner 预算；改为 4 版本 matrix 并固定主 coverage job 与 Windows job Python 为 3.12。由于分支保护 required check 是 GitHub 外部设置，不能在本仓 YAML 内静默假设自动迁移，故在 YAML 注释、README 与审查报告 13.5 节均显式列出线上更新 required check 名称的外部待办。"
+    },
+    {
+      "id": "D-037",
+      "at": "2026-12-31T17:26:14+08:00",
+      "decision": "最终代码冻结点定在全量门禁抓到并修掉 serve mock 兼容问题后的 9d2c9dc，而非首次候选 2a2656a",
+      "rationale": "2a2656a 首轮全量 pytest 暴露 T22 cmd_view 对 --no-build 传 scan_state= 破坏单参 serve mock 的真实回归（3 项失败）。如果只提交 CI 后不重跑全量或忽略局部测试之外的失败，就会把回归带进交付。修复后推进冻结点到 9d2c9dc 并在其上从零重跑全部终检，保证交付的代码与实测通过的代码逐字节一致。"
     }
   ],
   "risks": [
@@ -1074,6 +1107,26 @@
       "at": "2026-12-31T16:59:00+08:00",
       "command": "python scripts/check_clean.py --strict",
       "result": "PASS: clean"
+    },
+    {
+      "at": "2026-12-31T17:26:14+08:00",
+      "command": "H_FINAL=9d2c9dc Python coverage run -m pytest + coverage report",
+      "result": "PASS: 1207 passed, 1 skipped; TOTAL 88% >= 77"
+    },
+    {
+      "at": "2026-12-31T17:26:14+08:00",
+      "command": "H_FINAL=9d2c9dc ruff / check_clean / py3.11 AST / benchmark --check / 16-proc stress / real reindex failure",
+      "result": "ALL PASS"
+    },
+    {
+      "at": "2026-12-31T17:26:14+08:00",
+      "command": "H_FINAL=9d2c9dc viewer tsc strict / vitest --coverage / build:bundled diff / node-helpers (real Chromium) / e2e (real Chromium)",
+      "result": "ALL PASS: 595 tests, coverage 95.28/86.78/94.68/96.51, E2E zero non-exempt errors"
+    },
+    {
+      "at": "2026-12-31T17:26:14+08:00",
+      "command": "H_FINAL=9d2c9dc 75th deep-link HTTP check + bare view auto-refresh Chromium no-reload check",
+      "result": "PASS: 75th exact map resolved, unknown not_found, 304 on *; auto-refresh navCount=1 in 5.36s"
     }
   ],
   "checkpoints": [
@@ -1409,6 +1462,15 @@
       "strategy_review": "节点策略回顾：上下文策略仍适用——LEDGER.json 为唯一机器事实源，仅经脚本与 context_gate checkpoint 更新，LEDGER.md 不手改；每批代码先本地 commit 再将 commit SHA 与实测门禁结果写入 evidence/verification 后标 done，避免先写 SHA 后 amend 导致哈希漂移。T22 验证过程中确认沙箱内避免并行触发多个外部 PreToolUse hook（3s 超时）——必要时把多处文件读取/修改合并进单个 Bash 或原子脚本一次执行，显著降低 hook 超时干扰；pytest 继续使用 gitignored nosymlink 插件与日志直写文件；npm/pnpm 构建和测试直接使用本地 viewer/node_modules/.bin 工具，所有临时 basetemp/TEMP 留在 .remediation-work/。后续 T23 仅做文档/CI/Makefile 与终检验证，代码一旦冻结提交 H_FINAL 后不再修改代码（LEDGER 变更单独提交并用 git diff H_FINAL..HEAD --stat 证明）。所有文本写入前遵守 check_clean 规则，不写家目录绝对路径、邮箱字面量或工单样式编号。",
       "git_head": "d34d9cac6d70fe2cca51e1f819a63ebd650a3ba3",
       "next_action": "先检查 .github/workflows/ci.yml、Makefile、scripts/verify_package_bundle.py 与本机可用工具（PyYAML/pnpm/Chromium）；修改 CI/Makefile 并本地校验语法后提交冻结代码 H_FINAL，再在 H_FINAL 上跑全量门禁与真实 Chromium E2E，最后同步文档与 LEDGER 至全 done 并通过 context_gate check --final"
+    },
+    {
+      "id": "CP-037",
+      "at": "2026-12-31T17:26:15+08:00",
+      "stage": "done-all-T01-T23-beta-remediation",
+      "title": "T23 完成：CI/Makefile 更新与 H_FINAL=9d2c9dc 全量终检通过，T01–T23 全部 done",
+      "strategy_review": "收官策略回顾：无限上下文门禁在本阶段跨多次上下文压缩后仍保持唯一事实源与可追溯链——LEDGER.json 只经脚本修改并由 context_gate checkpoint 同步生成 LEDGER.md、reviewed_at、last_checkpoint，done 任务均先本地 git commit 再把真实提交哈希、实测测试计数与覆盖率写入 evidence/verification 数组，绝不先写台账后改代码哈希。沙箱纪律全程执行：未联网、未装新依赖、所有临时目录与 coverage 数据均在仓库内 gitignored 的 .remediation-work/，pytest 全程使用 gitignored nosymlink 插件绕开沙箱 os.symlink 偶发内核挂起，子进程 stdin 统一 DEVNULL、日志直写文件不用 tail 管道；遇到外部 PreToolUse hook 3s 超时时改为单次小命令或合并原子脚本降低并发 hook 压力。收官验证在冻结代码提交 9d2c9dc 上实跑全部全量门禁，证明台账门禁与代码质量门禁双达标。后续仅清理 gitignored 测试临时目录（纯 Python 细粒度并行删除，绝不使用 cmd rd），再复核一次最终提交后状态并向用户交付总结。",
+      "git_head": "9d2c9dcf2d98a451f2befa0fb09226cfc78c918f",
+      "next_action": "T01–T23 全部完成并本地提交；外部与治理待办清单（P0-4 门禁解耦拍板、P0-5 订阅默认开关与合规、GitHub 分支保护检查名与新 CI 首跑等）见 docs/architecture-and-beta-review.md 第 13.5 节，等待用户审阅"
     }
   ]
 }

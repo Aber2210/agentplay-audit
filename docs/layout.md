@@ -9,13 +9,13 @@ for the session-map contract see [format.md](format.md).
 
 ```
 .
-├── .github/workflows/ci.yml        # CI: lint, tests, coverage gates, benchmark, viewer build, E2E, hygiene guard
+├── .github/workflows/ci.yml        # CI: Ubuntu lint/coverage/benchmark/build/wheel smoke/E2E, Windows Python+viewer, Python 3.11–3.14 matrix, macOS job
 ├── .gitattributes                  # LF normalization; binary markers for images
 ├── .gitignore                      # deps, build output, caches, local workspace notes
 ├── CODE_OF_CONDUCT.md
 ├── CONTRIBUTING.md                 # ground rules, setup, adding an agent, changing the format
 ├── LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
-├── Makefile                        # setup / test / check / viewer / run / clean
+├── Makefile                        # setup / test / check / viewer / run / clean (PNPM defaults to corepack pnpm)
 ├── AGENTS.md                       # agent session-continuity ledger rules (human contributor code rules: CONTRIBUTING.md)
 ├── README.md                       # overview, install, privacy, CLI, configuration, development
 ├── SECURITY.md
@@ -123,7 +123,7 @@ never uploads session data, and the only network call is the optional signup in
 | `src/main.tsx` | Mounts React, sets up TanStack Query and the nuqs adapter. |
 | `src/App.tsx` | Picks the data source (server, demo or dropped files), theme and top-level layout. |
 | `src/app/` | Account gate (signup card), platform banner, theme handling, sample mode, file drag-and-drop. |
-| `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout, geometry, playback, session scope/signals/window, timeline drawing, event colours, prompt images, palette, `perf.test.ts` baseline. |
+| `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout, geometry, playback, session scope/signals/window, `telemetry.ts` (unrecorded token/cost detection), timeline drawing, event colours, prompt images, palette, `perf.test.ts` 3k/20k baselines. |
 | `src/data/` | `source.ts` interface; `httpSource.ts`, `demoSource.ts`, `fileSource.ts`; `parse.ts`, `hooks.ts`, `account.ts`, `errors.ts`, `SourceContext.tsx`, `memoryListing.ts`. |
 | `src/explorer/` | The explorer UI: `SessionExplorer.tsx`, `SessionMapSvg.tsx`, `TimelineDock.tsx`, `TimelineEvents.tsx`, `TimelineTooltip.tsx`, `SidePanels.tsx`, `SessionSidebar.tsx`, `SessionHeader.tsx`, `SessionList.tsx`, `ExplorerToolbar.tsx`, `PlaybackControls.tsx`, `MapPlayerParts.tsx`, `HookDetail.tsx`, `PromptImages.tsx`, `FixNowDialog.tsx`, `ReviewLoopBlock.tsx`, hooks (`useExplorerScope`, `usePlaybackWindow`, `useEventCategories`), and `reviewSample.ts`. |
 | `src/components/` | Shared UI: `EmptyState`, `ErrorBoundary`, `LockedBlock`; `ui/` primitives (Base UI style: badge, button, command, dialog, input, popover, select, skeleton, toggle-group). |
@@ -159,12 +159,12 @@ agentplay reindex         # rebuild index.json from maps/
 Useful flags: `--since 30d`, `--agents claude-code,codex`, `--rebuild`,
 `--path-mode relative|dirs_only|hashed`, `--limit N`, `--no-titles`,
 `--json` (build/list), and for `view`: `--port 7317`, `--no-open`,
-`--no-build`. `import` adds `--title` and `--force`.
+`--no-build`. `import` adds `--title` and `--force`; `export` adds `--path-mode` (in-memory path redaction copy) and `--strip-remote`.
 
 ### Develop from a checkout
 
 ```bash
-make setup        # python/.venv + viewer/node_modules
+make setup        # python/.venv (dev extra + coverage) + viewer/node_modules via corepack pnpm --frozen-lockfile
 make test         # pytest + vitest + E2E helper node tests
 make lint test    # code-only lint, typecheck and tests
 make check        # lint + tests + strict hygiene guard + final context-ledger gate
@@ -172,6 +172,8 @@ make viewer       # build viewer/dist (with licenses) and sync cross-platform to
 make run          # run the CLI from the checkout
 make clean        # remove venv, node_modules, build outputs and test caches
 ```
+
+`make setup` installs `coverage[toml]>=7.18.0` alongside `-e "python[dev]"` and runs `corepack pnpm install --frozen-lockfile`. Override the pnpm command with `PNPM` (for example `make PNPM=pnpm setup`) when corepack is unavailable. `make check` still enforces `context_gate.py check --repo . --final`; use `make lint test` for code-only checks.
 
 Without `make`:
 
