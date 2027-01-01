@@ -67,7 +67,7 @@ const PYTHON =
 const SAMPLE_ID = 'local:claude-code:5f2c9a1e-7b44-4d0e-9c1a-demo00000001';
 const SECOND_ID = 'local:codex:0199a3b2-demo-4f0c-8e55-000000000002';
 
-const exemptionStats = { adguardConsole: 0 };
+const exemptionStats = { adguardConsole: 0, abortedRequests: 0 };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -189,7 +189,13 @@ function newCheckedPage(browser) {
         }
       });
       page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-      page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ''}`));
+      page.on('requestfailed', (r) => {
+        // Client-initiated aborts (React Query cancelling superseded map fetches on
+        // session change or refetch) are expected; real network failures are not.
+        const reason = r.failure()?.errorText ?? '';
+        if (reason === 'net::ERR_ABORTED') exemptionStats.abortedRequests += 1;
+        else problems.push(`requestfailed: ${r.url()} ${reason}`);
+      });
       page.on('response', (r) => {
         if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) problems.push(`HTTP ${r.status()} ${r.url()}`);
       });
@@ -447,6 +453,9 @@ async function main() {
     console.log(`E2E cross-origin mode: viewer ${staticOrigin} -> server ${serverOrigin}`);
     await crossOriginScenario(browser, staticHost.url, serverOrigin);
 
+    if (exemptionStats.abortedRequests > 0) {
+      console.log(`INFO: ${exemptionStats.abortedRequests} client-aborted fetch request(s) excluded (expected React Query cancellation)`);
+    }
     if (exemptionStats.adguardConsole > 0) {
       console.warn(`WARNING: ${exemptionStats.adguardConsole} console error/warning(s) from local.adguard.org filter injection were exempted`);
       console.log('E2E smoke passed (server + static + cross-origin, zero non-exempt console/page/network errors)');

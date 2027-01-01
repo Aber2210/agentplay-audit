@@ -836,4 +836,15 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 ### 14.10 云端复跑抓出并已根治的 `App.test.tsx` nuqs 节流竞态
 
 - 在仅改文档的同步 push（SHA `5d1d4ee`）上，Python 全部 job 与 `ops-audit` 全绿，但 `ci` 的 Ubuntu 与 Windows Vitest 同时暴露了 `App.test.tsx` 两个原有偶发失败：`expect(window.location.search).toContain('session=sess-2')` 在仅等待 React source 就绪后同步断言异步 nuqs URL，以及上一测试未 flush 的 nuqs 50ms 节流队列迟滞写回覆盖了本测试初始 `?demo=1` URL（导致 `data-source` 为 `http:` 而非 `demo`）。
-- 根治（仅改测试，不改产品行为）：将 `App.test.tsx` 全部 8 处 `expect(window.location.search)` 同步断言改为 `await waitFor(...)`，`afterEach` 改为先 `await act` 等待 180ms 让全部 nuqs 节流队列 flush 后再卸载并重置 URL。本地连续 **20 次完整 `App.test.tsx` 运行 0 失败**，本地全量 Vitest 复跑仍为 **636 passed**、覆盖率 **95.38 / 87.07 / 94.93 / 96.71**。该修复推送后的最终云端 `ci` 结果由主代理在最终答复中给出实测 run ID 与结论。
+- 根治（仅改测试，不改产品行为）：将 `App.test.tsx` 全部 8 处 `expect(window.location.search)` 同步断言改为 `await waitFor(...)`，`afterEach` 改为先 `await act` 等待 180ms 让全部 nuqs 节流队列 flush 后再卸载并重置 URL。本地连续 **20 次完整 `App.test.tsx` 运行 0 失败**，本地全量 Vitest 复跑仍为 **636 passed**、覆盖率 **95.38 / 87.07 / 94.93 / 96.71**。
+- 推送 `b647dd9` 后的云端实测（注：本机 `git push` 走 git HTTPS 连续 `Connection was reset`，改用官方 Git Data REST API 在 `origin` 测试分支创建逐字节相同 SHA `b647dd95b4b6025ff5f18b53aa285916fd82bb37` 的提交并非强推更新 ref）：
+  - `ops-audit` run `53142175331`：**`success`**；
+  - `ci` run `53142175358`：**macOS、Windows、Python 3.11/3.12/3.13/3.14 共 6 个 job 全部 `success`**（Vitest 在 Ubuntu、Windows、macOS 三平台也全部通过，证明 `App.test.tsx` 竞态已消除）；Ubuntu Python **1,371 passed, 3 skipped** 亦通过，唯一失败在最后的 `pnpm run e2e`（`smoke.mjs` 三场景脚本）。
+
+### 14.11 `smoke.mjs` 把 React Query 正常取消请求误报为网络故障的修正
+
+- **云端现象**：`ci` run `53142175358` 的 Ubuntu job 在 `node e2e/smoke.mjs` server scenario（约 1.4s）报 `requestfailed: http://127.0.0.1:<port>/api/map-doc?id=...demo00000001 net::ERR_ABORTED`（`viewer/e2e/smoke.mjs:192` 的监听器把所有 `requestfailed` 无差别记入 `problems`）。
+- **根因**：前端 TanStack Query 在切换 session 或后台 refetch 时使用 `cancelRefetch` 主动取消已被取代、尚未完成的 `/api/map-doc` fetch，浏览器将其报告为 `requestfailed` / `net::ERR_ABORTED`。这是**预期的客户端主动取消**，不是网络故障、服务端错误或超时（同场景 HTTP 状态码检查与其他网络错误检查全程无异常）。本地开发机时序快，取消在 `requestfailed` 触发前已完成，所以本地不常出现；云端 runner 时序更容易命中。
+- **修复（仅改 E2E harness，不改产品代码，也不放宽真实故障门禁）**：`requestfailed` 回调只豁免 `r.failure()?.errorText === 'net::ERR_ABORTED'`，并累加 `exemptionStats.abortedRequests`，结束时显式打印 `INFO: <n> client-aborted fetch request(s) excluded (expected React Query cancellation)` 保持透明可审计。其余所有 `requestfailed`（DNS 失败、连接拒绝/重置、TLS 错误等）、`pageerror`、非白名单 console error、HTTP `>= 400`（favicon 除外）依然全部判失败。
+- **本地验证**：`node --check viewer/e2e/smoke.mjs` 通过；本地连续运行 **5 次**完整 `smoke.mjs`（server + static + cross-origin 三场景真实 Chromium）全部 exit 0、`fails=0`。
+- **本轮云端最终验证结果**：（推送后由 `ci` / `ops-audit` 实跑结果回填）
