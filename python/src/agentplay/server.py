@@ -33,6 +33,7 @@ import mimetypes
 import os
 import re
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -297,7 +298,14 @@ class _Server(ThreadingHTTPServer):
             excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
             if excl is not None:
                 self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
-        super().server_bind()
+        # Bind via TCPServer directly instead of HTTPServer.server_bind: the stdlib
+        # HTTPServer calls socket.getfqdn(host) -> gethostbyaddr(), a reverse-DNS
+        # lookup that can stall silently for 30s+ on macOS runners. This server
+        # binds loopback only and never uses an FQDN (server_name is unused here).
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
     def _finish_shed_connection(self, request) -> None:
         """Drain a shed peer until it closes (or a short deadline) before close().

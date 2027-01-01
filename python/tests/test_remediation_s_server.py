@@ -533,3 +533,29 @@ def test_same_origin_cache_busting_headers_untouched(image_server) -> None:
     port, path = image_server
     with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}") as r:
         assert r.status == 200 and r.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+
+
+def test_serve_bind_never_performs_reverse_dns_lookup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("AGENTPLAY_HOME", str(tmp_path))
+
+    def _forbid(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("serve() must not perform reverse-DNS / FQDN lookups at bind time")
+
+    monkeypatch.setattr(socket, "getfqdn", _forbid)
+    monkeypatch.setattr(socket, "gethostbyaddr", _forbid)
+    monkeypatch.setattr(socket, "gethostbyname_ex", _forbid)
+
+    httpd = serve(0, store=Store(base=tmp_path))
+    try:
+        port = httpd.server_address[1]
+        assert port > 0
+        assert httpd.server_port == port
+        assert httpd.server_name == "127.0.0.1"
+        t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        t.start()
+        st, _, body = _req(port, "GET", "/api/status")
+        assert st == 200 and json.loads(body)
+        httpd.shutdown()
+        t.join(timeout=5)
+    finally:
+        httpd.server_close()

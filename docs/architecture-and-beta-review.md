@@ -863,4 +863,19 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
   3. **`ops-audit.yml` 全分支 push 触发 + push/schedule 强制 `--strict`**：`on.push` 去掉 `branches: ['remediation/**']` 限制改为任意分支 push 触发；`--strict` 条件改为 `STRICT_INPUT == 'true'` 或事件不是 `workflow_dispatch`——即**任意 push 和每周定时任务默认严格模式**（客观检查 URL 探活、PyPI 版本/wheel SHA256/bundle/repo 链接、GitHub API 可达性任一失败立即 exit 1），仅手动 `workflow_dispatch` 可用 `strict` 输入自由控制。`branch protection` 403 仍只记 `unverified` 不影响 `ok`（与既定设计一致）。
   4. **永久守卫同步加固**：`test_remediation_actions_wiring.py` 新增断言 `playwright-core install`、`REQUIRE_E2E_BROWSER: '1'`、`run: pnpm run e2e`、`node e2e/extended.mjs` 在 `ci.yml` 各恰好出现 **3 次**（三平台齐跑），并断言 `ops-audit.yml` push 无 `branches:` 限制且含非 `workflow_dispatch` 自动加 `--strict` 逻辑。`README.md` 与 `docs/RELEASING.md` 中关于“新 job 尚未在 GitHub runner 运行”“非 PR push 都跑 `--final`”“`ops-audit` 只在 schedule/dispatch 跑”等过时表述已全部修正为实测事实。
 - 本地验证：`validate_workflows.py` 通过（3 workflows + dependabot 解析通过，**83 段 run 脚本 `bash -n` 全过**），`ruff check` 通过，`test_remediation_actions_wiring.py` 等 5 个门禁相关测试文件 **15 passed**。
-- **本轮（三平台 E2E + 严格 ops-audit）云端实测结果**：（推送后按云端实际 run ID 与 job 结果回填）
+- **本轮（三平台 E2E + 严格 ops-audit，commit `1ac58ef`）云端实测结果**：
+  - `ops-audit` run `53144289858`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53144289858>）：**`success`**——push 自动携带 `--strict` 严格模式在云端真实运行通过。
+  - `ci` run `53144290000`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53144290000>）：**6/7 job `success`**——
+    - **Windows job `success`**：首次在 Windows runner 上带 `REQUIRE_E2E_BROWSER=1` 跑浏览器 helper、三场景 `smoke.mjs` 和 `extended.mjs` **全部真实执行并通过**（同时含 parse benchmark、pytest `1,373 passed, 1 skipped`、Vitest 636、wheel smoke）；
+    - **Ubuntu job `success`**（pytest `1371 passed, 3 skipped`，`smoke.mjs` 再次 `zero console/page/network errors`）；
+    - **Python 3.11 / 3.12 / 3.13 / 3.14 四个矩阵 job 全部 `success`**；
+    - **macOS job `failure`**：pytest（`1371 passed, 3 skipped`）、benchmark、Vitest（636 全过）、`build:bundled`、`verify_package_bundle: OK` 均已通过，失败在 `E2E smoke (real browser)`（`smoke.mjs`）：`agentplay view` 子进程 30,000ms 未打印 URL 被超时杀死，且 stdout/stderr **完全为空**。
+
+### 14.13 macOS runner 上 `agentplay view` 静默 30s 超时的根因与根治（绕开反向 DNS）
+
+- **现象与定位排除**：同一 `python/.venv/bin/python -m agentplay import ...` 在 `smoke.mjs` 的 `importDemoMaps` 中已在亚秒内成功执行，排除解释器损坏、Gatekeeper 隔离拦截、包导入失败或 `AGENTPLAY_HOME` 权限问题；`cmd_view` 的 URL 打印带 `flush=True`（且本次又给子进程加了 `-u`），因此“零 stdout/stderr 持续 30s”意味着卡在 `serve()` 返回之前。
+- **阻塞点**：`serve()` 内 `Store()` 构造全为惰性字段（不触盘），`viewer_root()` 仅做本地 `is_file()`，唯一会做外部 I/O 阻塞调用的是 `_Server` 构造链 `HTTPServer.server_bind()` —— CPython 标准库在该方法里调用 `socket.getfqdn('127.0.0.1')`（内部走 `gethostbyaddr` 反向 DNS / mDNS 反解）。GitHub macOS runner 的 DNS/mDNSResponder 对反向 PTR 查询存在已知的长超时静默挂起问题，Linux（systemd-resolved 对 `1.0.0.127.in-addr.arpa` 直接应答 `localhost`）和 Windows 不触发，因此前序 Ubuntu/Windows 从未暴露。
+- **代码根治（`python/src/agentplay/server.py`）**：`_Server.server_bind` 保留 Windows `SO_EXCLUSIVEADDRUSE` 设置，随后不再调 `HTTPServer.server_bind`，改为直接调用 `socketserver.TCPServer.server_bind(self)` 并用 `self.server_address[:2]` 设置 `self.server_name = host`、`self.server_port = port`。本服务仅绑定 `127.0.0.1` 回环地址，改动前检索 `python/src` 与 `python/tests` 确认无 `server_name` 业务消费方，因此完全不需要 FQDN/反向 DNS；这也使每次 `serve()` 启动在所有平台上都省去一次 DNS 往返。`smoke.mjs` 子进程启动参数同时加 `'-u'` 保证输出即时无缓冲。
+- **永久回归测试**：`test_remediation_s_server.py` 新增 `test_serve_bind_never_performs_reverse_dns_lookup`——用 monkeypatch 将 `socket.getfqdn`、`socket.gethostbyaddr`、`socket.gethostbyname_ex` 全部替换为抛 `AssertionError` 的函数，断言 `serve(0, ...)` 仍正常绑定非零端口、`server_name == '127.0.0.1'`、`server_port` 一致，并启动 `serve_forever` 后 `GET /api/status` 返回 200 JSON。
+- **本地验证**：`ruff check src tests --no-cache` 通过；`test_remediation_s_server.py`、`test_remediation_t18_fixes.py`、`test_remediation_actions_wiring.py` 共 **82 passed**；本地真实 Chromium 下 `smoke.mjs` 三场景 **exit 0（12.8s）**、`extended.mjs` **PASS**（`nonExemptErrors: []`）。
+- **修复后云端复跑结果**：（推送后按云端实际 run ID 与 job 结果回填）

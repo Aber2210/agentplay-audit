@@ -103,7 +103,7 @@ function importDemoMaps(home) {
 }
 
 async function startAgentplayView(home, extraEnv = {}, spawnedRegistry = null) {
-  const child = spawn(PYTHON, ['-m', 'agentplay', 'view', '--no-open', '--no-build', '--port', '0'], {
+  const child = spawn(PYTHON, ['-u', '-m', 'agentplay', 'view', '--no-open', '--no-build', '--port', '0'], {
     cwd: ROOT,
     env: { ...process.env, AGENTPLAY_HOME: home, NO_COLOR: '1', AGENTPLAY_NO_NETWORK: '1', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
