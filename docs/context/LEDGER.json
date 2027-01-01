@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2026-12-31T23:48:59+08:00",
-  "stage": "T24-clear-retained-boundaries",
+  "updated_at": "2027-01-01T19:03:13+08:00",
+  "stage": "T28-pure-refactor-scc-and-splits",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "等待 w1-viewer（T27）完成后合并前端改动、补 zod 契约测试并执行 T28 纯重构与 T29 全量集成收口",
+  "next_action": "并行执行 T28 后端/前端纯重构 subagent，验收后进入 T29 全量集成收口与 README/文档同步",
   "context_strategy": {
-    "reviewed_at": "2026-12-31T23:48:59+08:00",
+    "reviewed_at": "2027-01-01T19:03:13+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-039"
+    "last_checkpoint": "CP-040"
   },
   "tasks": [
     {
@@ -506,17 +506,26 @@
       "id": "T27",
       "priority": "P1",
       "title": "清零批次 D（Viewer 与 JSON Schema）：未记录指标次级汇总全点 n/a、大 map gcTime 缩短、at URL 保留并与 playhead 防循环同步、盲改点击展开事件列表并 seek、Python/TS totals/outcome 跨语言差分样本库、httpSource fetch 超时与 abort 区分、JSON Schema skippedLines minimum:0 与差分用例对齐、package version 对齐 0.2.2、viewer 96MiB 上限确认",
-      "status": "in_progress",
-      "notes": "w1-viewer 正在 viewer/ 与 schema/ 内完成 P1-5/P1-6/P1-7/P1-10/P2-3/P2-8/P2-9/P2-12 及协调者追加的 CTA 文案与隐私链接常量小项；已观察到 viewer 与 schema 文件在其白名单内推进。T24–T26 已完成并提交 b63785d（合并后端全量 pytest 1357 passed）。",
-      "next_action": "待 w1-viewer 完成通知到达后审阅其报告、添加契约 fixture 的 Vitest zod 校验测试、执行 T28 纯重构（破环/表驱动/_indexers/sessionMapModel 拆分）"
+      "status": "done",
+      "notes": "Wave 1 Viewer/JSON Schema（w1-viewer）代码已在磁盘完成；该子代理在最后一次全量 Vitest coverage 与 tsc 通过之后、可选的额外 vite build 步骤中跨约 19 小时空闲期导致任务句柄失效未送达报告。协调者核实所有源码/测试修改均早于其最后一次通过的 Vitest coverage 与 tsc 运行，独立接管补加了跨语言契约 fixture 的 zod Vitest 测试 t28ContractFixtures.test.ts（首次 import.meta.url 在 Vite SSR 下非 file scheme 已改为项目惯例 process.cwd 路径），并重跑全量门禁全部通过。提交于 49893eb。",
+      "evidence": [
+        "提交 49893eb（34 files：viewer/**、schema/agentplay-v1.schema.json、schema/differential-cases.json、docs/signup-endpoint.md 与新增 t28ContractFixtures.test.ts）",
+        "逐项磁盘核实：P1-5 telemetry.ts 增加 eventsHaveRecordedTokens/eventsHaveRecordedCost 分组判断，ModelsCard per-model、TaskDetail、Counters 等次级汇总显示 n/a（新增 telemetryGroups.test.tsx）；P1-6 NORMAL_MAP_GC_MS=10min、LARGE_MAP_GC_MS=60s 且处理 TanStack Removable 只升不降 gcTime 的内部更新；P1-7 useSeekParam 保留 URL at（仅 URL 有 at 时同步）、playhead 变化 throttleMs 150 replace 写回并用 pendingSeq/lastAppliedUrlAt 防循环回拉；P1-10 Review 盲改点击展开 aria-controls=review-blind-edits 事件列表并逐项 seek；P2-3 新增 totalsOutcomeDifferential.json 20 个样本 × 33 数值字段 + 2 字典字段并覆盖全部 7 种 outcome 标签严格相等；P2-8 httpSource.ts fetchWithTimeout（API_TIMEOUT_MS=15000、MAP_FETCH_TIMEOUT_MS=45000），超时抛 code='timeout' 不触发 isUrlFailure 重试、用户切 session abort 保留原 AbortError；P2-9 skippedLines 加 minimum:0 且 skippedLines_negative 转为双侧 False parity 并补 cat/source/cause 等开放枚举 divergence 用例；P2-12 viewer version 对齐 0.2.2；追加项 CTA 文案改为诚实了解团队版而非承诺即时配置 PR、PRIVACY_POLICY_URL 集中常量与 AccountGate enabled:false 隐藏/隐私链接。",
+        "新增测试：viewer/src/core/totalsOutcomeDifferential.test.ts、viewer/src/explorer/telemetryGroups.test.tsx、viewer/src/core/t28ContractFixtures.test.ts（6 个跨语言 fixture 全过 sessionMapSchema.parse 与 minEvents/minCalls 断言）"
+      ],
+      "verification": [
+        "协调者现场运行 viewer tsc -b --noEmit：rc=0；strict tsc --noUnusedLocals --noUnusedParameters --incremental false：rc=0",
+        "协调者现场运行全量 vitest run --coverage：69 个测试文件 633 tests 全部通过（rc=0），覆盖率 Statements 95.38% (4366/4577)、Branches 87.07% (3489/4007)、Functions 94.93% (1105/1164)、Lines 96.71% (3766/3894)，全过 92/80/90/93 门槛",
+        "Python 全量集成 pytest（在 schema/agentplay-v1.schema.json minimum:0 与 differential-cases.json 更新下）：1357 passed, 2 skipped（含 test_schema_differential.py 与 test_all_package_versions_stay_in_sync）；check_clean 对全部 33 个 viewer/schema 改动与新增文件逐行 scan_line 为 0 命中"
+      ]
     },
     {
       "id": "T28",
       "priority": "P2",
       "title": "阶段 II 纯重构清零：P2-1 破 builder↔_builder_claude 环与 store→builder 反向引用（_builder_engine.py/纯文档模块下沉/account 公开 atomic_write，AST 0 模块 SCC，14 金标零变化）、P2-2 source.py walker 表驱动与 _indexers.py 纯移动拆分、P2-3 sessionMapModel.ts 按段纯移动拆 treeLayout/lensTotals/eventDescribe 并 re-export、非 GitHub scp remote 清洗核验",
-      "status": "pending",
-      "notes": "必须在 Wave 1 功能改动全部合并并跑通后进行，作为纯移动重构单独提交：公开 import 路径与函数签名保持兼容，14 金标零变化，Python AST 强连通分量检查为 0 环，全量 pytest/vitest 通过。",
-      "next_action": "Wave 1 全部合并通过后派纯重构 subagent（后端一个、前端一个，文件不重叠）"
+      "status": "in_progress",
+      "notes": "开始 T28 纯移动重构（P2-1 破环含 builder↔_builder_claude 与 materialize 包内部环、store→builder 反向依赖解耦、account 公开 atomic_write；P2-2 source.py 13 个 indexer 移 local/_indexers.py 为 mixin 并表驱动 rglob；P2-3 sessionMapModel.ts 纯移动拆 treeLayout/lensTotals/eventDescribe 并共享基础模块防循环 re-export）。拆给 t28-py 与 t28-ts 两个并行 subagent，文件写白名单严格不重叠，均不跑 vite build、不 commit，由协调者统一验收与提交。",
+      "next_action": "派发 t28-py 与 t28-ts 两个并行纯重构 subagent，完成后验收 AST 0 模块 SCC、14 金标零变化、公开 export 集合不变与全量 pytest/Vitest"
     },
     {
       "id": "T29",
@@ -1222,6 +1231,11 @@
       "at": "2026-12-31T23:48:58+08:00",
       "command": "Wave 1A/1B/1C independent verification by lead",
       "result": "PASS: C suites 32 passed; S suites 127 passed; goldens 14/14 unchanged; check_clean --strict clean"
+    },
+    {
+      "at": "2027-01-01T19:03:12+08:00",
+      "command": "Wave 1D viewer tsc + strict tsc + vitest --coverage + check_clean",
+      "result": "PASS: tsc 0 errors; 69 files 633 tests passed; coverage 95.38/87.07/94.93/96.71; check_clean 0 hits"
     }
   ],
   "checkpoints": [
@@ -1584,6 +1598,15 @@
       "strategy_review": "节点策略回顾：Wave 1 严格按文件写白名单并行 4 个子代理效果显著——T24/T25/T26 三方零越界、共享 cache 接口契约一次对接成功，合并后未改任何一行代码即全量 Python 1357 passed、14 组金标 0 diff、ruff 与 py311 AST 全过。主协调者先行提交的代码均用显式白名单排除仍在运行的 V 的文件（viewer/ 与 schema/*.json），避免把半成品混入提交；T28 纯重构必须等 V 完成后基于最新源码行号执行，并同时解掉静态分析发现的两个 SCC（builder↔_builder_claude 与 materialize 包内部环）。沙箱与 hook 纪律继续保持。",
       "git_head": "b63785d5c24d7da0bd499d2c6a67ae37cb5abe81",
       "next_action": "等待 w1-viewer（T27）完成后合并前端改动、补 zod 契约测试并执行 T28 纯重构与 T29 全量集成收口"
+    },
+    {
+      "id": "CP-040",
+      "at": "2027-01-01T19:03:13+08:00",
+      "stage": "T28-pure-refactor-scc-and-splits",
+      "title": "T27 完成并提交 49893eb（前端 633 测试全过），启动 T28 纯重构",
+      "strategy_review": "节点策略回顾：跨会话空闲导致 w1-viewer 任务句柄失效与报告丢失，但磁盘工作区保存了全部代码；协调者通过文件 mtime 时序证明全部源码编辑早于最后一次通过的 vitest_cov2 与 tsc_b3，避免盲目重做或覆盖成品，只补齐跨语言契约 Vitest 测试与一次干净全量 coverage 验证即安全收口。这再次印证‘代码先落盘并本地提交、LEDGER 记录哈希’策略在长跑任务中的价值。T28 拆为后端（P2-1/P2-2）与前端（P2-3 纯移动）两个严格不相交的 subagent，明确禁止 vite build 和子代理 commit，所有测试命令必须带超时与日志落盘，确保纯重构可快速收敛。",
+      "git_head": "49893eb32b7b6445d8a9f60ed98dfd42420b292c",
+      "next_action": "并行执行 T28 后端/前端纯重构 subagent，验收后进入 T29 全量集成收口与 README/文档同步"
     }
   ]
 }
