@@ -1,4 +1,5 @@
 import { srcSeqOf } from '@/core/sessionMapModel';
+import { hasRecordedCost } from '@/core/telemetry';
 import {
   useCallback,
   useEffect,
@@ -6,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from 'react';
 import { CalendarBlankIcon, MapTrifold } from '@phosphor-icons/react';
@@ -376,9 +378,16 @@ export function SessionExplorer({
 }
 
 /** The sidebar column's slot: the explorer's full height, scrolling inside. */
-function SidebarSlot({ children }: { children: ReactNode }) {
+function SidebarSlot({
+  children,
+  onKeyDown,
+}: {
+  children: ReactNode;
+  onKeyDown?: ComponentProps<'aside'>['onKeyDown'];
+}) {
   return (
     <aside
+      onKeyDown={onKeyDown}
       aria-label="Session explorer sidebar"
       className="h-full min-h-0 min-w-0"
     >
@@ -547,22 +556,68 @@ function MapPlayer({
   );
 }
 
-/** `?at=<seq>`: a deep link to one event (e.g. from an error row or a badge).
- * Seeks the replay to the event carrying that `seq` (or that index when no
- * event carries it), then drops the param so a later seek is not undone. */
-function useSeekParam(map: SessionMap, seek: (index: number) => void) {
-  const [at, setAt] = useQueryState('at', parseAsInteger);
+
+/**
+ * Two-way `?at=<srcSeq>` sync between the URL and the playhead:
+ * - Only seeks from URL changes of `at` (deep links, `setAt` jumps, external
+ *   history edits), never from `pb.p` alone, so a manual seek is never pulled
+ *   back by a stale `at`. `srcSeqOf`, not `e.seq`, because scoped maps renumber.
+ * - Falls back to the clamped index when no event carries `at` and canonicalizes
+ *   URL `at` to the resolved event's whole-session `srcSeqOf` via `replace`.
+ * - Writes playhead `srcSeqOf` back to URL only when URL already has `at` (plain
+ *   browsing never pollutes URL with `at`), with `history: 'replace'` and 150ms
+ *   throttle. Loops cannot form: a write-back sets `at` to the current playhead
+ *   seq, so the URL->playhead effect sees playhead already at `at` and skips seek.
+ * - Pending-URL-seek ref prevents the mount commit from overwriting a deep-link
+ *   `at` with the default playhead position before the deep-link seek lands.
+ */
+function useSeekParam(map: SessionMap, seek: (index: number) => void, p: number) {
+  const [atRaw, setAt] = useQueryState('at', parseAsInteger);
+  const at = atRaw ?? null;
+  const lastAppliedUrlAt = useRef<number | null>(null);
+  const pendingSeq = useRef<number | null>(null);
+  const pRef = useRef(p);
+  pRef.current = p;
+
+  useEffect(() => {
+    if (at == null) {
+      lastAppliedUrlAt.current = null;
+      pendingSeq.current = null;
+      return;
+    }
+    if (at === lastAppliedUrlAt.current) return;
+    const n = map.events.length;
+    if (!n) return;
+    const bySeq = map.events.findIndex((e) => srcSeqOf(e) === at);
+    const idx = bySeq >= 0 ? bySeq : Math.max(0, Math.min(n - 1, at));
+    const targetSeq = srcSeqOf(map.events[idx]) ?? at;
+    lastAppliedUrlAt.current = at;
+    const curIdx = Math.max(0, Math.min(n - 1, pRef.current));
+    if (srcSeqOf(map.events[curIdx]) !== targetSeq) {
+      pendingSeq.current = targetSeq;
+      seek(idx);
+    } else {
+      pendingSeq.current = null;
+    }
+    if (targetSeq !== at) {
+      void setAt(targetSeq, { history: 'replace', throttleMs: 0 });
+    }
+  }, [at, map.events, seek, setAt]);
+
   useEffect(() => {
     if (at == null) return;
     const n = map.events.length;
-    if (n) {
-      // `srcSeqOf`, not `e.seq`: a task or model scope renumbers `seq`, and a
-      // link (or a task's error tag) names the whole-session event.
-      const bySeq = map.events.findIndex((e) => srcSeqOf(e) === at);
-      seek(bySeq >= 0 ? bySeq : Math.max(0, Math.min(n - 1, at)));
+    if (!n || p < 0 || p >= n) return;
+    const seq = srcSeqOf(map.events[p]);
+    if (seq == null) return;
+    if (pendingSeq.current != null) {
+      if (seq !== pendingSeq.current) return;
+      pendingSeq.current = null;
     }
-    void setAt(null);
-  }, [at, map.events, seek, setAt]);
+    if (seq !== at) void setAt(seq, { history: 'replace', throttleMs: 150 });
+  }, [p, at, map.events, setAt]);
+
+  return setAt;
 }
 
 /** URL-backed sidebar tab. */
@@ -644,26 +699,25 @@ function MapPlayerBody({
   const model = useMapModel(map);
   const playback = usePlaybackWindow(map);
   const { pb } = playback;
-  useSeekParam(map, playback.seek);
+  const setAt = useSeekParam(map, playback.seek, pb.p);
   // A task row's error tag, or an Errors row the scope hides (`task` null when
   // that error has none: the task filter is cleared). Scope, tab and `at` change in one URL update, so the
   // replay re-scoped to the task is the one that seeks: `at` is a `seq`, which
   // survives the re-scope where an index would not. The model filter and the
   // agent lens are cleared so they can't hide the error being jumped to (the
   // Errors tab lists every agent's errors).
-  const [, setAt] = useQueryState('at', parseAsInteger);
   const jumpToTaskErrors = useCallback(
     (task: number | null, seq: number) => {
       x.setScope((s0) => ({ ...s0, task, model: null }), { clearLens: true });
       void url.setSideTab('errors');
-      void setAt(seq);
+      void setAt(seq, { history: 'replace', throttleMs: 0 });
     },
     [x, url, setAt]
   );
   const jumpToSeqClearingScope = useCallback(
     (seq: number) => {
       x.setScope((s0) => ({ ...s0, task: null, model: null }), { clearLens: true });
-      void setAt(seq);
+      void setAt(seq, { history: 'replace', throttleMs: 0 });
     },
     [x, setAt]
   );
@@ -683,6 +737,7 @@ function MapPlayerBody({
   const toolbar = useMemo(
     () => (
       <ExplorerToolbar
+        costRecorded={hasRecordedCost(x.fullMap.session.agentTool)}
         tasks={x.tasks}
         task={scope.task}
         onTask={onTaskFilter}
@@ -698,6 +753,7 @@ function MapPlayerBody({
       />
     ),
     [
+      x.fullMap.session.agentTool,
       x.tasks,
       scope.task,
       onTaskFilter,
@@ -756,7 +812,7 @@ function MapPlayerBody({
 
   return (
     <>
-      <SidebarSlot>
+      <SidebarSlot onKeyDown={playback.onKeyDown}>
         <ExplorerSidebar
           x={x}
           model={model}
@@ -827,6 +883,7 @@ function MapPlayerBody({
               inspector={
                 subInfo ? (
                   <SubagentInspector
+                    agentTool={x.fullMap.session.agentTool}
                     sub={subInfo}
                     tasks={x.tasks}
                     startedAt={x.fullMap.session.startedAt}

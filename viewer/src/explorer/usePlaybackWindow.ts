@@ -122,7 +122,7 @@ export function usePlaybackWindow(map: SessionMap) {
     [jumpWhere]
   );
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const t = e.target as HTMLElement;
     if (t.closest('input, textarea, select, [contenteditable]')) return;
     // Focused buttons/tabs keep Space/Enter/arrows for their own activation and

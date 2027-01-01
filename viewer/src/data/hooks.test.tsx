@@ -15,6 +15,8 @@ import {
   type SessionMap,
 } from '@/core/schema';
 import {
+  LARGE_MAP_GC_MS,
+  NORMAL_MAP_GC_MS,
   hookDetailKey,
   promptImagesKey,
   sessionExplorerMapBatchKey,
@@ -659,5 +661,53 @@ describe('T22 status polling invalidation and large-map prefetch guard', () => {
     expect(
       client.getQueryData(sessionExplorerMapDocKey('test-source', 's2', 'h-s2'))
     ).toBeUndefined();
+  });
+});
+
+describe('useSessionExplorerMap large-map gcTime', () => {
+  it('uses the short gcTime for a loaded large map and normal gcTime for small maps and prefetches', async () => {
+    const m = makeSource();
+    m.maps.mockImplementation(async (ids: string[]) => batch(ids.map((id) => found(id))));
+    const bigEvents = Array.from({ length: 10_001 }, (_, i) => ({
+      seq: i,
+      t: i,
+      agent: 'main',
+      kind: 'read',
+      err: false,
+    }));
+    m.fetchMap.mockImplementation(async (meta: SessionExplorerMapMeta) => ({
+      ...mapDoc(meta.sessionId),
+      events: meta.sessionId === 'big' ? bigEvents : [],
+    }));
+
+    const view = mount(m.source, <MapProbe sessionId="small" listIds={['small', 'n1', 'n2']} />);
+    await waitFor(() => view.text('m-data') === 'small', 'small map loaded');
+    await waitFor(
+      () =>
+        client.getQueryData(sessionExplorerMapDocKey('test-source', 'n1', 'h-n1')) !== undefined,
+      'small neighbour prefetched'
+    );
+    const smallQuery = client
+      .getQueryCache()
+      .find({ queryKey: sessionExplorerMapDocKey('test-source', 'small', 'h-small') });
+    const neighbourQuery = client
+      .getQueryCache()
+      .find({ queryKey: sessionExplorerMapDocKey('test-source', 'n1', 'h-n1') });
+    expect(smallQuery?.gcTime).toBe(NORMAL_MAP_GC_MS);
+    expect(neighbourQuery?.gcTime).toBe(NORMAL_MAP_GC_MS);
+
+    const bigView = mount(m.source, <MapProbe sessionId="big" listIds={['big', 'n1', 'n2']} />);
+    await waitFor(() => bigView.text('m-data') === 'big', 'large map loaded');
+    await waitFor(() => {
+      const q = client
+        .getQueryCache()
+        .find({ queryKey: sessionExplorerMapDocKey('test-source', 'big', 'h-big') });
+      return q?.gcTime === LARGE_MAP_GC_MS;
+    }, 'large map gcTime shortened');
+    const bigQuery = client
+      .getQueryCache()
+      .find({ queryKey: sessionExplorerMapDocKey('test-source', 'big', 'h-big') });
+    expect(bigQuery?.options.gcTime).toBe(LARGE_MAP_GC_MS);
+    expect(bigQuery?.gcTime).toBe(LARGE_MAP_GC_MS);
   });
 });

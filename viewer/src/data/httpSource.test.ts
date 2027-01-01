@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { httpSource, probeServer } from './httpSource';
+import {
+  API_TIMEOUT_MS,
+  MAP_FETCH_TIMEOUT_MS,
+  fetchWithTimeout,
+  httpSource,
+  probeServer,
+} from './httpSource';
+import { fetchMapWithRetry, isUrlFailure } from '@/core/maps';
 import { SESSION_MAP_BATCH_MAX } from './source';
+import { SessionExplorerError } from './errors';
 
 const BASE = 'https://api.test';
 
@@ -54,7 +62,7 @@ describe('httpSource identity and status', () => {
     expect(status.available).toBe(true);
     expect(status.mapCount).toBe(2);
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/status`, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal),
     });
   });
 
@@ -127,7 +135,7 @@ describe('httpSource sessions', () => {
     expect(page.hasMore).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
       `${BASE}/api/sessions?from=2026-09-01&to=2026-09-30&search=fix+bug&pageSize=50&cursor=cursor-1`,
-      { headers: { Accept: 'application/json' } }
+      { headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal) }
     );
   });
 
@@ -137,7 +145,7 @@ describe('httpSource sessions', () => {
     expect(page.sessions).toEqual([]);
     expect(page.hasMore).toBe(false);
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions?`, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal),
     });
   });
 
@@ -211,6 +219,7 @@ describe('httpSource fetchMap', () => {
     expect(map.session.id).toBe('s1');
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/map/s1`, {
       credentials: 'same-origin',
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -220,6 +229,7 @@ describe('httpSource fetchMap', () => {
     expect(map.session.id).toBe('s1');
     expect(fetchMock).toHaveBeenCalledWith('https://cdn.test/s1.map', {
       credentials: 'omit',
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -259,7 +269,7 @@ describe('httpSource prompt images and hook detail', () => {
     const res = await httpSource(BASE).promptImages!('s 1');
     expect(res.turns[0].images[0]).toMatchObject({ i: 0, available: true });
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/prompt-images?id=s+1`, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal),
     });
   });
 
@@ -279,7 +289,7 @@ describe('httpSource prompt images and hook detail', () => {
     expect(res).toMatchObject({ message: 'blocked', command: 'rm -rf /' });
     expect(fetchMock).toHaveBeenCalledWith(
       `${BASE}/api/hook-detail?id=s1&uuid=uuid-1`,
-      { headers: { Accept: 'application/json' } }
+      { headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal) }
     );
   });
 
@@ -304,7 +314,7 @@ describe('probeServer', () => {
     );
     await expect(probeServer('https://api.test//')).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/status`, {
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json' }, signal: expect.any(AbortSignal),
     });
   });
 
@@ -335,5 +345,99 @@ describe('probeServer', () => {
   it('treats a network failure as not an agentplay server', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(probeServer(BASE)).resolves.toBe(false);
+  });
+});
+
+describe('httpSource request timeouts and caller aborts', () => {
+  const hangingFetch = (_url: unknown, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      const rejectAbort = () =>
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+      if (signal?.aborted) rejectAbort();
+      else signal?.addEventListener('abort', rejectAbort, { once: true });
+    });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('rejects a hanging status request with SessionExplorerError code timeout at default 15s', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(hangingFetch);
+    const p = httpSource(BASE).status();
+    const assertion = expect(p).rejects.toMatchObject({
+      name: 'SessionExplorerError',
+      code: 'timeout',
+    });
+    await vi.advanceTimersByTimeAsync(API_TIMEOUT_MS - 1);
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    expect(isUrlFailure(new SessionExplorerError('x', 'timeout'))).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('applies a 45s default timeout to map downloads and custom timeoutMs override', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(hangingFetch);
+    const meta = {
+      sessionId: 's1',
+      url: '/api/map/s1',
+      schemaVersion: 1,
+      contentHash: 'hash-1',
+      bytesGz: null,
+    };
+    const p = httpSource(BASE).fetchMap(meta);
+    const assertion = expect(p).rejects.toMatchObject({ code: 'timeout' });
+    await vi.advanceTimersByTimeAsync(MAP_FETCH_TIMEOUT_MS);
+    await assertion;
+
+    const short = fetchWithTimeout(`${BASE}/api/status`, { timeoutMs: 50 });
+    const shortAssertion = expect(short).rejects.toMatchObject({ code: 'timeout' });
+    await vi.advanceTimersByTimeAsync(50);
+    await shortAssertion;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('preserves caller AbortError on abort before timeout and never retries a fresh URL', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(hangingFetch);
+    const ac = new AbortController();
+    const src = httpSource(BASE);
+    const freshUrl = vi.fn().mockResolvedValue(`${BASE}/api/map/fresh`);
+    const fetchDoc = () =>
+      src.fetchMap(
+        { sessionId: 's1', url: '/api/map/s1', schemaVersion: 1, contentHash: 'hash-1', bytesGz: null },
+        { signal: ac.signal, timeoutMs: 10_000 }
+      );
+    const p = fetchMapWithRetry(`${BASE}/api/map/s1`, freshUrl, fetchDoc);
+    const assertion = expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    setTimeout(() => ac.abort(), 100);
+    await vi.advanceTimersByTimeAsync(100);
+    await assertion;
+    expect(freshUrl).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).signal).not.toBe(ac.signal);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Already-aborted caller signal rejects without waiting for the timer.
+    const pre = new AbortController();
+    pre.abort();
+    const p2 = fetchWithTimeout(`${BASE}/api/status`, { signal: pre.signal, timeoutMs: 5_000 });
+    const p2Assertion = expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(0);
+    await p2Assertion;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears the timeout timer on fast success so no later timer fires', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(async () => {
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      return jsonResponse({ success: true, available: true, mapCount: 1, latestSessionDate: null });
+    });
+    const st = await httpSource(BASE).status({ timeoutMs: 1_000 });
+    expect(st.available).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -62,6 +62,10 @@ describe('FixNowDialog', () => {
 
     const link = dialog.querySelector<HTMLAnchorElement>('a')!;
     expect(link.getAttribute('href')).toMatch(/^https:\/\//);
+    expect(link.textContent?.trim()).toBe('Learn about Entelligence for teams');
+    expect(link.getAttribute('rel')).toContain('noopener');
+    expect(link.getAttribute('rel')).toContain('noreferrer');
+    expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('target')).toBe('_blank');
 
     const radios = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]'));

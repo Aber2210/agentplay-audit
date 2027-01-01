@@ -14,7 +14,7 @@ import {
   type AccountState,
 } from '@/data/account';
 import { useSessionExplorerStatus } from '@/data/hooks';
-import { researchUrl } from '@/core/entelligence';
+import { PRIVACY_POLICY_URL, researchUrl } from '@/core/entelligence';
 import { dirRelativeUrl } from '@/data/demoSource';
 
 const key = (base: string) => ['account', base] as const;
@@ -121,6 +121,16 @@ export function WelcomeGate({ base, state }: { base: string; state: AccountState
             prompts and code never leave this machine. Disconnect any time from the top bar.
           </p>
         </details>
+        <p className="mt-2 pl-[18px] ds-text-body-xs-medium text-ds-text-subtle">
+          <a
+            href={PRIVACY_POLICY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 hover:text-ds-text-darker"
+          >
+            Privacy policy
+          </a>
+        </p>
         <div className="mt-5 flex justify-end">
           <Button
             variant="ghost"

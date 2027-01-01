@@ -1730,10 +1730,9 @@
       "group": "negative",
       "op": "replace",
       "path": "/session/skippedLines",
-      "jsonSchemaValid": true,
+      "jsonSchemaValid": false,
       "expectZod": false,
-      "value": -1,
-      "note": "schema.ts guards session.skippedLines with nonNegInt (skipped line count cannot be negative); JSON Schema types it integer|null without a minimum."
+      "value": -1
     },
     {
       "name": "session:durationMs_string",
@@ -2095,6 +2094,36 @@
       "jsonSchemaValid": true,
       "expectZod": true,
       "value": 12.5
+    },
+    {
+      "name": "event:cat_unknown_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/events/0/cat",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "custom_category",
+      "note": "schema.ts types events[].cat as open optStr so future producer categories degrade instead of failing the map; JSON Schema enum lists current tool categories."
+    },
+    {
+      "name": "event:source_unknown_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/events/0/source",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "custom_source",
+      "note": "schema.ts types events[].source as open optStr so new error/event sources degrade instead of failing the map; JSON Schema enum lists current source values."
+    },
+    {
+      "name": "event:cause_unknown_open",
+      "group": "vocab",
+      "op": "replace",
+      "path": "/events/0/cause",
+      "jsonSchemaValid": false,
+      "expectZod": true,
+      "value": "custom_cause",
+      "note": "schema.ts types events[].cause as open optStr so new delay causes degrade instead of failing the map; JSON Schema enum lists current delay causes."
     }
   ]
 }

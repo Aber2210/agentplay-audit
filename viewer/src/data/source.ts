@@ -10,6 +10,8 @@ import type {
 
 export interface SourceCallOptions {
   signal?: AbortSignal;
+  /** override the source's default request timeout (ms); httpSource only */
+  timeoutMs?: number;
 }
 
 export interface SessionsParams {

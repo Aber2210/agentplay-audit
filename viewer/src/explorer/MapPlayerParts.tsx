@@ -5,6 +5,7 @@ import type {
 } from '@/core/schema';
 import { EmptyState } from '@/components/EmptyState';
 import { agentToolLabel, sessionTitle } from './SessionList';
+import { hasRecordedTokens } from '@/core/telemetry';
 import { SessionMapSvg } from './SessionMapSvg';
 import {
   ScopeStrip,
@@ -176,6 +177,7 @@ function SubagentPane({
       total={x.subs.length}
       tasks={x.tasks}
       startedAt={x.fullMap.session.startedAt}
+      agentTool={x.fullMap.session.agentTool}
       groups={groups}
       onBack={() => x.setLens('main')}
       onStep={(d) => stepSubagent(x, d)}
@@ -296,7 +298,7 @@ export function TimelineStrip({
       <ScopeStrip
         lead={`${strip.playing ? '▶ Playing' : 'Subagent'} ${subInfo.index}/${x.subs.length}`}
         name={subInfo.label}
-        meta={subStripMeta(x.fullMap.session.startedAt, subInfo)}
+        meta={subStripMeta(x.fullMap.session.startedAt, subInfo, hasRecordedTokens(x.fullMap.session.agentTool))}
         progress={
           strip.playing ? windowProgress({ start: 0, end: lastIdx }, p) : null
         }

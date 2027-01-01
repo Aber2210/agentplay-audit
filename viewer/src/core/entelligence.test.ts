@@ -5,6 +5,7 @@ import {
   prLabel,
   reviewLoopCopy,
   connectUrl,
+  PRIVACY_POLICY_URL,
 } from './entelligence';
 import type { SessionMapPr } from './schema';
 
@@ -71,5 +72,14 @@ describe('researchUrl', () => {
     expect(researchUrl('welcome')).toBe(
       'https://entelligence.ai/research/self-improving-coding-agents?src=agentplay-viewer&from=welcome'
     );
+  });
+});
+
+describe('PRIVACY_POLICY_URL', () => {
+  it('centralises on the verified Entelligence home constant without inventing a path', () => {
+    expect(PRIVACY_POLICY_URL).toBe(ENTELLIGENCE_HOME);
+    const u = new URL(PRIVACY_POLICY_URL);
+    expect(u.protocol).toBe('https:');
+    expect(u.pathname).toBe('/');
   });
 });

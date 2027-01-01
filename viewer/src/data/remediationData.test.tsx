@@ -304,7 +304,7 @@ describe('streaming size caps and decompression budget (T2C-15)', () => {
 });
 
 describe('AbortSignal plumbing (T2C-23)', () => {
-  it('httpSource forwards AbortSignal to fetch for status, maps and fetchMap', async () => {
+  it('httpSource links caller AbortSignal into composed fetch signal for status, maps and fetchMap', async () => {
     const calls: (RequestInit | undefined)[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       calls.push(init as RequestInit | undefined);
@@ -320,7 +320,8 @@ describe('AbortSignal plumbing (T2C-23)', () => {
     await src.fetchMap(metaFor('s', 'h'), { signal: ac.signal });
     await probeServer('http://127.0.0.1:7317', { signal: ac.signal });
     for (const init of calls) {
-      expect(init?.signal).toBe(ac.signal);
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(init?.signal).not.toBe(ac.signal);
     }
   });
 

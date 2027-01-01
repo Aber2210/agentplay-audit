@@ -412,12 +412,16 @@ export function taskStripMeta(
   return parts.join(' · ');
 }
 
-export function subStripMeta(startedAt: string, s: SubagentInfo): string {
+export function subStripMeta(
+  startedAt: string,
+  s: SubagentInfo,
+  recordedTokens = true
+): string {
   return [
     spanLabel(startedAt, s.startT, s.endT),
     `${s.calls} calls`,
     costLabel(s.cost),
-    `${fmtTok(s.tokens)} tokens`,
+    recordedTokens ? `${fmtTok(s.tokens)} tokens` : 'tokens n/a',
   ].join(' · ');
 }
 

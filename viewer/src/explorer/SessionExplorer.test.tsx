@@ -480,7 +480,7 @@ describe('SessionExplorer', () => {
     failed.unmount();
   });
 
-  it('consumes ?at= deep links and clears the param after seeking', async () => {
+  it('keeps ?at= in the URL, syncs playhead to URL on steps, and never loops or pulls back', async () => {
     window.history.replaceState(
       null,
       '',
@@ -488,14 +488,113 @@ describe('SessionExplorer', () => {
     );
     const view = await mountExplorer();
     expect(view.host.querySelector('svg[role="img"]')).not.toBeNull();
-    await waitFor(
-      () =>
-        window.location.search.includes('session=') &&
-        !window.location.search.includes('at=2'),
-      'at param consumed'
-    );
+    // Allow the initial deep-link seek to land on seq=2 (index 2).
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(new URLSearchParams(window.location.search).get('at')).toBe('2');
     expect(window.location.search).toContain('session=');
-    expect(window.location.search).not.toContain('at=2');
+
+    const region = view.host.querySelector('[role="region"][aria-label^="Session replay"]')!;
+    expect(region).not.toBeNull();
+    // Initial playhead was index 5; deep link moved it to index 2 (seq 2), so
+    // ArrowRight must land on seq 3 (proves the deep-link seek happened).
+    act(() => {
+      region.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '3', 'at updated to 3');
+    expect(window.location.search).toContain('session=');
+
+    // Stepping back updates at back to 2 rather than being pulled back to 3.
+    act(() => {
+      region.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '2', 'at updated back to 2');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(new URLSearchParams(window.location.search).get('at')).toBe('2');
+    view.unmount();
+  });
+
+  it('canonicalises a missing ?at= target to the resolved event seq in URL', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?session=${encodeURIComponent(row1.sessionId)}&at=999`
+    );
+    const view = await mountExplorer();
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '5', 'clamped at written to URL');
+    expect(window.location.search).toContain('session=');
+    view.unmount();
+  });
+
+  it('leaves a plain session URL clean of at even after stepping', async () => {
+    window.history.replaceState(null, '', `/?session=${encodeURIComponent(row1.sessionId)}`);
+    const view = await mountExplorer();
+    expect(view.host.querySelector('svg[role="img"]')).not.toBeNull();
+    const region = view.host.querySelector('[role="region"][aria-label^="Session replay"]')!;
+    act(() => {
+      region.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(new URLSearchParams(window.location.search).has('at')).toBe(false);
+    view.unmount();
+  });
+
+  it('clicking an Error row keeps button focus and pressing X/R on it jumps to error and retry', async () => {
+    const errMap: SessionMap = sessionMapSchema.parse({
+      ...map,
+      events: [
+        { seq: 0, t: 0, agent: 'main', kind: 'user', chars: 5 },
+        { seq: 1, t: 1_000, agent: 'main', kind: 'exec', tool: 'Bash', err: true, errClass: 'exit_code' },
+        { seq: 2, t: 2_000, agent: 'main', kind: 'edit', tool: 'Edit', err: false },
+        { seq: 3, t: 3_000, agent: 'main', kind: 'edit', tool: 'Edit', err: false, retryOf: 1, attempt: 2 },
+        { seq: 4, t: 4_000, agent: 'main', kind: 'exec', tool: 'Bash', err: true, errClass: 'timeout' },
+      ],
+    });
+    mapReturn = mapState({ data: errMap });
+    window.history.replaceState(null, '', `/?session=${encodeURIComponent(row1.sessionId)}&at=0`);
+    const view = await mountExplorer();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const errTab = Array.from(view.host.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+      (t) => t.textContent?.includes('Errors')
+    );
+    expect(errTab).toBeDefined();
+    await clickAsync(errTab ?? null);
+    await waitFor(
+      () => view.host.querySelectorAll('aside button[aria-label*="at event"]').length === 2,
+      'error rows rendered'
+    );
+
+    const rowBtn = Array.from(
+      view.host.querySelectorAll<HTMLButtonElement>('aside button[aria-label*="at event"]')
+    ).find((b) => b.getAttribute('aria-label')?.endsWith('at event 1'))!;
+    expect(rowBtn).toBeDefined();
+    act(() => {
+      rowBtn.focus();
+      rowBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '1', 'seeked to error seq 1');
+    expect(document.activeElement).toBe(rowBtn);
+
+    // X bubbles from the focused sidebar button to the sidebar keydown handler -> replay jump('err').
+    act(() => {
+      rowBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '4', 'X jumped to next error seq 4');
+    expect(document.activeElement).toBe(rowBtn);
+
+    // R jumps to the retry event (retryOf set, seq 3).
+    act(() => {
+      rowBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => new URLSearchParams(window.location.search).get('at') === '3', 'R jumped to retry seq 3');
+    expect(document.activeElement).toBe(rowBtn);
     view.unmount();
   });
 

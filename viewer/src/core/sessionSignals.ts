@@ -6,6 +6,7 @@
  * Pure, unit-tested in `sessionSignals.test.ts`.
  */
 import type { SessionMap, SessionMapEvent } from './schema';
+import { hasRecordedCost, hasRecordedTokens } from './telemetry';
 import {
   DELAY_CAUSE_LABEL,
   ERROR_SOURCES,
@@ -248,13 +249,15 @@ export function detailRows(
   const add = (k: string, v: string, tone?: RowTone) =>
     rows.push({ k, v, tone });
   if (e.kind === 'llm') {
-    add('context in', fmtTok(ctxOf(e)));
-    add('fresh input', fmtTok(e.in ?? 0));
-    add('cache write', fmtTok(e.cw ?? 0));
-    add('cache read', fmtTok(e.cr ?? 0));
-    add('output', fmtTok(e.out ?? 0));
-    add('cost', fmtUsd(e.cost ?? 0));
-    add('session so far', fmtUsd(cumCost[i] ?? 0));
+    const tokOk = hasRecordedTokens(map.session.agentTool);
+    const costOk = hasRecordedCost(map.session.agentTool);
+    add('context in', tokOk ? fmtTok(ctxOf(e)) : 'n/a');
+    add('fresh input', tokOk ? fmtTok(e.in ?? 0) : 'n/a');
+    add('cache write', tokOk ? fmtTok(e.cw ?? 0) : 'n/a');
+    add('cache read', tokOk ? fmtTok(e.cr ?? 0) : 'n/a');
+    add('output', tokOk ? fmtTok(e.out ?? 0) : 'n/a');
+    add('cost', costOk ? fmtUsd(e.cost ?? 0) : 'n/a');
+    add('session so far', costOk ? fmtUsd(cumCost[i] ?? 0) : 'n/a');
     if (e.latency != null)
       add(
         'latency',
@@ -269,9 +272,10 @@ export function detailRows(
       add('response text', `${fmtTok(e.textChars ?? 0)} chars (not stored)`);
   } else if (e.kind === 'compaction') {
     add('trigger', e.trigger || 'auto');
-    add('before', fmtTok(e.preTokens ?? 0));
-    add('after', fmtTok(e.postTokens ?? 0));
-    add('dropped', fmtTok((e.preTokens ?? 0) - (e.postTokens ?? 0)));
+    const preOk = hasRecordedTokens(map.session.agentTool);
+    add('before', preOk ? fmtTok(e.preTokens ?? 0) : 'n/a');
+    add('after', preOk ? fmtTok(e.postTokens ?? 0) : 'n/a');
+    add('dropped', preOk ? fmtTok((e.preTokens ?? 0) - (e.postTokens ?? 0)) : 'n/a');
     if (e.ms) add('took', fmtDur(e.ms));
   } else if (e.kind === 'error') {
     const src = errSource(e);

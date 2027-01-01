@@ -10,6 +10,7 @@ import { AccountChip, WelcomeGate, useAccount } from './AccountGate';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import { PRIVACY_POLICY_URL } from '@/core/entelligence';
 const BASE = 'http://127.0.0.1:8765';
 
 const ACTIVE: AccountState = { status: 'none', email: null, enabled: true };
@@ -185,6 +186,31 @@ describe('WelcomeGate', () => {
       const view = render(<WelcomeGate base={BASE} state={state} />);
       expect(view.host.querySelector('[role="dialog"]')).toBeNull();
     }
+  });
+
+  it('shows the privacy policy link only while signup card is enabled', async () => {
+    const view = render(<WelcomeGate base={BASE} state={ACTIVE} />, makeSource(1));
+    await waitFor(() => view.host.querySelector('h1') !== null, 'card mounted');
+    const link = Array.from(view.host.querySelectorAll('a')).find(
+      (a) => a.textContent?.trim() === 'Privacy policy'
+    );
+    expect(link).toBeDefined();
+    expect(link?.getAttribute('href')).toBe(PRIVACY_POLICY_URL);
+    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(link?.getAttribute('rel')).toContain('noopener');
+    expect(link?.getAttribute('rel')).toContain('noreferrer');
+    expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
+
+    const disabled = render(
+      <WelcomeGate base={BASE} state={{ status: 'none', email: null, enabled: false }} />,
+      makeSource(1)
+    );
+    expect(disabled.host.querySelector('[role="dialog"]')).toBeNull();
+    expect(
+      Array.from(disabled.host.querySelectorAll('a')).some(
+        (a) => a.textContent?.trim() === 'Privacy policy'
+      )
+    ).toBe(false);
   });
 
   it('titles the card with the number of sessions ready', async () => {

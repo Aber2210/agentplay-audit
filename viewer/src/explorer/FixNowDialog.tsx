@@ -100,7 +100,9 @@ export function FixNowDialog({ c }: { c: SampleComment }) {
           Nothing is written from here. Entelligence compiles the rule in when
           this repo&rsquo;s next session is built, records which sessions got
           it, and holds a share back so the before/after is measured against a
-          control rather than against memory.
+          control rather than against memory. The button opens the Entelligence
+          website to learn about the hosted team offering; nothing connects PRs
+          or installs rules from this page.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +116,7 @@ export function FixNowDialog({ c }: { c: SampleComment }) {
               'shadow-[0_0_0_1px_var(--primitive-brand-green-500),0_3px_16px_-2px_var(--primitive-brand-green-400)] transition-shadow hover:shadow-[0_0_0_1px_var(--primitive-brand-green-400),0_5px_24px_-2px_var(--primitive-brand-green-400)]'
             )}
           >
-            Connect your PRs
+            Learn about Entelligence for teams
             <ArrowSquareOut size={12} aria-hidden />
           </a>
           <DialogClose

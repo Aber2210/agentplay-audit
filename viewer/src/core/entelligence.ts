@@ -15,6 +15,15 @@ import type { SessionMapPr } from './schema';
 
 export const ENTELLIGENCE_HOME = 'https://entelligence.ai/';
 
+/**
+ * Privacy policy link shown on the signup card. Centralised here so the Entelligence
+ * host literal lives in one module. Until a dedicated privacy policy page URL is
+ * verified to return HTTP 200 in production, this links to the known public site
+ * root rather than an invented `/privacy` path. Confirm the target before enabling
+ * signup by default.
+ */
+export const PRIVACY_POLICY_URL = ENTELLIGENCE_HOME;
+
 /** The research write-up the welcome card links to: why agentplay exists. */
 export const SELF_IMPROVING_AGENTS = `${ENTELLIGENCE_HOME}research/self-improving-coding-agents`;
 
@@ -29,8 +38,9 @@ export type LinkSource =
   | 'banner';
 
 /** Where a locked block's call to action points: the public site's home
- * page. There is no waitlist to send anyone to yet, so every call to action
- * lands in the same place and says the same thing. */
+ * page (tagged with `src`/`from` only). There is no self-serve PR-connection or
+ * waitlist page yet, so CTA labels invite readers to learn about the hosted
+ * team offering rather than promising instant configuration on click. */
 export function connectUrl(src: LinkSource): string {
   return `${ENTELLIGENCE_HOME}?src=agentplay-viewer&from=${src}`;
 }

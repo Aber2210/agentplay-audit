@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { agentToolLabel } from './SessionList';
 import { clockAt, dayLabel, fmtDur, fmtTok } from '@/core/sessionMapModel';
+import { hasRecordedCost, hasRecordedTokens } from '@/core/telemetry';
 import {
   taskNoun,
   type TaskSummary,
@@ -700,18 +701,20 @@ export function SubagentFacts({
   sub,
   tasks,
   startedAt,
+  agentTool,
 }: {
   sub: SubagentInfo;
   tasks: TaskWindow[];
   startedAt: string;
+  agentTool?: string;
 }) {
   const parent = taskName(tasks, sub.parentTask);
   const rows: [string, string][] = [
     ['When', spanLabel(startedAt, sub.startT, sub.endT)],
     ['Steps', `${sub.window.start + 1}–${sub.window.end + 1}`],
     ['Calls', `${sub.calls} · ${sub.requests} requests`],
-    ['Cost', costLabel(sub.cost)],
-    ['Tokens', fmtTok(sub.tokens)],
+    ['Cost', hasRecordedCost(agentTool) ? costLabel(sub.cost) : 'n/a'],
+    ['Tokens', hasRecordedTokens(agentTool) ? fmtTok(sub.tokens) : 'n/a'],
   ];
   if (sub.parentTask != null)
     rows.push([
@@ -726,10 +729,12 @@ export function SubagentInspector({
   sub,
   tasks,
   startedAt,
+  agentTool,
 }: {
   sub: SubagentInfo;
   tasks: TaskWindow[];
   startedAt: string;
+  agentTool?: string;
 }) {
   return (
     <div className="flex flex-col gap-2">
@@ -741,7 +746,7 @@ export function SubagentInspector({
           {sub.label}
         </span>
       </div>
-      <SubagentFacts sub={sub} tasks={tasks} startedAt={startedAt} />
+      <SubagentFacts sub={sub} tasks={tasks} startedAt={startedAt} agentTool={agentTool} />
       <p className="ds-text-body-xs-medium text-ds-text-subtle">
         Map and timeline show only this helper&apos;s work. Play replays its
         window; ‹ › in the strip step through helpers.
@@ -756,6 +761,7 @@ export function SubagentSidebar({
   total,
   tasks,
   startedAt,
+  agentTool,
   groups,
   onBack,
   onStep,
@@ -767,6 +773,7 @@ export function SubagentSidebar({
   total: number;
   tasks: TaskWindow[];
   startedAt: string;
+  agentTool?: string;
   groups: TouchedGroup[];
   onBack: () => void;
   onStep: (delta: number) => void;
@@ -785,7 +792,7 @@ export function SubagentSidebar({
         <span className="ds-text-body-sm-semibold text-ds-text-darker">
           {sub.label}
         </span>
-        <SubagentFacts sub={sub} tasks={tasks} startedAt={startedAt} />
+        <SubagentFacts sub={sub} tasks={tasks} startedAt={startedAt} agentTool={agentTool} />
         <div className="mt-1 flex gap-1.5">
           <button
             type="button"

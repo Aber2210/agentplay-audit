@@ -484,13 +484,13 @@ const jumpMap: SessionMap = sessionMapSchema.parse({
 });
 
 describe('T22 review jumps and retry scope clearing', () => {
-  it('clicks compaction and blind-edit values in Review to jump/seek', async () => {
+  it('toggles the Review blind-edit list and seeks a chosen blind-edit row', async () => {
     const onSeek = vi.fn();
     const onJumpCompaction = vi.fn();
-    const view = await mount(
+    const panel = (pos: number) => (
       <InsightsPanel
         map={jumpMap}
-        p={0}
+        p={pos}
         ordinals={subagentOrdinal(jumpMap)}
         review={reviewMetrics(jumpMap)}
         signals={sessionSignals(jumpMap)}
@@ -499,37 +499,68 @@ describe('T22 review jumps and retry scope clearing', () => {
         onJumpCompaction={onJumpCompaction}
       />
     );
+    const view = await mount(panel(0));
     const compBtn = view.host.querySelector<HTMLButtonElement>(
       'button[title="Jump to the next compaction (C)"]'
-    );
+    )!;
     const blindBtn = view.host.querySelector<HTMLButtonElement>(
-      'button[title="Seek to the next edit of a file never read first"]'
-    );
+      'button[title="Show or hide edits to files never read first"]'
+    )!;
     expect(compBtn).not.toBeNull();
     expect(blindBtn).not.toBeNull();
-    expect(jumpMap.events).toBeDefined();
-    await clickAsync(compBtn!);
-    expect(onJumpCompaction).toHaveBeenCalledTimes(1);
-    await clickAsync(blindBtn!);
-    expect(onSeek).toHaveBeenCalledWith(1);
+    expect(blindBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(view.host.querySelector('#review-blind-edits')).toBeNull();
 
-    // From a later playhead the blind edit target advances to the next blind edit.
-    await view.rerender(
+    await clickAsync(compBtn);
+    expect(onJumpCompaction).toHaveBeenCalledTimes(1);
+
+    await clickAsync(blindBtn);
+    expect(blindBtn.getAttribute('aria-expanded')).toBe('true');
+    const list = view.host.querySelector('#review-blind-edits')!;
+    expect(list).not.toBeNull();
+    const rows = Array.from(list.querySelectorAll('button'));
+    expect(rows).toHaveLength(reviewMetrics(jumpMap).blindEdits);
+    expect(rows[0].textContent).toContain('src/a.py');
+    expect(rows[0].textContent).toContain('#10');
+
+    await clickAsync(rows[1]);
+    expect(onSeek).toHaveBeenCalledWith(3);
+
+    await view.rerender(panel(3));
+    const after = view.host.querySelectorAll<HTMLButtonElement>('#review-blind-edits button');
+    expect(after[1].getAttribute('aria-current')).toBe('true');
+    expect(after[0].getAttribute('aria-current')).toBeNull();
+
+    const again = view.host.querySelector<HTMLButtonElement>(
+      'button[title="Show or hide edits to files never read first"]'
+    )!;
+    await clickAsync(again);
+    expect(again.getAttribute('aria-expanded')).toBe('false');
+    expect(view.host.querySelector('#review-blind-edits')).toBeNull();
+    view.unmount();
+  });
+
+  it('does not offer blind-edit expansion when blind edits are zero', async () => {
+    const cleanMap: SessionMap = sessionMapSchema.parse({
+      ...jumpMap,
+      events: [
+        { seq: 0, t: 0, agent: 'main', kind: 'read', tool: 'Read', targets: [{ file: 0, touch: 'read' }] },
+        { seq: 1, t: 100, agent: 'main', kind: 'edit', tool: 'Edit', targets: [{ file: 0, touch: 'edit' }] },
+      ],
+    });
+    expect(reviewMetrics(cleanMap).blindEdits).toBe(0);
+    const view = await mount(
       <InsightsPanel
-        map={jumpMap}
-        p={1}
-        ordinals={subagentOrdinal(jumpMap)}
-        review={reviewMetrics(jumpMap)}
-        signals={sessionSignals(jumpMap)}
+        map={cleanMap}
+        p={0}
+        ordinals={subagentOrdinal(cleanMap)}
+        review={reviewMetrics(cleanMap)}
+        signals={sessionSignals(cleanMap)}
         onJumpSource={vi.fn()}
-        onSeek={onSeek}
-        onJumpCompaction={onJumpCompaction}
+        onSeek={vi.fn()}
       />
     );
-    await clickAsync(
-      view.host.querySelector('button[title="Seek to the next edit of a file never read first"]')!
-    );
-    expect(onSeek).toHaveBeenLastCalledWith(3);
+    expect(view.host.querySelector('button[title="Show or hide edits to files never read first"]')).toBeNull();
     view.unmount();
   });
 
@@ -545,7 +576,7 @@ describe('T22 review jumps and retry scope clearing', () => {
       />
     );
     expect(view.host.querySelector('button[title="Jump to the next compaction (C)"]')).toBeNull();
-    expect(view.host.querySelector('button[title="Seek to the next edit of a file never read first"]')).toBeNull();
+    expect(view.host.querySelector('button[title="Show or hide edits to files never read first"]')).toBeNull();
     view.unmount();
   });
 

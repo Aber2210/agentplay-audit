@@ -50,7 +50,7 @@ export function ReviewLoopBlock({
     <LockedBlock
       title={copy.title}
       blurb={copy.blurb}
-      ctaLabel="Connect your PRs"
+      ctaLabel="Learn about Entelligence for teams"
       src={src}
       preview={
         <ReviewLoopSample

@@ -143,7 +143,9 @@ describe('ReviewLoopBlock', () => {
 
     const link = card.querySelector<HTMLAnchorElement>('a')!;
     expect(link.getAttribute('href')).toMatch(/^https:\/\//);
-    expect(link.textContent?.trim()).toBe('Connect your PRs');
+    expect(link.textContent?.trim()).toBe('Learn about Entelligence for teams');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
 
     view.click(view.button('See sample')!);
     expect(mode.show).toHaveBeenCalledTimes(1);

@@ -9,6 +9,7 @@ import {
   isMapFound,
   type SessionExplorerMapBatch,
   type SessionExplorerMapMeta,
+  type SessionMap,
 } from '@/core/schema';
 import { fetchMapWithRetry, mapRequestIds } from '@/core/maps';
 import { SessionExplorerError } from './errors';
@@ -105,6 +106,12 @@ export const sessionExplorerMapDocKey = (
  * sources). Some sources may issue URLs that expire, so re-resolve often. */
 const MAP_URL_STALE_MS = 60 * 1000;
 
+export const LARGE_MAP_EVENT_COUNT = 10_000;
+/** Keep small maps cached for 10 min, but release multi-megabyte large maps 1 min
+ * after they leave the screen so replaying a big session does not pin its JSON. */
+export const NORMAL_MAP_GC_MS = 10 * 60 * 1000;
+export const LARGE_MAP_GC_MS = 60 * 1000;
+
 /**
  * Batch-resolve the selected session plus the next two in the list, load the
  * selected map now and prefetch the other two into the sessionId+contentHash-keyed
@@ -160,12 +167,18 @@ export function useSessionExplorerMap(
     [source]
   );
 
+  const docKey = sessionExplorerMapDocKey(
+    source.id,
+    found?.sessionId ?? null,
+    found?.contentHash ?? null
+  );
+  const loadedEventCount = queryClient.getQueryData<SessionMap>(docKey)?.events.length;
+  const docGcTime =
+    loadedEventCount != null && loadedEventCount > LARGE_MAP_EVENT_COUNT
+      ? LARGE_MAP_GC_MS
+      : NORMAL_MAP_GC_MS;
   const doc = useQuery({
-    queryKey: sessionExplorerMapDocKey(
-      source.id,
-      found?.sessionId ?? null,
-      found?.contentHash ?? null
-    ),
+    queryKey: docKey,
     queryFn: ({ signal, queryKey }) => {
       const [, , sid, hash] = queryKey;
       const meta = (batch.data?.maps ?? []).find(
@@ -179,22 +192,32 @@ export function useSessionExplorerMap(
     },
     enabled: !!found,
     staleTime: Infinity,
-    gcTime: 10 * 60 * 1000,
+    gcTime: docGcTime,
     retry: false,
   });
+  const isLargeLoaded = (doc.data?.events.length ?? 0) > LARGE_MAP_EVENT_COUNT;
+  useEffect(() => {
+    if (!isLargeLoaded) return;
+    // TanStack `Removable.updateGcTime` only raises (`Math.max`), so lower the
+    // cache entry's gcTime explicitly once the selected map proves large.
+    const entry = queryClient
+      .getQueryCache()
+      .find({ queryKey: docKey, exact: true });
+    if (entry) entry.gcTime = LARGE_MAP_GC_MS;
+  }, [isLargeLoaded, queryClient, docKey]);
 
   // Prefetch the neighbours without blocking the selected map; skip for large
   // maps (>10k events, each ~0.6s of main-thread zod parse) and wait until the
   // selected map itself has parsed so neighbour parses never compete with it.
   useEffect(() => {
-    if (!doc.data || doc.data.events.length > 10_000) return;
+    if (!doc.data || doc.data.events.length > LARGE_MAP_EVENT_COUNT) return;
     for (const m of batch.data?.maps ?? []) {
       if (m.sessionId === sessionId || !isMapFound(m)) continue;
       void queryClient.prefetchQuery({
         queryKey: sessionExplorerMapDocKey(source.id, m.sessionId, m.contentHash),
         queryFn: ({ signal }) => loadDoc(m, signal),
         staleTime: Infinity,
-        gcTime: 10 * 60 * 1000,
+        gcTime: NORMAL_MAP_GC_MS,
       });
     }
   }, [batch.data, sessionId, queryClient, loadDoc, source.id, doc.data]);

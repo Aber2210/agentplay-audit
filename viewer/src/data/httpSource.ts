@@ -10,6 +10,51 @@ import { SessionExplorerError } from './errors';
 import { MAX_IMPORT_FILE_BYTES, parseMapBytes, readResponseBytes } from './parse';
 import { SESSION_MAP_BATCH_MAX, type SessionMapSource } from './source';
 
+export const API_TIMEOUT_MS = 15_000;
+export const MAP_FETCH_TIMEOUT_MS = 45_000;
+
+/**
+ * `fetch` with a bounded wait: aborts via an internal `AbortController` when
+ * `timeoutMs` elapses (unless the caller's own `signal` aborted first, in which
+ * case the original `AbortError` is preserved). A timeout rejects with
+ * `SessionExplorerError` code `'timeout'`, which `isUrlFailure` treats as a
+ * non-URL failure (no pointless fresh-URL retry).
+ */
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs, signal: callerSignal, ...rest } = init;
+  const limitMs = timeoutMs ?? API_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, limitMs);
+  try {
+    return await fetch(input, { ...rest, signal: controller.signal });
+  } catch (err) {
+    if (timedOut && !callerSignal?.aborted) {
+      throw new SessionExplorerError(
+        `Request timed out after ${limitMs}ms`,
+        'timeout'
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
 async function failure(r: Response, what: string): Promise<SessionExplorerError> {
   let code = r.status === 404 ? 'not_found' : 'internal_error';
   try {
@@ -46,16 +91,17 @@ async function json(r: Response, what: string): Promise<unknown> {
  */
 export function httpSource(baseUrl: string): SessionMapSource {
   const base = baseUrl.replace(/\/+$/, '');
-  const get = (path: string, signal?: AbortSignal) =>
-    fetch(`${base}${path}`, {
+  const get = (path: string, options?: { signal?: AbortSignal; timeoutMs?: number }) =>
+    fetchWithTimeout(`${base}${path}`, {
       headers: { Accept: 'application/json' },
-      ...(signal ? { signal } : {}),
+      timeoutMs: options?.timeoutMs ?? API_TIMEOUT_MS,
+      ...(options?.signal ? { signal: options.signal } : {}),
     });
   return {
     id: `http:${base}`,
     label: 'Local sessions',
     async status(options) {
-      const r = await get('/api/status', options?.signal);
+      const r = await get('/api/status', options);
       if (!r.ok) throw await failure(r, 'status');
       return sessionExplorerStatusSchema.parse(await json(r, 'status'));
     },
@@ -66,7 +112,7 @@ export function httpSource(baseUrl: string): SessionMapSource {
       if (params.search) qs.set('search', params.search);
       if (params.pageSize) qs.set('pageSize', String(params.pageSize));
       if (params.cursor) qs.set('cursor', params.cursor);
-      const r = await get(`/api/sessions?${qs.toString()}`, options?.signal);
+      const r = await get(`/api/sessions?${qs.toString()}`, options);
       if (!r.ok) throw await failure(r, 'sessions');
       return sessionExplorerSessionsSchema.parse(await json(r, 'sessions'));
     },
@@ -75,7 +121,7 @@ export function httpSource(baseUrl: string): SessionMapSource {
       for (const id of ids.slice(0, SESSION_MAP_BATCH_MAX)) {
         qs.append('session_id', id);
       }
-      const r = await get(`/api/map?${qs.toString()}`, options?.signal);
+      const r = await get(`/api/map?${qs.toString()}`, options);
       if (!r.ok) throw await failure(r, 'map');
       return sessionExplorerMapBatchSchema.parse(await json(r, 'map'));
     },
@@ -84,8 +130,9 @@ export function httpSource(baseUrl: string): SessionMapSource {
       // is supplied by the source (not this server), so it must not carry credentials.
       const absolute = /^[a-z]+:\/\//i.test(meta.url);
       const signal = options?.signal;
-      const r = await fetch(absolute ? meta.url : `${base}${meta.url}`, {
+      const r = await fetchWithTimeout(absolute ? meta.url : `${base}${meta.url}`, {
         credentials: absolute ? 'omit' : 'same-origin',
+        timeoutMs: options?.timeoutMs ?? MAP_FETCH_TIMEOUT_MS,
         ...(signal ? { signal } : {}),
       });
       if (!r.ok) {
@@ -98,13 +145,13 @@ export function httpSource(baseUrl: string): SessionMapSource {
     },
     async promptImages(sessionId, options) {
       const qs = new URLSearchParams({ id: sessionId });
-      const r = await get(`/api/prompt-images?${qs.toString()}`, options?.signal);
+      const r = await get(`/api/prompt-images?${qs.toString()}`, options);
       if (!r.ok) throw await failure(r, 'promptImages');
       return promptImagesResponseSchema.parse(await json(r, 'promptImages'));
     },
     async hookDetail(sessionId, uuid, options) {
       const qs = new URLSearchParams({ id: sessionId, uuid });
-      const r = await get(`/api/hook-detail?${qs.toString()}`, options?.signal);
+      const r = await get(`/api/hook-detail?${qs.toString()}`, options);
       if (!r.ok) throw await failure(r, 'hookDetail');
       return hookDetailResponseSchema.parse(await json(r, 'hookDetail'));
     },
@@ -126,8 +173,9 @@ export async function probeServer(
 ): Promise<boolean> {
   try {
     const signal = options?.signal;
-    const r = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/status`, {
+    const r = await fetchWithTimeout(`${baseUrl.replace(/\/+$/, '')}/api/status`, {
       headers: { Accept: 'application/json' },
+      timeoutMs: API_TIMEOUT_MS,
       ...(signal ? { signal } : {}),
     });
     if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) {

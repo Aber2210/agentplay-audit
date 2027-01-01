@@ -4,6 +4,7 @@
  * rule here is unit-tested in `sessionMapModel.test.ts`.
  */
 import type { FileOp, SessionMap, SessionMapEvent } from './schema';
+import { hasRecordedCost, hasRecordedTokens } from './telemetry';
 
 export type NodeType =
   | 'root'
@@ -1845,8 +1846,8 @@ export function describeEvent(
   switch (e.kind) {
     case 'llm':
       return {
-        title: `${e.model || 'model'} · ${fmtUsd(e.cost ?? 0)}`,
-        detail: `${fmtTok(ctxOf(e))} context in · ${fmtTok(e.out ?? 0)} out${e.latency ? ` · ${fmtDur(e.latency)} latency` : ''}`,
+        title: `${e.model || 'model'} · ${hasRecordedCost(map.session.agentTool) ? fmtUsd(e.cost ?? 0) : 'n/a'}`,
+        detail: `${hasRecordedTokens(map.session.agentTool) ? `${fmtTok(ctxOf(e))} context in · ${fmtTok(e.out ?? 0)} out` : 'tokens n/a'}${e.latency ? ` · ${fmtDur(e.latency)} latency` : ''}`,
       };
     case 'error':
       return {

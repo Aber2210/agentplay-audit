@@ -29,6 +29,8 @@ interface Props {
   onTask: (n: number | null) => void;
   /** the Agent picker's rows (`agentOptions`); empty hides the picker */
   agents: AgentOption[];
+  /** whether agent rows have recorded cost telemetry; default true */
+  costRecorded?: boolean;
   /** the agent lens: `main` or a subagent id */
   lens: string;
   lensLabel: string | null;
@@ -200,7 +202,7 @@ function TaskPicker({ tasks, task, onTask }: Props) {
   );
 }
 
-function AgentPicker({ agents, lens, lensLabel, onLens }: Props) {
+function AgentPicker({ agents, lens, lensLabel, onLens, costRecorded = true }: Props) {
   const subCount = agents.length - 1;
   const subNoun = `${subCount} subagent${subCount === 1 ? '' : 's'}`;
   return (
@@ -228,7 +230,7 @@ function AgentPicker({ agents, lens, lensLabel, onLens }: Props) {
                   <Tick on={lens === a.id} />
                   <span className="min-w-0 truncate">{a.label}</span>
                   <Meta>
-                    {a.calls} calls · {fmtUsd(a.cost)}
+                    {a.calls} calls · {costRecorded ? fmtUsd(a.cost) : 'n/a'}
                   </Meta>
                 </CommandItem>
               ))}

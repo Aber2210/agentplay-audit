@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { parseAsString, parseAsStringEnum, useQueryState } from 'nuqs';
 import type { SessionMap, SessionMapEvent } from '@/core/schema';
 import { X } from '@phosphor-icons/react';
@@ -30,7 +30,11 @@ import {
   type ErrorSource,
   type ReviewMetrics,
 } from '@/core/sessionMapModel';
-import { hasRecordedCost, hasRecordedTokens } from '@/core/telemetry';
+import {
+  eventsHaveRecordedCost,
+  hasRecordedCost,
+  hasRecordedTokens,
+} from '@/core/telemetry';
 import {
   detailRows,
   momentUrl,
@@ -47,6 +51,7 @@ import {
   kindStyle,
 } from '@/core/eventColors';
 import {
+  eventModels,
   summarizeEvents,
   taskNoun,
   type ModelUsage,
@@ -310,22 +315,24 @@ function InsightsPanelImpl({
   | 'inScope'
 > & { onSeek?: (index: number) => void }) {
   const at = useMemo(() => signalsAt(map.events, p), [map.events, p]);
-  const nextBlindIndex = useMemo(() => {
-    const list = blindEditIndices(map);
-    return list.find((i) => i > p) ?? list[0];
-  }, [map, p]);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <CountersCard map={map} p={p} ctxNow={at.ctxNow} />
-      <SignalsCard at={at} session={signals} onJumpSource={onJumpSource} />
+      <SignalsCard
+        at={at}
+        session={signals}
+        onJumpSource={onJumpSource}
+        recordedTokens={hasRecordedTokens(map.session.agentTool)}
+      />
       <CategoriesCard map={map} />
       <AgentsCard map={map} ordinals={ordinals} />
-      <ModelsCard models={models} model={model} onSelect={onSelectModel} />
+      <ModelsCard models={models} model={model} onSelect={onSelectModel} map={map} />
       <ReviewCard
         review={review}
         signals={signals}
         inScope={inScope}
-        nextBlindIndex={nextBlindIndex}
+        map={map}
+        p={p}
         onSeek={onSeek}
         onJumpCompaction={onJumpCompaction}
       />
@@ -648,8 +655,14 @@ function SessionSummary({
           [noun.many, String(taskCount)],
           ['Requests', String(summary.requests)],
           ['Tool calls', String(summary.calls)],
-          ['Cost', costLabel(summary.cost)],
-          ['Tokens', fmtTok(summary.tokens)],
+          [
+            'Cost',
+            hasRecordedCost(map.session.agentTool) ? costLabel(summary.cost) : 'n/a',
+          ],
+          [
+            'Tokens',
+            hasRecordedTokens(map.session.agentTool) ? fmtTok(summary.tokens) : 'n/a',
+          ],
           ['Agents', String(summary.agents.length)],
           [
             'Files',
@@ -747,18 +760,38 @@ function ProducedRow({
   );
 }
 
-/** Per-model cost share; clicking a model scopes the explorer to it. */
+/** Per-model cost share; clicking a row scopes the explorer to that model.
+ * Cost is `n/a` for a model group whose events never recorded cost/tokens. */
 function ModelsCard({
   models,
   model,
   onSelect,
+  map,
 }: {
   models: ModelUsage[];
   model: string | null;
   onSelect?: (model: string) => void;
+  map: SessionMap;
 }) {
+  const resolved = useMemo(() => eventModels(map), [map]);
+  const costOkByModel = useMemo(() => {
+    const by = new Map<string, SessionMapEvent[]>();
+    map.events.forEach((e, i) => {
+      if (e.kind !== 'llm') return;
+      const name = resolved[i];
+      if (!name) return;
+      const arr = by.get(name);
+      if (arr) arr.push(e);
+      else by.set(name, [e]);
+    });
+    const out = new Map<string, boolean>();
+    for (const [name, evs] of by) {
+      out.set(name, eventsHaveRecordedCost(evs, map.session.agentTool));
+    }
+    return out;
+  }, [map.events, map.session.agentTool, resolved]);
   if (!models.length) return null;
-  const total = models.reduce((s, m) => s + m.cost, 0) || 1;
+  const total = models.reduce((sum, m) => sum + m.cost, 0) || 1;
   return (
     <SideCard
       title="Models"
@@ -769,6 +802,8 @@ function ModelsCard({
       <div className="flex flex-col gap-2">
         {models.map((m) => {
           const share = Math.max(0, Math.min(1, m.cost / total));
+          const costOk =
+            costOkByModel.get(m.model) ?? hasRecordedCost(map.session.agentTool);
           return (
             <button
               key={m.model}
@@ -785,7 +820,7 @@ function ModelsCard({
                   {m.model}
                 </span>
                 <span className="shrink-0 font-mono text-ds-text-subtle tabular-nums">
-                  {fmtUsd(m.cost)} · {m.requests} req
+                  {costOk ? fmtUsd(m.cost) : 'n/a'} · {m.requests} req
                 </span>
               </span>
               <span className="block h-1.5 w-full overflow-hidden rounded-full bg-ds-gray-subtlest">
@@ -804,6 +839,7 @@ function ModelsCard({
     </SideCard>
   );
 }
+
 function CountersCard({
   map,
   p,
@@ -826,7 +862,10 @@ function CountersCard({
     { v: c.filesRead, l: 'files read' },
     { v: c.filesEdited, l: 'files edited' },
     { v: c.errors, l: 'error signals', tone: c.errors ? 'bad' : undefined },
-    { v: fmtTok(ctxNow), l: 'context now' },
+    {
+      v: hasRecordedTokens(map.session.agentTool) ? fmtTok(ctxNow) : 'n/a',
+      l: 'context now',
+    },
   ];
   return (
     <SideCard
@@ -859,10 +898,12 @@ function SignalsCard({
   at,
   session,
   onJumpSource,
+  recordedTokens = true,
 }: {
   at: ReturnType<typeof signalsAt>;
   session: SessionSignals;
   onJumpSource: (source: ErrorSource) => void;
+  recordedTokens?: boolean;
 }) {
   const classes = Object.entries(at.byClass)
     .sort((a, b) => b[1] - a[1])
@@ -871,7 +912,7 @@ function SignalsCard({
   const ctxPct = Math.min(100, (100 * at.ctxNow) / peak);
   return (
     <SideCard
-      title="Signals"
+      title="Signals" 
       aside={<span>at playhead / session</span>}
       collapsible
     >
@@ -941,7 +982,7 @@ function SignalsCard({
       <div className="mt-2 flex items-center justify-between ds-text-body-xs-medium text-ds-text-subtle">
         <span>Context window</span>
         <span className="font-mono">
-          {fmtTok(at.ctxNow)} / peak {fmtTok(session.maxContext)}
+          {recordedTokens ? `${fmtTok(at.ctxNow)} / peak ${fmtTok(session.maxContext)}` : 'n/a'}
         </span>
       </div>
       <div
@@ -1237,7 +1278,17 @@ function AgentsCard({
   map: SessionMap;
   ordinals: Map<string, number>;
 }) {
-  const total = map.agents.reduce((s, a) => s + a.cost, 0) || 1;
+  const total = map.agents.reduce((sum, a) => sum + a.cost, 0) || 1;
+  const llmByAgent = useMemo(() => {
+    const by = new Map<string, SessionMapEvent[]>();
+    for (const e of map.events) {
+      if (e.kind !== 'llm') continue;
+      const arr = by.get(e.agent);
+      if (arr) arr.push(e);
+      else by.set(e.agent, [e]);
+    }
+    return by;
+  }, [map.events]);
   if (!map.agents.length) return null;
   return (
     <SideCard
@@ -1250,6 +1301,11 @@ function AgentsCard({
         {map.agents.map((a) => {
           const share = Math.max(0, Math.min(1, a.cost / total));
           const label = agentLabel(map, a.id, ordinals);
+          const agentLlm = llmByAgent.get(a.id) ?? [];
+          const costOk =
+            agentLlm.length === 0
+              ? hasRecordedCost(map.session.agentTool)
+              : eventsHaveRecordedCost(agentLlm, map.session.agentTool);
           return (
             <div key={a.id} className="flex flex-col gap-1">
               <div className="flex items-baseline justify-between gap-2 ds-text-body-xs-medium">
@@ -1265,7 +1321,7 @@ function AgentsCard({
                   {label}
                 </span>
                 <span className="shrink-0 font-mono text-ds-text-subtle tabular-nums">
-                  {fmtUsd(a.cost)} · {a.calls} calls
+                  {costOk ? fmtUsd(a.cost) : 'n/a'} · {a.calls} calls
                 </span>
               </div>
               <div
@@ -1303,17 +1359,30 @@ function ReviewCard({
   review,
   signals,
   inScope = false,
-  nextBlindIndex,
+  map,
+  p,
   onSeek,
   onJumpCompaction,
 }: {
   review: ReviewMetrics;
   signals: SessionSignals;
   inScope?: boolean;
-  nextBlindIndex?: number;
+  map: SessionMap;
+  p: number;
   onSeek?: (index: number) => void;
   onJumpCompaction?: () => void;
 }) {
+  const [blindOpen, setBlindOpen] = useState(false);
+  const blindIndices = useMemo(() => {
+    const seen = new Set<number>();
+    const out: number[] = [];
+    for (const i of blindEditIndices(map)) {
+      if (seen.has(i)) continue;
+      seen.add(i);
+      out.push(i);
+    }
+    return out;
+  }, [map]);
   const bySource =
     ERROR_SOURCES.filter((s) => signals.bySource[s])
       .map((s) => `${ERROR_SOURCE_LABEL[s]} ${signals.bySource[s]}`)
@@ -1322,11 +1391,14 @@ function ReviewCard({
     signals.latencyP50 != null && signals.latencyP95 != null
       ? `${fmtDur(signals.latencyP50)} / ${fmtDur(signals.latencyP95)}`
       : 'n/a';
+  const blindCount =
+    review.blindEdits > 0 && blindIndices.length > 0 && onSeek != null;
   const rows: {
     label: string;
     value: ReactNode;
     tone?: 'bad' | 'warn';
     sub?: string;
+    extra?: ReactNode;
   }[] = [
     {
       label: 'Error signals',
@@ -1363,20 +1435,68 @@ function ReviewCard({
     },
     {
       label: 'Edits to files never read first',
-      value:
-        review.blindEdits > 0 && nextBlindIndex != null && onSeek ? (
-          <button
-            type="button"
-            onClick={() => onSeek(nextBlindIndex)}
-            title="Seek to the next edit of a file never read first"
-            className="cursor-pointer underline-offset-2 hover:underline"
-          >
-            {String(review.blindEdits)}
-          </button>
-        ) : (
-          String(review.blindEdits)
-        ),
+      value: blindCount ? (
+        <button
+          type="button"
+          aria-expanded={blindOpen}
+          aria-controls="review-blind-edits"
+          onClick={() => setBlindOpen((open) => !open)}
+          title="Show or hide edits to files never read first"
+          className="cursor-pointer underline-offset-2 hover:underline"
+        >
+          {String(review.blindEdits)}
+        </button>
+      ) : (
+        String(review.blindEdits)
+      ),
       tone: review.blindEdits ? 'warn' : undefined,
+      extra:
+        blindCount && blindOpen ? (
+          <ul
+            id="review-blind-edits"
+            aria-label="Edits to files never read first list"
+            className="mt-1 flex flex-col gap-0.5"
+          >
+            {blindIndices.map((idx) => {
+              const e = map.events[idx];
+              if (!e) return null;
+              const target = e.targets?.find(
+                (t) => t.file != null && t.scope !== 'outside'
+              );
+              const filePath =
+                target?.file != null
+                  ? map.files.find((f) => f.id === target.file)?.path
+                  : undefined;
+              const fileLabel =
+                filePath ??
+                (target?.file != null ? `file ${target.file}` : 'file');
+              const active = p === idx;
+              return (
+                <li key={idx}>
+                  <button
+                    type="button"
+                    aria-current={active ? 'true' : undefined}
+                    onClick={() => onSeek?.(idx)}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded px-1 py-0.5 text-left ds-text-body-xs-medium hover:bg-ds-gray-subtlest',
+                      active ? 'bg-ds-brand-lightest' : undefined
+                    )}
+                  >
+                    <span className="shrink-0 font-mono tabular-nums text-ds-text-subtle">
+                      #{srcSeqOf(e)}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-ds-text-default">
+                      {fileLabel}
+                    </span>
+                    <span className="shrink-0 font-mono text-ds-text-subtle">
+                      {clockAt(map.session.startedAt, e.t).slice(0, 8)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : undefined,
     },
     {
       label: 'Files edited 3+ times',
@@ -1416,6 +1536,7 @@ function ReviewCard({
                 {r.sub}
               </span>
             ) : null}
+            {r.extra}
           </div>
         ))}
       </div>

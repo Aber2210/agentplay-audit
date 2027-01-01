@@ -71,6 +71,7 @@
             "integer",
             "null"
           ],
+          "minimum": 0,
           "description": "transcript lines that could not be read as a record (bad JSON, non-object, no timestamp)"
         },
         "outcome": {
