@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2027-01-01T19:23:42+08:00",
-  "stage": "T29-integration-hardening-and-gates",
+  "updated_at": "2027-01-01T19:37:18+08:00",
+  "stage": "T30-final-frozen-verification-and-close",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "根治 503 测试 Windows 10053 偶发 RST 抖动，完成布局文档同步与 Chromium 补充实证，首轮全量门禁通过后冻结 H_FINAL2 做终检",
+  "next_action": "在 H_FINAL2=3f6ba4c 上运行全套冻结终检并记录精确结果，随后完成第 14 节报告、台账全 done 与 --final 双 PASS 本地提交",
   "context_strategy": {
-    "reviewed_at": "2027-01-01T19:23:42+08:00",
+    "reviewed_at": "2027-01-01T19:37:18+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-041"
+    "last_checkpoint": "CP-042"
   },
   "tasks": [
     {
@@ -539,17 +539,28 @@
       "id": "T29",
       "priority": "P1",
       "title": "跨批集成收口与首轮全量验证：共享测试适配、ruff+全量 pytest coverage、Viewer tsc+vitest coverage、JSON Schema 与 zod 差分双侧全绿、真实 Chromium 跨源图片与长 map/第75深链/盲改列表实测、Makefile 离线 dry-run 模拟与 corepack 默认命令验证",
-      "status": "in_progress",
-      "notes": "T24–T28 全部代码已合并并提交（b63785d、49893eb、08d5a1f、a08f629）。开始跨批集成收口：根治 t28-py 全量中偶发出现一次的 test_shed_load_503_uses_string_overloaded_code WinError 10053 抖动（不当作不可控偶发带过），更新 docs/layout.md 与剩余 README 精确计数，完成 Makefile 离线 dry-run 模拟与 corepack 默认命令实测，并在真实 Chromium 补跑 20k 长 map 播放帧测量与 at/第75深链/盲改列表浏览器级实证，然后冻结 H_FINAL2。",
-      "next_action": "先读取 server.py process_request 与 test_shed_load_503 测试，循环复现 WinError 10053 并根治，再做布局文档与集成全量门禁"
+      "status": "done",
+      "notes": "跨批集成收口与首轮全量验证全部完成，代码冻结在 H_FINAL2=3f6ba4cc05f8068bbe2198e5853991e8d89986c7（提交 3f6ba4c）。T28 合并后首轮全量 Python pytest（最终 builder 重生成契约快照后）1357 passed, 2 skipped；重点根治了 Windows 503 卸载偶发 WinError 10053（实测旧代码单发 30 次失败 5 次 16.7%，强化 20 连发测试 RED 落盘；服务端改 sendall+SHUT_WR 后守护线程排空至对端 EOF/0.5s 上限再 close 后 60 进程×20 连接=1200 次全部通过）；真实 Chromium 四项补充实证全部通过；Makefile 离线 dry-run 固化 pytest 测试并实测 corepack pnpm 10.33.0 离线 typecheck rc=0。",
+      "evidence": [
+        "T29 冻结提交 3f6ba4c（server.py 503 优雅半关闭排空、test_remediation_s_server.py 强化 20 连发、test_remediation_makefile_dryrun.py 离线 make -n 模拟守卫、README/CONTRIBUTING/layout/format 同步）",
+        "503 红绿与压力证据：.remediation-work/shed_503_red.log（WinError 10053）；基线 30 跑 5 败（16.7%）；修复后 60 独立 pytest 进程×20 卸载连接=1200 次 503 全部 503 JSON code='overloaded'，0 失败（114.3s）；test_remediation_s_server.py + test_local_tool.py 合跑 146 passed",
+        "Makefile 与 corepack 实证：python/tests/test_remediation_makefile_dryrun.py（Windows_NT/Linux 两分支及 PNPM 命令行覆盖变量展开全过）；在 viewer/ 内 COREPACK_ENABLE_NETWORK=0 corepack pnpm --version 输出 10.33.0，corepack pnpm run typecheck 实际执行 tsc 返回 rc=0",
+        "真实 Chromium 补充实证（.remediation-work/t29_browser_extra.mjs 输出 t29_browser_extra.log）：不在首页 50 的第 61 个目标会话深链浏览器精确拉取目标 /api/map-doc 并渲染 SVG、URL session 不变；未知 id 显示 Map not available 且 URL 不变；?at=2 深链保留 at，ArrowRight 后 URL at 同步为 3；20,000 事件 map 浏览器加载到 SVG 2,233ms，播放 4s 116 帧（均值 34.77ms、p50 33.3ms、p95 50ms、max 66.6ms，无冻结）；盲改列表展开 37 行点击第 2 行使 at 从 0 变为 5；nonExemptErrors=[]",
+        "全 YAML 校验：ci.yml/release.yml/dependabot.yml 严格子集解析通过，CI PR 非 final 与 push final 条件断言通过，ci/release 共 52 段 run 脚本 bash -n 全过"
+      ],
+      "verification": [
+        "合并后首轮全量 Python pytest（regenerate_snapshot 后）：1357 passed, 2 skipped, 0 failed（182s）；ruff src tests 全过；py311 AST 全过",
+        "503 修复后 60 独立进程稳定性 1200/1200 通过，server 域回归 146 passed",
+        "新增 Makefile dry-run、release_assets、T28 imports 测试合跑 9 passed，ruff 全过，layout 引用路径存在性脚本断言通过，check_clean --strict 输出 clean"
+      ]
     },
     {
       "id": "T30",
       "priority": "P1",
       "title": "最终冻结 H_FINAL2 全量终检与外部不可推进项收官：冻结提交上重跑全部 Python/Viewer/Chromium 门禁与 16 进程压测，逐项附详细论证的外部不可推进清单（GitHub runner/后台设置、PyPI 发布凭据、Apps Script 线上合规部署、用户私人真实会话语料授权采集），文档与 LEDGER 全 done、--final 双 PASS 本地提交",
-      "status": "pending",
-      "notes": "代码冻结后仅改文档与 LEDGER。外部不可推进项必须逐项写清：为什么在本沙箱/权限/隐私边界内无法由代理推进、已完成的本仓侧替代验证、用户在具备权限环境下的一条命令或具体操作步骤。",
-      "next_action": "T29 首轮全量验证通过后生成新冻结提交并执行终检"
+      "status": "in_progress",
+      "notes": "开始 T30 最终冻结终检与收官。最终代码冻结提交 H_FINAL2=3f6ba4cc05f8068bbe2198e5853991e8d89986c7。此后不再改任何代码/测试/CI/Makefile/schema 文件；在 H_FINAL2 上跑 Python coverage/ruff/benchmark/压测/reindex 与 Viewer tsc/vitest coverage/bundle/Chromium E2E 全套门禁，随后写 architecture-and-beta-review.md 第 14 节（全部 P0/P1/P2 清零状态与仅限外部平台/权限/隐私授权不可由代理推进项的逐条详细论证与用户操作步骤）并同步 README 精确测试计数，最后台账全 done、--final 提交前后双 PASS 本地提交（不 push）。",
+      "next_action": "在 H_FINAL2=3f6ba4c 上依次运行 Python 全量 coverage pytest、benchmark/16 进程压测/reindex 真实写失败、Viewer 全量 coverage/tsc/bundle/node-helpers/E2E 门禁"
     }
   ],
   "decisions": [
@@ -1255,6 +1266,11 @@
       "at": "2027-01-01T19:23:42+08:00",
       "command": "T28 pure refactor verification",
       "result": "PASS: 0 runtime AST SCC over 65 modules; 14 goldens unchanged; t28-py 1361 passed 2 skipped; t28-ts 70 files 636 tests passed (coverage unchanged); lead spot-checks 35 tests passed"
+    },
+    {
+      "at": "2027-01-01T19:37:17+08:00",
+      "command": "T29 integration hardening before H_FINAL2 freeze",
+      "result": "PASS: 1357 full Python integration passed; 503 flake fixed (5/30 fail -> 0/60*20 fail); Chromium extra 4 suites pass; 52 bash -n pass; corepack offline 10.33.0 typecheck pass"
     }
   ],
   "checkpoints": [
@@ -1635,6 +1651,15 @@
       "strategy_review": "节点策略回顾：T28 两个纯重构子代理在禁止 vite build、限制超时与要求核心验收后立即报告的纪律下分别在 ~18 分钟内返回完整报告，没有出现跨会话失联。纯移动重构验证了公开导出集合精确相等、AST 运行期 0 SCC 与 14 金标 0 变化；现有测试文件 0 改动证明外部 API 兼容。下一阶段重点把唯一观察到的间歇性测试失败（503 WinError 10053）当作真实缺陷评估根治而非归为偶然，同时补齐真实 Chromium 长 map 播放帧测量等此前列为可选/条件允许的验证项。",
       "git_head": "a08f629f8d04ede3b375101749fbafe070684fd1",
       "next_action": "根治 503 测试 Windows 10053 偶发 RST 抖动，完成布局文档同步与 Chromium 补充实证，首轮全量门禁通过后冻结 H_FINAL2 做终检"
+    },
+    {
+      "id": "CP-042",
+      "at": "2027-01-01T19:37:18+08:00",
+      "stage": "T30-final-frozen-verification-and-close",
+      "title": "T29 集成收口完成并冻结 H_FINAL2=3f6ba4c，启动 T30 最终终检",
+      "strategy_review": "节点策略回顾：用户继续指令后我直接接管了失效的 T27 任务记录、完成 T28 纯重构并在冻结 H_FINAL2 前根治了唯一偶发失败的 503 Windows RST 测试（红绿证据完整），所有保留代码项均已清零。现在严格执行最终冻结纪律：H_FINAL2 之后只改 .md 与 LEDGER，并在提交前后各跑一次 context_gate --final 验证双 PASS。",
+      "git_head": "3f6ba4cc05f8068bbe2198e5853991e8d89986c7",
+      "next_action": "在 H_FINAL2=3f6ba4c 上运行全套冻结终检并记录精确结果，随后完成第 14 节报告、台账全 done 与 --final 双 PASS 本地提交"
     }
   ]
 }
