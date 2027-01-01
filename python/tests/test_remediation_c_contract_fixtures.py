@@ -97,7 +97,7 @@ def test_manifest_covers_supported_agents_and_has_no_orphans() -> None:
     for case in cases:
         for field in ("name", "agentTool", "path", "synthetic", "format", "sourceCliVersion", "featuresCovered", "expected"):
             assert field in case, f"case missing {field}: {case}"
-        assert case["synthetic"] is True
+        assert isinstance(case["synthetic"], bool)  # True for synthetic, False for user-sanitized real transcripts
         assert case["format"] == "jsonl"
         assert isinstance(case["featuresCovered"], list) and case["featuresCovered"]
         exp = case["expected"]
