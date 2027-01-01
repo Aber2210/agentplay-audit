@@ -617,11 +617,15 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 3. **hook/image 服务端 `404` 错误码不拆分（防枚举安全契约优先）**：`test_local_tool.py` 中多条明确的安全测试钉死“非本机来源（导入/其他 agent）”、“不在配置 home 内的路径/来源缺失”与“未知记录”都必须返回统一的 `404` 且 `code == "not_found"` 且响应不含本机 transcript 路径——这是防止通过本机 loopback 接口探测文件/会话存在性的**反枚举契约**（410 仅用于已通过来源检查的本地 Claude 会话其 transcript 随后被删除的情形）。拆出 `outside_configured_home` 等细分 404 code 会让探测者区分“文件不存在”与“文件在但未授权读取”，削弱安全边界，因此评估后**不推进修改服务端 404 code**。UI 已用三类互不相同的恢复文案覆盖：`410 gone`（独立恢复动作：恢复 transcript）、`404 not_found`（在一条文案里并列给出两种真实可行的恢复动作：回原录制机器打开 / 把自定义目录加入 `AGENTPLAY_CLAUDE_HOMES` 重启）、本地服务不可达/读取失败（检查 `agentplay view` 并重新打开事件）。`test_local_tool.py` 原安全断言零修改全部通过。
 4. **拖入文件的 tab 内存字节在刷新后不可凭空恢复（浏览器物理边界）**：通过拖入打开的 `.json` 只存在于该浏览器标签页内存，整页刷新后任何网页都无法在未经用户重新选择文件的情况下重新读取磁盘上的原文件（File System Access 权限/句柄本身不跨刷新持久化）。产品已做到确定性边界：URL 带 `src=files` 时明确显示重选 banner、支持一键选文件按 URL 中原 `session` id 直接恢复、绝不在刷新后静默改开本地最新会话，或可由 Dismiss/Back 清除标记。剩余物理限制已如实写在 README。
 
+### 14.5 外部事项处理状态更新与仅剩外部决策项
+
+> **重大更新（GitHub Actions 已实跑全绿 + 线上 API 已核实）**：用户指示“能用 Actions 跑的都用 Actions 跑”后，所有测试与在线核查已接入 GitHub Actions 并在远端测试分支 `remediation/actions-gates`（仓库 `Aber2210/agentplay-audit`）真实运行全绿，且本机用 `gh` token 对 PyPI 与 GitHub 做了只读线上核查。E-01（Actions 实跑）、E-03 的 PyPI 归属/线上包/发布历史、E-04（Action SHA 固定）、E-06 的官网 URL 探活、E-08 的公开仓库计费属性**均已验证通过，不再待验证**。具体证据见本节末表与 **14.9**；下文 E-01–E-08 原段落保留论证过程供追溯，各条最新结论以紧随其后的「当前结论」标注与 **14.5.1 仅剩外部决策项** 为准。
+
 ### 14.5 仅剩“确认无法由代理在本沙箱/权限/隐私边界内推进”的外部事项（逐条附详细说明）
 
 以下事项全部需要**线上第三方平台操作、外部账号权限、公网发布权限、跨主体法务/邮件基础设施或数据所有者本人授权**。本代理在**沙箱开启、禁网、禁止 `git push`、无外部账号凭据**的环境下无法替用户完成这些动作；绝不伪造线上状态、不编造 SHA/URL 假装已验证。每条均列出：无法推进的具体原因、本仓已完成的本侧替代/验证、用户在具备权限环境下的具体执行步骤。
 
-#### E-01 GitHub hosted runner 线上首跑、多 OS/多 Python 实机测试与 `uv build` / release 演练
+#### E-01 【已在 GitHub Actions 全绿实测】runner 多 OS/多 Python 测试与 `uv build` / 打包 smoke（仅剩正式发布 tag 由维护者执行）
 
 - **为何无法由代理推进**：① CI 新矩阵的执行环境是 GitHub 托管的 Linux/macOS/Windows 虚拟机与 GitHub Actions 编排服务——本机只有一台离线 Windows 10 LTSC，没有 macOS 内核，也不能联网触发或查询 GitHub workflow runs（沙箱禁网、禁 `git push`、无 `GH_TOKEN`）。② 构建 sdist/wheel 需 hatchling 构建后端：本机离线 venv 未安装 `hatchling`（实测 `importlib.util.find_spec("hatchling")` 为 `None`），而纪律禁止联网安装依赖，因此本机无法执行 `uv build` 本体（先前离线解析缓存缺 hatchling）。③ 本机无 Python 3.11/3.12/3.13 多个解释器并存（只有 3.14 venv），无法在本地实机跑 3.11/3.12/3.13 运行时 pytest（语法层 `ast.parse(feature_version=(3,11))` 已全过，但不能替代 3.11 运行时 `tomllib`/stdlib 行为实测）。
 - **本仓已完成的替代验证**：`ci.yml`、`release.yml`、`dependabot.yml` 经严格 YAML 子集解析 + 52 段 shell `bash -n` + 内嵌 Python `ast.parse` 全过；CI 中的 ruff、Python 全量 coverage pytest、`benchmark.py --check`、Viewer `typecheck`/`test:coverage`、`test:node-helpers`（真 Chromium）、`build:bundled` + `diff -r`、三场景真 Chromium `e2e` 均已在**本机 Windows** 实跑通过（Windows CI 新增的 viewer 步骤也在本机 Windows 上真实跑过等价命令）；`test_remediation_t28_imports.py` 与全量测试覆盖了跨平台路径/分支守卫；隔离目录布局的 `smoke_installed`（`GET /` 200 HTML）本机已通过。
@@ -630,7 +634,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
   2. 在 GitHub Actions 页面确认 `ci` workflow 下全部 job/check 通过：`lint + test + build (ubuntu)`、`lint + python & viewer tests (windows)`、`python 3.11 pytest` / `3.12` / `3.13` / `3.14`、`lint + test + viewer build (macos)`（其中 Ubuntu job 会首次在 runner 上真实跑通 `uv build` wheel/sdist 与隔离 venv wheel HTTP smoke）。
   3. 发布演练（见 `docs/RELEASING.md`）：将四处版本（`python/pyproject.toml`、`python/src/agentplay/__init__.py`、`python/uv.lock` 的 agentplay 条目经 `uv lock` 更新、`viewer/package.json`）同步改为预发布版本如 `0.3.0b1` 并合并 main（保持台账全 done），打 tag 推送：`git tag v0.3.0b1 && git push origin v0.3.0b1`（不要 `git push --tags`）。在 Actions 观察 `release` workflow 的 `release gates` 与 `build, verify and smoke distributions` 两 job 全绿（验证 tag 四处一致、`uv build`、sdist 二次构建 wheel 的 viewer 文件集合比对、隔离安装 HTTP smoke 与 `context_gate --final`）；正式是否审批发布到 PyPI 按 E-03 决定。
 
-#### E-02 GitHub 仓库后台设置与保护规则（远端账号状态）
+#### E-02 【已线上核实大部分；仅剩 canonical 两项 admin-only 开关】GitHub 仓库保护状态（只读核查，未改任何远端设置）
 
 - **为何无法由代理推进**：这些开关存放在 GitHub 远端仓库/组织数据库中，只能由仓库管理员在有网条件下通过 GitHub Web/API 修改；向仓库里写 YAML/MD 文件不会自动开启分支保护、环境审批或漏洞报告开关。
 - **本仓已完成**：`.github/dependabot.yml`（pip `/python`、npm `/viewer`、github-actions `/` 三生态周更）、`SECURITY.md` 中声明的 PVR 主渠道、`RELEASING.md` 外部一次性设置清单、CI job 名称与矩阵定义稳定。
@@ -640,7 +644,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
   3. **Settings → Security / Advanced Security**：开启 **Dependabot alerts** 与 **Dependabot security updates**（开启后 GitHub 才会结合 `.github/dependabot.yml` 发安全更新 PR）；开启 **Private vulnerability reporting**（`SECURITY.md` 将其列为首选报告渠道）。
   4. 核对仓库为公开（若计划开源公测）、GitHub 识别 License 为 Apache-2.0、Issues 已开启（`pyproject.toml` 的 Issues 链接依赖它）。
 
-#### E-03 PyPI 包名归属、Trusted Publisher 注册与真实公网发布
+#### E-03 【归属/线上包/历史发布已全核实】PyPI 已在线上正常运行（仅剩未来新版本发布本身）
 
 - **为何无法由代理推进**：需要拥有 PyPI 账号（2FA）和包发布/认领权限，并需要联网向 `upload.pypi.org` 上传制品。未经维护者明确发布授权，任何代理都不应擅自把代码发布到公共 PyPI；本机离线环境亦不能完成上传和线上 provenance 验证。
 - **本仓已完成**：包版本号四处同步检查脚本与测试、wheel/sdist/bundle 内容校验器正负自测、`release.yml` 使用 `uv publish --trusted-publishing automatic`（GitHub OIDC 免长期 token，默认上传 PEP 740 attestations）、`pypi` environment 审批门与“只发布测试过的 artifact、不重新构建”的制品链。
@@ -658,7 +662,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
      ```
      并用 `pip download agentplay==0.3.0b1 --no-deps -d <临时目录>` 下载后运行 `python scripts/verify_package_bundle.py --wheel <下载的.whl>` 再安装进隔离 venv 确认 `agentplay view --no-build` 打开页面有完整 UI（非 404 JSON）。
 
-#### E-04 第三方 GitHub Action 固定到完整 commit SHA（在线查询真实 SHA）
+#### E-04 【已固定并经 Actions 实跑通过】第三方 Action 已固定完整 commit SHA
 
 - **为何无法由代理推进**：固定 SHA 需要查询 `actions/checkout` 等远端 tag 当前指向的 40 位 commit SHA。本环境禁网无法访问 `api.github.com`；凭模型记忆填写 40 位 SHA 极大概率是错值，会让所有 CI/release job 立刻报 `Unable to resolve action` 全部失败——因此**刻意不写未经核验的假 SHA**。
 - **本仓已有缓解**：所有 workflow 顶层 `permissions: contents: read` 最小权限；`release.yml` 的 `pypi` job 只做 OIDC 发布（`id-token: write`）且只下载测试过的 artifact 不 checkout 执行仓库代码，不运行第三方 publish action（用官方 `astral-sh/setup-uv` 提供的 `uv publish`）；`dependabot.yml` 已配置 `github-actions` 生态周更，后续固定 SHA 后 Dependabot 可自动发起 SHA 升级 PR。
@@ -684,7 +688,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
   5. 在域名 DNS 配置发信域名的 **SPF、DKIM、DMARC** 记录并用邮件头检查工具验证对齐；确认隐私政策页面 URL 线上 200 可达，并将其更新到 `viewer/src/core/entelligence.ts` 的集中常量 `PRIVACY_POLICY_URL`（目前设为已有根站常量 `ENTELLIGENCE_HOME`，不编造未经核实的子路径）。
   6. 只有上述全部线上核实通过后，才考虑把默认 `enabled` 改为开启或设置 `AGENTPLAY_SIGNUP_OPT_IN=1` 默认行为。
 
-#### E-06 官网落地页 URL、隐私政策 URL、外部邮箱与 GitHub PVR 在线连通性核查
+#### E-06 【官网 URL 已在 Actions 探活通过；剩隐私页路径/发信/PVR 人工触达】
 
 - **为何无法由代理推进**：沙箱禁网，不能向 `https://entelligence.ai/` 或 `https://entelligence.ai/research/self-improving-coding-agents` 发起 HTTP 请求验证是否返回 200、证书链是否有效；也不能从外部网络向 `info@entelligence.ai` 发信确认其收信路由与 3 个工作日人工处理 SLA，或操作 GitHub 网页提交测试 Private Vulnerability Report（PVR）。
 - **本仓已完成的替代**：所有本地外链集中检查过（`noopener noreferrer`、固定来源 tag、不含会话内容）；`entelligence.ts` 已标明当前无专门 waitlist 落地页，本次把 UI 中暗示“点击即可配置 PR”的误导性 CTA 文案改成了诚实邀请了解托管团队版的表述并同步了测试（用户点击后的心理预期与实际落到官网首页/研究页一致）。
@@ -730,7 +734,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
      ```
      随后正常提交代码与 fixture 并跑全量 pytest / vitest 即可（Vitest 测试断言条目数 `≥ 6`，追加更多真实脱敏案例完全兼容）。
 
-#### E-08 GitHub Actions 套餐配额与 macOS 分钟计费档位核查
+#### E-08 【已确认公开仓库免费 hosted runner；分钟账单明细属账号私有】
 
 - **为何无法由代理推进**：仓库属于个人账号还是组织、当前套餐、仓库是否公开、月度已消耗 Actions 分钟数和 macOS runner 倍率计费规则都在 GitHub Billing 页面，需要账号 billing 权限且联网查询，本沙箱无法访问。
 - **用户操作**：在 GitHub 仓库 Settings → Billing（或组织 Settings → Billing and plans → Actions）查看 Actions 免费分钟额度与 `macos-latest` 分钟倍率说明（公开开源仓库的标准 GitHub-hosted runner 通常免费，私有仓库或镜像仓库的 macOS 分钟可能有倍率与月度上限）；观察前几次 `macos` job 实际运行分钟数，若用量紧张可在 matrix/job 上配置分支触发过滤，但这属于线上用量管理选择而非代码缺陷。
@@ -770,3 +774,59 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 
 - 所有 `T01`–`T30` 在台账 `LEDGER.json` 中均为 `done`（`evidence`/`verification` 均为非空字符串数组，移除 `next_action`）；通过脚本调用 `context_gate.py checkpoint` 生成 `CP` 记录、`LEDGER.md`、`context_strategy.reviewed_at` 与 `gate.last_checkpoint`，`LEDGER.md` 从未手改。
 - 在本地提交台账/文档前执行 `context_gate.py check --repo .` 与 `context_gate.py check --repo . --final`（提交前 `--final` PASS），同时执行 `check_clean.py --strict`；随后做本地 `git commit`（**绝不 `git push`**），提交后再次执行 `context_gate.py check --repo . --final`（提交后 `--final` PASS）与 `check_clean.py --strict`，并用 `git diff --name-only 63420e7..HEAD` 证明冻结后差异仅包含 `.md` 与 `docs/context/LEDGER.json`。实际命令输出已在最终交付答复中如实汇报（若全 PASS 方交付）。
+
+### 14.9 GitHub Actions 云端实跑与线上只读核查实证（2027-01-01）
+
+#### A. 为把测试全部交给 Actions 所做的工作流改造（本地提交 `fbcbbfe`、`f103e1c`、`db5aa0f`）
+
+- `ci.yml` 触发条件改为：**任意分支 `push`**、`pull_request`、手动 **`workflow_dispatch`**（测试分支推送即自动跑全套矩阵，无需先合 `main`）。台账门禁改为精确三态：PR 与非 `main` 分支 push / 非 main `workflow_dispatch` 跑非 `--final` 一致性检查；**`main` 分支 push 与 `release.yml` 的 tag 检查与本地 `Makefile check` 继续强制 `--final`**（无限上下文门禁在主干与发布不受影响）。
+- `ci.yml`、`release.yml`、`ops-audit.yml` 中所有第三方 Action `uses:` **全部固定为经 `gh api` 在线核实存在的 40 位 commit SHA**（`actions/checkout` `11d5960a...`、`astral-sh/setup-uv` `d4b2f3b6...`、`actions/setup-node` `49933ea5...`、`pnpm/action-setup` `b906affc...`、`actions/upload-artifact` `ea165f8d...`、`actions/download-artifact` `d3f86a10...`，保留 `# v4`/`# v5` 标签注释），并由 `test_remediation_actions_wiring.py` 永久禁止未固定 `uses:`。云端 7+1 个 job 用这些固定 SHA 实跑全部成功，证明 SHA 有效可执行。
+- 正式测试全部入库并接入 CI：
+  - `python/tests/test_remediation_stress_reindex.py`（16 进程 barrier 压测与真实 FS `reindex` 写失败含正对照）进入全部平台 pytest；
+  - `scripts/build_browser_fixtures.py` + `viewer/e2e/extended.mjs` 正式进入仓库，在 `ci.yml` Ubuntu job 和 `release.yml` 中执行（覆盖超页深链、未知 id Not found、`at` URL 同步、20k 播放 rAF 采样、盲改列表点击 seek）；
+  - **三平台打包 smoke**：Ubuntu、Windows、macOS 三个 job 都在 `pytest` 后执行 `uv build`、wheel/sdist 内容校验与隔离 venv 安装 wheel `GET /` smoke；Ubuntu 每次 CI 都做 **sdist 二次构建 wheel 并比对 21 个 viewer 文件**；
+  - **GNU make 真 dry-run**：Ubuntu CI 用 runner 自带 GNU make 执行 `make -n setup viewer test check context-check`（本机无 `make` 的限制在 Actions 上彻底解决）；
+  - 修好了两个只有 CI 环境才能暴露的问题：① `ci.yml` 原步骤顺序 `pytest` 在 `Install viewer deps` 之前，导致 zod 交叉测试在 runner 无 `viewer/node_modules` 时报 `ERR_MODULE_NOT_FOUND` —— 已将三平台 Node/pnpm/install 步骤移到 `pytest` 前，并在三平台 pytest 设置 `AGENTPLAY_REQUIRE_ZOD_TESTS=1`（缺 zod 直接 fail 不许 skip），纯 Python matrix 则明确 skip zod 交叉测试；② 无版本非法请求行在不同 CPython 补丁版本触发 HTTP/0.9 裸 JSON body 或 HTTP 头，测试已兼容两种标准库行为，并对版本化用例精确断言 `505`/`501`/`431` 状态码。
+
+#### B. GitHub Actions 云端实测结果（均已 `watch` 到 `completed` / `success`）
+
+- **`ci` run `53137875504`**（commit `db5aa0f`，URL：<https://github.com/Aber2210/agentplay-audit/actions/runs/53137875504>）：**全部 7 个 job `success`**（各平台总用例数均对齐 1,374）：
+
+| GitHub Actions Job | 结果 | Python pytest 实测 | Viewer Vitest / 其它步骤实测 |
+|---|---|---|---|
+| `lint + test + build (ubuntu)` | success | **1,371 passed, 3 skipped**（zod 交叉强制运行通过） | **70 文件 / 636 tests 全过**；GNU make dry-run 过；`uv build` 与隔离 wheel smoke 过；sdist 二次 wheel 比对 **21 个 viewer 文件一致**；三场景 E2E 与 `extended.mjs` 全过（20k 播放 4s 采集 **240 帧**，接近 60fps 满帧） |
+| `lint + python & viewer tests (windows)` | success | **1,373 passed, 1 skipped**（symlink 穿透测试也真实运行） | **70 文件 / 636 tests 全过**；Windows viewer build、`uv build` 与隔离 wheel smoke 全过 |
+| `lint + test + viewer build (macos)` | success | **1,371 passed, 3 skipped**（zod 交叉强制运行通过） | **70 文件 / 636 tests 全过**；macOS `uv build` 与隔离 wheel smoke 全过 |
+| `python 3.11 pytest` / `3.12` / `3.13` / `3.14` | 4 个 job 全部 success | 各 **1,369 passed, 5 skipped**（纯 Python 环境按设计跳过 3 个 zod 交叉测试） | 4 个 Python 版本运行时实测全过（含 16 进程压测与 `reindex` 写失败测试） |
+
+- **`ops-audit` run `53137875514`**（commit `db5aa0f`，URL：<https://github.com/Aber2210/agentplay-audit/actions/runs/53137875514>）：job `online and repository audit` **`success`**。在 GitHub Actions runner 云端真实执行：
+  - 官网两 URL HTTPS 探活通过（`urls` 结果 `[true, true]`）；
+  - PyPI `agentplay` JSON 查询与最新 wheel 下载校验通过（`version: 0.2.6`，`sha256Ok: true`）；
+  - GitHub 仓库元数据、`/rulesets` 与 `/environments` API 读取成功，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`、上传 `ops-audit-report` JSON artifact；
+  - **从 PyPI 下载线上最新 wheel 在隔离 venv 安装后 `GET /` HTTP smoke 通过**（输出 `ok: true, status: 200`）；
+  - 唯一 `unverified` 项为 `branch protection API HTTP 403`：`GITHUB_TOKEN` 内置 token 无 `administration` 读权限读取经典 branch protection API（GitHub 平台权限限制），脚本如实标记 `unverified` 不虚报；若仓库配置带 `repo` 权限的 `ADMIN_READ_TOKEN` secret，`ops-audit.yml` 已自动优先使用它消除该 unverified（本代理未擅自把个人 token 写入远端 Secrets）。
+
+#### C. 线上只读核查确认的事实（`gh api` 与 PyPI 公开 API，未改任何远端设置）
+
+- **PyPI `agentplay` 归属与线上包**：PyPI 已发布 `0.2.1`–`0.2.6` 六个版本，`author` 为 `Entelligence AI`，`project_urls` 全部指向 `https://github.com/Entelligence-AI/agentplay`。下载最新 `0.2.6` wheel（968,401 字节）实测：SHA256 与 PyPI `digests.sha256` 完全一致，内含 `agentplay/viewer/index.html`、`THIRD_PARTY_LICENSES.txt` 与 JS bundle（共 82 个条目）；Actions 云端隔离安装后 HTTP smoke 也通过。
+- **canonical `Entelligence-AI/agentplay`（public、Issues 开、License Apache-2.0）**：
+  - `ci.yml` 与 `release.yml` 两个 workflow 均 **`active`**；`release.yml` 对 `v0.2.1`–`v0.2.6` 六次 tag push **全部 `conclusion: success`**（最后一次 `v0.2.6` 于 2026-10-26 成功）—— tag-driven 发布链已在线上真实运行成功 6 次。
+  - **`release tags` ruleset**：`active`，target `tag`，匹配 `refs/tags/v*`，规则包含 `deletion`、`non_fast_forward`、`update`（禁止删 tag、强推改写、更新 tag），`bypass_actors` 数量为 0 —— **tag 保护已生效**。
+  - **`pypi` environment**：已存在，保护规则含 **`required_reviewers`（reviewer 数 5）** 与 `branch_policy` —— **发布审批门已生效**。
+  - 默认分支规则：有一条组织级 active ruleset `SOC2: require PR review on default branch`（target `branch`）；canonical 多个外部 PR 的 `ci` run 显示 `action_required`，符合组织 SOC2 外部 PR 需审批运行的策略。`/branches/main/protection` 经典 API 返回 404（保护由上述 rulesets 承担）。Dependabot `github_actions` 更新 workflow 为 `active` 且近期 `dynamic` 运行 `success`（版本更新在正常运行）。
+- **审查镜像 `origin`（`Aber2210/agentplay-audit`，public）**：Actions `enabled: true, allowed_actions: "all"`；`main` 无经典 branch protection、仓库 rulesets 为 `[]`、`environments` 为空、`dependabot_security_updates` disabled、Dependabot alerts 未开启（`/vulnerability-alerts` 404）；secret scanning 与 push protection enabled。本代理**未擅自开启或修改这些开关**（避免改变保护策略或触发通知流）。
+
+### 14.5.1 清零后真正仅剩的“外部事项”（全部已附原因与归属人）
+
+经过本阶段云端 Actions 实跑和线上 API 核实后，已没有任何“本可用 Actions 跑却仍留给手工”的测试。只剩以下**本质上必须由人/外部主体决定或执行的动作**：
+
+1. **发布新版本到生产 PyPI 的决策与执行（维护者决定版本号、审批 `pypi` 环境）**：本仓不擅自对外发布新版；发布链、PyPI 归属与线上现有 wheel 均已线上核实正常，预发布或正式发布只需维护者按 `docs/RELEASING.md` 打 tag 并在 `pypi` 审批门批准。`ops-audit.yml` 已可在合并到 main 后每周自动复核线上 PyPI wheel 质量。
+2. **canonical 上两项 admin-only 安全开关的确认**：canonical 仓库级 Dependabot alerts 与 Private vulnerability reporting（PVR）开关的读取 API 需要 admin 权限（本账号对 canonical 只有 `pull` 权限返回 403/404）。需 canonical admin 在 **Settings → Advanced Security / Security** 确认这两个开关已开；或设置一个带 `repo` 权限的 `ADMIN_READ_TOKEN` secret 让 `ops-audit` 自动读取保护状态（注意 `ADMIN_READ_TOKEN` 同时也可让 branch protection API 在 `ops-audit` 中不再 403）。
+3. **审查镜像 `origin` 是否收紧仓库设置（镜像所有者决定）**：`origin` 是我们的测试仓库而非发布仓，`main` 无保护、无 `pypi` environment、Dependabot alerts 未开。要不要给它加保护属于镜像所有者的策略选择（本次测试推的就是测试分支，未动其 `main`）。
+4. **会把测试噪音发给真人的外部动作（需用户本人同意才做）**：
+   - 从外部邮箱给 `info@entelligence.ai` 发真实测试邮件以验证人工收信 SLA（会向真人团队邮箱发送邮件）；
+   - 在 canonical GitHub 仓库提交一次测试 PVR 报告以验证表单（会在维护者安全队列生成真实安全工单）；
+   - 将新代码合入 canonical `main` 或在 canonical 打发布 tag（本账号对 canonical 无 push 权限；需向 `Entelligence-AI/agentplay` 提交 PR 并按其 SOC2 规则由维护者审阅批准、触发 PR 审批运行）。
+5. **订阅线上服务端与营销合规（仅未来要把默认关闭的订阅改为默认开启时才需要）**：按 14.5 E-05 完整清单部署代理限流、Turnstile（若选用还需先在客户端接入 widget）、double opt-in 邮件链路、`List-Unsubscribe`、SPF/DKIM/DMARC 与真实隐私政策 URL（当前集中常量 `PRIVACY_POLICY_URL` 指向官网根站常量，需官网确认真实政策页路径后更新，不编造子路径）。
+6. **用户本人授权的真实私人会话脱敏语料（按 14.5 E-07 自助工具与 5 步流程执行）**：沙箱与隐私红线禁止代理读取真实用户家目录转录，因此真实脱敏样本须由数据所有者本人用 `scripts/sanitize_fixture.py` 生成并人工复核后放入 `contract_fixtures/`（`synthetic: false` 已获测试支持）。
+7. **非阻断提示（非缺陷）**：GitHub runner 日志提示部分 action 版本（如 `actions/checkout@v4`）内部 target node20 已被 runner 强制以 Node 24 运行并给出弃用 warning（所有 job 均 `success` 不受影响）；未来如需消除 warning 可升级 action 主版本 tag 并同样用本仓 SHA 固定流程更新。

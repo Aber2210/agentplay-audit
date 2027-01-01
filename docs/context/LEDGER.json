@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2027-01-01T20:13:44+08:00",
+  "updated_at": "2027-01-01T20:39:52+08:00",
   "stage": "T31-run-tests-on-github-actions",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "提交 T31/T32 代码与工作流后 git push origin HEAD:refs/heads/remediation/actions-gates 并用 gh 跟踪 workflow runs",
+  "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认",
   "context_strategy": {
-    "reviewed_at": "2027-01-01T20:13:44+08:00",
+    "reviewed_at": "2027-01-01T20:39:52+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-045"
+    "last_checkpoint": "CP-046"
   },
   "tasks": [
     {
@@ -578,25 +578,43 @@
       "id": "T31",
       "priority": "P1",
       "title": "Actions 测试全覆盖：ci.yml 任意分支 push 与 workflow_dispatch 触发、Action 全部固定真实 commit SHA、GNU make dry-run、三平台 wheel/sdist 构建与隔离 smoke、sdist 二次 wheel 比对进每次 CI、16 进程压测与 reindex 写失败固化正式 pytest、真 Chromium 深链/at/20k 播放/盲改扩展脚本正式入库并进 CI",
-      "status": "in_progress",
+      "status": "done",
       "notes": "用户明确要求‘能用 Actions 跑的都用 Actions 跑’，覆盖前序默认不 push 约定（授权推送到审查镜像 origin 的新测试分支，不推 main/tag）。所有本地可验证的测试先正式入库跑绿，随后云端实跑。",
-      "next_action": "编写正式 fixture 构建器与 viewer/e2e/extended.mjs、压测/reindex pytest、ops_audit 脚本与单测，更新 ci.yml 固定 SHA 与扩展步骤，本地跑通验证"
+      "evidence": [
+        "工作流与脚本提交 fbcbbfe、f103e1c、db5aa0f（已推送远端测试分支 remediation/actions-gates）",
+        "ci.yml 任意分支 push + workflow_dispatch 触发、三态台账门禁（main push 与 tag/release 保留 --final）、Action 全部固定经 API 验证的真实 commit SHA、三平台 uv build + 隔离 wheel smoke、Ubuntu GNU make dry-run 与 sdist 二次 wheel 比对、extended.mjs 正式浏览器套件",
+        "ops-audit.yml（schedule + workflow_dispatch + remediation push）与 scripts/ops_audit.py（离线 mock 单测 4 项 + 本地真实网络与云端 Actions 双跑通过）"
+      ],
+      "verification": [
+        "GitHub Actions 云端 ci run 53137875504（commit db5aa0f）7/7 job success：Ubuntu/macOS 1371 passed 3 skipped + Vitest 636，Windows 1373 passed 1 skipped + Vitest 636，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped，所有平台总用例 1374 对齐",
+        "GitHub Actions 云端 ops-audit run 53137875514（commit db5aa0f）success：官网两 URL 探活 True，PyPI 0.2.6 wheel SHA256/viewer True，线上 wheel 隔离安装 GET / 200 smoke 通过，输出写入 Step Summary 与 artifact",
+        "本机静态检查：4 个 YAML 结构解析与 75+ 段 bash -n 全过，ruff 全过，check_clean --strict clean"
+      ]
     },
     {
       "id": "T32",
       "priority": "P1",
       "title": "GitHub Actions 在线巡检与后台配置核查工作流：新建 ops-audit.yml（定时 + workflow_dispatch strict 开关）在云端执行官网 URL/SSL 探活、PyPI 归属与线上 wheel 下载校验及隔离安装 smoke、GitHub 仓库公开字段/rulesets/environments API 审计并写 Step Summary；本机同步用 gh token 做一次只读线上核查记录真实事实",
-      "status": "in_progress",
+      "status": "done",
       "notes": "把此前需手工 curl / gh api 的在线核查全部搬到 GitHub Actions 定时/手动自动执行。线上只读查询已证实 PyPI agentplay 0.2.6 官方 wheel 含 viewer 且 SHA256 匹配、canonical release.yml v0.2.1–0.2.6 六次全部 success、release tags ruleset active 防删/强推/改 tag、pypi 环境有 5 名审批 reviewer。",
-      "next_action": "完成 scripts/ops_audit.py 与离线 mock 单测及 ops-audit.yml（固定 SHA），随测试分支推送后在云端手动触发拿到云端真实报告"
+      "evidence": [
+        "工作流与脚本提交 fbcbbfe、f103e1c、db5aa0f（已推送远端测试分支 remediation/actions-gates）",
+        "ci.yml 任意分支 push + workflow_dispatch 触发、三态台账门禁（main push 与 tag/release 保留 --final）、Action 全部固定经 API 验证的真实 commit SHA、三平台 uv build + 隔离 wheel smoke、Ubuntu GNU make dry-run 与 sdist 二次 wheel 比对、extended.mjs 正式浏览器套件",
+        "ops-audit.yml（schedule + workflow_dispatch + remediation push）与 scripts/ops_audit.py（离线 mock 单测 4 项 + 本地真实网络与云端 Actions 双跑通过）"
+      ],
+      "verification": [
+        "GitHub Actions 云端 ci run 53137875504（commit db5aa0f）7/7 job success：Ubuntu/macOS 1371 passed 3 skipped + Vitest 636，Windows 1373 passed 1 skipped + Vitest 636，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped，所有平台总用例 1374 对齐",
+        "GitHub Actions 云端 ops-audit run 53137875514（commit db5aa0f）success：官网两 URL 探活 True，PyPI 0.2.6 wheel SHA256/viewer True，线上 wheel 隔离安装 GET / 200 smoke 通过，输出写入 Step Summary 与 artifact",
+        "本机静态检查：4 个 YAML 结构解析与 75+ 段 bash -n 全过，ruff 全过，check_clean --strict clean"
+      ]
     },
     {
       "id": "T33",
       "priority": "P1",
       "title": "推送测试分支触发 GitHub Actions 全量实跑并盯到全绿 + 云端 ops-audit 巡检报告取证：推 origin 新分支 remediation/actions-gates（不推 main/tag），用 gh api 跟踪全部 CI job 与 Python matrix，抓失败日志修复直至云端全绿，手动触发 ops-audit 并读取云端 JSON/Summary 报告，最终本地与远端测试分支同 HEAD 且对应 run 全绿、台账全 done 与 --final 双 PASS",
       "status": "in_progress",
-      "notes": "T31/T32 脚本、测试、固定 SHA 与 Actions 工作流已本地验证通过；准备本地提交并推送远端新测试分支 remediation/actions-gates，跟踪全部 GitHub Actions job 与 ops-audit 直到全绿。",
-      "next_action": "提交 T31/T32 代码与工作流后 git push origin HEAD:refs/heads/remediation/actions-gates 并用 gh 跟踪 workflow runs"
+      "notes": "ci run 53137875504 与 ops-audit run 53137875514 已在云端全绿；正在提交最终文档与 T31/T32 done 台账（T33 待本轮及最后一次同步 push 的云端 run 也全绿后标 done）。",
+      "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认"
     }
   ],
   "decisions": [
@@ -1750,6 +1768,15 @@
       "strategy_review": "策略执行回顾：所有本机一次性测试已正式入库为跨平台脚本/pytest，ci.yml 改为任意分支 push 与 workflow_dispatch 触发（main push 才跑 --final，其他分支与 PR 跑一致性检查以支持云端测试分支迭代），Action 全部固定到经 API 核实存在的 commit SHA，在线巡检做成 ops-audit.yml。先本地跑静态与定向测试并 checkpoint 保证 LEDGER.md 同步，再推远端测试分支（不推 main/tag），随后用 gh 拉取真实 run 结果迭代至全绿。",
       "git_head": "4aa69b5ed97881cce549797d4d64ed9a314f64c9",
       "next_action": "提交 T31/T32 代码与工作流后 git push origin HEAD:refs/heads/remediation/actions-gates 并用 gh 跟踪 workflow runs"
+    },
+    {
+      "id": "CP-046",
+      "at": "2027-01-01T20:39:52+08:00",
+      "stage": "T31-run-tests-on-github-actions",
+      "title": "GitHub Actions 云端 ci 与 ops-audit 首轮全绿，线上核查完成",
+      "strategy_review": "云端实测策略生效：推测试分支后立即发现两个本机永远抓不到的问题（pytest 在 Install viewer deps 前跑导致 zod 缺失、无版本请求行 CPython HTTP/0.9 差异），修复并前置 viewer deps + AGENTPLAY_REQUIRE_ZOD_TESTS=1 后云端 7 个 job 全绿、ops-audit 也全绿。继续按节点提交台账，最后一次同步 push 后不再改任何文件直到其云端 run 也全绿。",
+      "git_head": "db5aa0f57bc8fea89446e79e59ed068663bde2b3",
+      "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认"
     }
   ]
 }
