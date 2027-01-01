@@ -200,10 +200,14 @@ def test_shed_load_503_uses_string_overloaded_code(tmp_path: Path) -> None:
         for _ in range(httpd.MAX_CONNECTIONS):
             assert httpd._slots.acquire(blocking=False)
         try:
-            st, h, body = _req(port, "GET", "/api/status")
-            assert st == 503 and "application/json" in h["content-type"]
-            data = json.loads(body)
-            assert data["success"] is False and isinstance(data["code"], str) and data["code"] == "overloaded"
+            # Repeat many shed connections against one server: closing a socket
+            # before the peer finishes reading causes intermittent RST/10053 on
+            # Windows, which a single request barely catches.
+            for _ in range(20):
+                st, h, body = _req(port, "GET", "/api/status")
+                assert st == 503 and "application/json" in h["content-type"]
+                data = json.loads(body)
+                assert data["success"] is False and isinstance(data["code"], str) and data["code"] == "overloaded"
         finally:
             for _ in range(httpd.MAX_CONNECTIONS):
                 httpd._slots.release()

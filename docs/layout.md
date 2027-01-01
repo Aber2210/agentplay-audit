@@ -9,7 +9,11 @@ for the session-map contract see [format.md](format.md).
 
 ```
 .
-├── .github/workflows/ci.yml        # CI: Ubuntu lint/coverage/benchmark/build/wheel smoke/E2E, Windows Python+viewer, Python 3.11–3.14 matrix, macOS job
+├── .github/
+│   ├── dependabot.yml              # weekly dependency update PRs for pip, npm and github-actions
+│   └── workflows/
+│       ├── ci.yml                  # CI: Ubuntu lint/coverage/build/wheel smoke/E2E, Windows Python+viewer, Python 3.11–3.14 matrix, macOS job
+│       └── release.yml             # tag v* release: version/tag gate, checks, sdist-rebuilt wheel check, OIDC publish
 ├── .gitattributes                  # LF normalization; binary markers for images
 ├── .gitignore                      # deps, build output, caches, local workspace notes
 ├── CODE_OF_CONDUCT.md
@@ -25,8 +29,8 @@ for the session-map contract see [format.md](format.md).
 │   ├── layout.md                   # this file
 │   ├── architecture-and-beta-review.md  # feature-map, architecture health & pre-beta gap assessment
 │   ├── reviews/                    # archived independent review reports + index
-│   ├── RELEASING.md
-│   ├── signup-endpoint.md          # the optional email signup endpoint
+│   ├── RELEASING.md               # release runbook, external one-time setup and SHA pinning
+│   ├── signup-endpoint.md          # opt-in email signup (off by default) and reference endpoint
 │   ├── context/                    # durable context ledger: STRATEGY.md, LEDGER.json/.md
 │   └── images/                     # explorer-light.png, explorer-dark.png
 ├── schema/
@@ -38,12 +42,13 @@ for the session-map contract see [format.md](format.md).
 │   ├── context_gate.py             # mandatory context-ledger checkpoint/validation gate
 │   ├── verify_package_bundle.py     # pre-package bundle and wheel/sdist content + HTTP smoke checker
 │   ├── collect_viewer_licenses.mjs # writes viewer/dist/THIRD_PARTY_LICENSES.txt during build
+│   ├── sanitize_fixture.py         # user-run redaction tool (explicit --input/--out, writes manifest.json)
 │   └── fake_signup_endpoint.py     # local echo endpoint for the signup card
 ├── python/
 │   ├── pyproject.toml / uv.lock    # package metadata, console script, ruff/pytest/coverage config
 │   ├── README.md / LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
 │   ├── src/agentplay/              # the stdlib-only Python package (see below)
-│   └── tests/                      # pytest suites, core/ parsers, fixtures/ transcripts
+│   └── tests/                      # pytest suites, core/ parsers, fixtures/ and contract_fixtures/
 └── viewer/
     ├── index.html                  # Vite entry template (served by `pnpm dev` or built to dist/)
     ├── package.json / pnpm-lock.yaml
@@ -72,10 +77,11 @@ never uploads session data, and the only network call is the optional signup in
 |---|---|
 | `__init__.py` | Package docstring and `__version__` (keep in sync with `pyproject.toml`). |
 | `__main__.py` | `python -m agentplay` entry; calls `cli.main()`. |
-| `cli.py` | Argument parsing and the commands `view`, `build`, `list`, `export`, `import`, `agents`, `reindex` plus `--json`/validation. |
+| `cli.py` | Argument parsing and the commands `view`, `build`, `list`, `export`, `import`, `agents`, `reindex`, `cache` (`status`/`clear` on `cache/` only) plus `--json`/validation. |
 | `discover.py` | Resolves agent homes (`AGENTPLAY_*_HOMES` overrides), detects which agents exist, and builds the local source. |
 | `pipeline.py` | Incremental build loop: discover sessions, parse, call the builder, save through the store. |
-| `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. |
+| `builder.py` | Spans or Claude Code JSONL to a redacted `agentplay/v1` map: paths, outcomes, tasks, retries, delays, PR detection. Re-exports `summary`/`content_hash`/`canonical_bytes` from `_map_document.py` and sets `MAP_BUILD_REVISION`. |
+| `_map_document.py` | Pure canonical JSON bytes, `content_hash` and `summary` helpers shared by `builder` and `store` (keeps `store` decoupled from `builder`; `allow_nan=False`). |
 | `_builder_claude.py` | Claude Code transcript to map reader (extracted from `builder.py`); shares record decoding/usage cleaning with the core parser via `claude_common.py`. |
 | `_builder_outputs.py` | Output-intent extraction/confirmation, outcome labels and signal totals (split from `_builder_rules.py`). |
 | `_builder_document.py` | Map document assembly helpers: event numbering/file counters, agent summaries, PR states and totals (split from `builder.py`). |
@@ -83,22 +89,22 @@ never uploads session data, and the only network call is the optional signup in
 | `_builder_shell.py` | Shell command analysis (verbs, paths, verification) shared by the builder rules. |
 | `_claude_role.py` | Claude Code transcript role detection. |
 | `store.py` | Local map store at `AGENTPLAY_HOME` (default `~/.agentplay`): `maps/`, `index.json`, atomic writes and cross-process locking. |
-| `server.py` | `127.0.0.1` HTTP server: read-only JSON API plus the bundled viewer static files. |
-| `account.py` | Opt-in email signup / disconnect; local state in `account.json`; the package's only `urllib` call. |
+| `server.py` | `127.0.0.1` HTTP server: JSON API (keyset pagination, ETag/304, bounded JSON errors, graceful 503 load-shedding, origin-checked cross-origin images) plus the bundled viewer. |
+| `account.py` | Email signup / disconnect (disabled by default; opt-in via `AGENTPLAY_SIGNUP_OPT_IN` or `AGENTPLAY_SIGNUP_URL`); local state in `account.json`; the package's only `urllib` call. |
 | `hook_detail.py` | Reads failed-hook message/command on demand from local transcripts; never persisted. |
 | `prompt_images.py` | Reads pasted prompt images on demand from Claude Code transcripts; never persisted. |
 | `_util.py` | Small shared helpers. |
-| `materialize/__init__.py` | Public facade for DB-backed agent decoders. |
-| `materialize/_common.py` | Cache root, source-pinned cache mtimes, permissioned atomic temp writes (`mkstemp` + `os.replace`), digest and warning de-duplication. |
-| `materialize/_opencode.py` | OpenCode (`opencode.db`) to per-session NDJSON cache. |
+| `materialize/__init__.py` | Public facade for DB-backed agent decoders (PEP 562 lazy attribute exports so submodules never circular-import package state). |
+| `materialize/_common.py` | Cache root, source-pinned cache mtimes, permissioned atomic temp writes, digest/warning de-duplication, orphan JSONL pruning and `materialize_lock` cross-process file lock. |
+| `materialize/_opencode.py` | OpenCode (`opencode.db`) to per-session NDJSON cache with WAL-aware `.agentplay-stamp.json` fast path, orphan pruning and lock-guarded single-flight decode. |
 | `materialize/_cursor_store.py` | Cursor CLI/agent `store.db` to per-session NDJSON cache. |
 | `materialize/_cursor_composer.py` | Cursor IDE composer `state.vscdb` to per-chat NDJSON cache. |
 | `materialize/_kiro.py` | Kiro session directories merged to one NDJSON transcript. |
 | `materialize/_trae.py` | Trae `state.vscdb` to per-session NDJSON cache. |
 | `_core/` | Pure compute: `pricing.py` (model rate card and model-key normalization) plus the `ingestion/` tree below. |
 | `_core/ingestion/coding_agent/` | Shared span model and parsing helpers: `spans.py`, `tool_taxonomy.py`, `claude_common.py`, `native_operations.py`, `produced.py`, `skill_names.py`, `_paths.py`. |
-| `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | `_base.py`: session byte cap and `OversizedSessionError`; `_jsonl_utils.py`: shared JSONL decode, record anchoring, timestamp/count cleaning and turn grouping helpers. |
-| `_core/ingestion/coding_agent/_sources/local/source.py`, `_local_support.py`, `_head_scan.py` | Local filesystem walkers for the agent transcript directories; `_head_scan.py` owns per-agent head metadata extraction and `_local_support.py` owns index/manifest bookkeeping. |
+| `_core/ingestion/coding_agent/_sources/_base.py`, `_jsonl_utils.py` | `_base.py`: single session byte cap source (`MAX_SESSION_BYTES`), `OversizedSessionError` and `NoParserError`; `_jsonl_utils.py`: shared JSONL decode, record anchoring, timestamp/count cleaning and turn grouping helpers. |
+| `_core/ingestion/coding_agent/_sources/local/source.py`, `_indexers.py`, `_local_support.py`, `_head_scan.py` | `LocalSource` (inherits `_LocalIndexersMixin` from `_indexers.py` holding the 13 `_index_*` methods) with table-driven home walks plus Claude/Codex/ZCode special handling, span parsing and LRU span cache; `_head_scan.py` and `_local_support.py` own head metadata extraction and index/manifest bookkeeping. |
 | `_core/ingestion/coding_agent/_sources/local/parsers/` | One parser per agent (`claude_code.py`, `codex.py`, `copilot.py`, `copilot_vscode.py`, `cursor_agent_transcript.py`, `cursor_store.py`, `opencode.py`, `kiro.py`, `antigravity.py`, `zed.py`, `workbuddy.py`, `zcode.py`, `trae.py`, `qoder.py`), plus `base.py` (detection), `_common.py` (shared span/tool/finite-int helpers) and private helpers `_claude_code_support.py`, `_codex_usage.py`, `_cursor_store_tools.py`, `_cursor_store_usage.py`. |
 
 ### Python tests (`python/tests/`)
@@ -107,6 +113,7 @@ never uploads session data, and the only network call is the optional signup in
 |---|---|
 | `tests/core/` | Per-agent parser tests and pure-model regressions (tool taxonomy, discovery stats, cursor usage, PR creation, skill call attributes, robustness). |
 | `tests/fixtures/<agent>/` | Small **synthesized** transcript fixtures for antigravity, qoder, trae, workbuddy, zcode and zed (fabricated text; other agents use inline synthetic fixtures). |
+| `tests/contract_fixtures/` | Cross-language contract fixtures: `manifest.json` + two synthetic replay cases each for `claude-code`, `codex` and `cursor` (`synthetic: true`) plus `zod_contract_inputs.json` generated from live builder output for zod verification; real redacted samples can be produced locally with `scripts/sanitize_fixture.py`. |
 | `tests/test_builder*.py` | Builder redaction, shape, stage-2 behaviour and PR outcomes. |
 | `tests/test_local_tool.py`, `test_cli_output.py`, `test_launch_regressions.py` | CLI, pipeline, server and store end to end. |
 | `tests/test_store_processes.py` | Cross-process concurrent saves. |
@@ -123,7 +130,7 @@ never uploads session data, and the only network call is the optional signup in
 | `src/main.tsx` | Mounts React, sets up TanStack Query and the nuqs adapter. |
 | `src/App.tsx` | Picks the data source (server, demo or dropped files), theme and top-level layout. |
 | `src/app/` | Account gate (signup card), platform banner, theme handling, sample mode, file drag-and-drop. |
-| `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout, geometry, playback, session scope/signals/window, `telemetry.ts` (unrecorded token/cost detection), timeline drawing, event colours, prompt images, palette, `perf.test.ts` 3k/20k baselines. |
+| `src/core/` | Pure TypeScript with tests: schema (zod), map loading, radial layout/geometry, playback, scope/signals/window, `sessionMapModel.ts` barrel over pure split modules `treeLayout.ts`, `lensTotals.ts`, `eventDescribe.ts` and `sessionEventBasics.ts`, `telemetry.ts` (agent and per-group unrecorded token/cost detection), `totalsOutcomeDifferential.json` (20-sample Python↔TS totals/outcome corpus), timeline drawing, event colours, prompt images, palette, `perf.test.ts` 3k/20k baselines. |
 | `src/data/` | `source.ts` interface; `httpSource.ts`, `demoSource.ts`, `fileSource.ts`; `parse.ts`, `hooks.ts`, `account.ts`, `errors.ts`, `SourceContext.tsx`, `memoryListing.ts`. |
 | `src/explorer/` | The explorer UI: `SessionExplorer.tsx`, `SessionMapSvg.tsx`, `TimelineDock.tsx`, `TimelineEvents.tsx`, `TimelineTooltip.tsx`, `SidePanels.tsx`, `SessionSidebar.tsx`, `SessionHeader.tsx`, `SessionList.tsx`, `ExplorerToolbar.tsx`, `PlaybackControls.tsx`, `MapPlayerParts.tsx`, `HookDetail.tsx`, `PromptImages.tsx`, `FixNowDialog.tsx`, `ReviewLoopBlock.tsx`, hooks (`useExplorerScope`, `usePlaybackWindow`, `useEventCategories`), and `reviewSample.ts`. |
 | `src/components/` | Shared UI: `EmptyState`, `ErrorBoundary`, `LockedBlock`; `ui/` primitives (Base UI style: badge, button, command, dialog, input, popover, select, skeleton, toggle-group). |

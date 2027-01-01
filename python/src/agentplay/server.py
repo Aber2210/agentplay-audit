@@ -35,6 +35,7 @@ import re
 import socket
 import sys
 import threading
+import time
 from collections import OrderedDict
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -298,24 +299,48 @@ class _Server(ThreadingHTTPServer):
                 self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
         super().server_bind()
 
+    def _finish_shed_connection(self, request) -> None:
+        """Drain a shed peer until it closes (or a short deadline) before close().
+
+        On Windows, closesocket with unread receive bytes - or closing before the
+        peer has consumed our FIN - resets the connection and makes the client
+        fail with WinError 10053 instead of reading the 503 body it was sent.
+        """
+        try:
+            deadline = time.monotonic() + 0.5
+            request.settimeout(0.05)
+            while time.monotonic() < deadline:
+                try:
+                    chunk = request.recv(65536)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                if not chunk:
+                    break
+        except OSError:
+            pass
+        finally:
+            self.shutdown_request(request)
+
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
             # Shed load with a real answer: a bare close reads as "the server
             # died" to anything polling it. Written straight to the socket
             # because starting a handler is exactly what there is no slot for.
             body = b'{"success":false,"code":"overloaded","error":"Too many concurrent connections."}'
+            handed_off = False
             try:
-                # Consume the queued request bytes before closing: on Windows
-                # closing a TCP socket with unread input sends RST and the client
-                # loses the 503 body we just wrote.
-                old_timeout = request.gettimeout()
+                # Non-blocking drain of request bytes that already arrived.
                 try:
                     request.setblocking(False)
-                    request.recv(65536)
+                    while True:
+                        chunk = request.recv(65536)
+                        if not chunk:
+                            break
                 except OSError:
                     pass
-                finally:
-                    request.settimeout(old_timeout)
+                request.settimeout(2.0)
                 request.sendall(
                     b"HTTP/1.1 503 Service Unavailable\r\n"
                     b"Content-Type: application/json\r\n"
@@ -327,10 +352,15 @@ class _Server(ThreadingHTTPServer):
                     request.shutdown(socket.SHUT_WR)
                 except OSError:
                     pass
+                # Hand off the socket drain-and-close to a short-lived daemon
+                # thread so the accept loop never blocks on slow shed peers.
+                threading.Thread(target=self._finish_shed_connection, args=(request,), daemon=True).start()
+                handed_off = True
             except OSError:
                 pass
             finally:
-                self.shutdown_request(request)
+                if not handed_off:
+                    self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
