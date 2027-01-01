@@ -1,14 +1,14 @@
 # 整治台账（由 scripts/context_gate.py 生成，请勿手工编辑）
 
-- 更新时间：`2027-01-01T20:39:52+08:00`
-- 当前阶段：`T31-run-tests-on-github-actions`
+- 更新时间：`2027-01-01T20:45:10+08:00`
+- 当前阶段：`done-all-actions-verified`
 - 上下文策略文件：`docs/context/STRATEGY.md`
-- 最新 checkpoint：`CP-046`
-- 全局下一步：`本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认`
+- 最新 checkpoint：`CP-047`
+- 全局下一步：`T01–T33 全部完成，测试与在线巡检已在 GitHub Actions 全绿实跑；仅剩外部主体动作见报告 14.5.1，等待用户审阅`
 
 ## 上下文策略回顾
 
-- 上次回顾时间：`2027-01-01T20:39:52+08:00`
+- 上次回顾时间：`2027-01-01T20:45:10+08:00`
 - 策略结论：策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。
 - 压缩纪律：每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。
 
@@ -48,7 +48,7 @@
 | T30 | P1 | done | 最终冻结 H_FINAL2 全量终检与外部不可推进项收官：冻结提交上重跑全部 Python/Viewer/Chromium 门禁与 16 进程压测，逐项附详细论证的外部不可推进清单（GitHub runner/后台设置、PyPI 发布凭据、Apps Script 线上合规部署、用户私人真实会话语料授权采集），文档与 LEDGER 全 done、--final 双 PASS 本地提交 | - 最终代码冻结提交 H_FINAL3=63420e751f80a676baa93e47495c8df2bd8e1fe4；此前 T24–T30 提交链：b63785d（Wave1 A–C）、49893eb（Wave1 D）、08d5a1f（T28 前端拆分）、a08f629（T28 后端解环与 _indexers）、3f6ba4c（T29 503 根治与 Makefile dry-run/文档）<br>- docs/architecture-and-beta-review.md 新增第 14 节（第 13 节保留为前六批历史快照并加状态指向说明）：14.2 覆盖 P0-1..P0-5 与 P1-1..P1-13 全部清零对照、14.3 覆盖 P2-1..P2-12 全部清零对照、14.4 四条源数据/安全契约/浏览器物理约束评估说明、14.5 八项外部不可推进事项（E-01 runner 与 uv build 首跑、E-02 GitHub 后台开关与保护、E-03 PyPI 归属与 Trusted Publisher/公网发布、E-04 Action 完整 SHA 在线查询固定、E-05 订阅线上部署与邮件合规、E-06 官网/邮箱/PVR 在线连通性、E-07 真实私人脱敏语料本人授权采集与可照做命令、E-08 Actions 配额计费）各附为何代理无法推进、本仓替代验证与用户精确执行命令/字段、14.6 环境特定说明（symlink 特权与无 make 二进制替代验证）、14.7 H_FINAL3 实测总表<br>- README.md 已同步 Wave 1 全部行为（订阅默认关闭 opt-in、ZCode/Cursor 行为、SCP remote 清洗、cache CLI、96MiB 导入上限、CI 条件门禁、compaction/retry/promptChars/n/a/at/盲改列表）及最终实测测试计数（Python 1,363 passed/2 skipped、覆盖率 88.25%；Viewer 70 文件 636 tests、覆盖率 95.38/87.07/94.93/96.71） | - H_FINAL3 本提交全量 Python coverage run -m pytest：1363 passed, 2 skipped, 0 failed（160.17s，exit 0）；coverage report exit 0（floor 77%），TOTAL 88%（11711 语句 miss 1376，约 88.25%）<br>- H_FINAL3 python/src 66 文件 Python 3.11 AST 全过；ruff src tests --no-cache 全过；check_clean.py 与 --strict 均 clean；git diff --name-only 63420e7..HEAD 经脚本断言仅 .md 与 docs/context/LEDGER.json<br>- viewer 源码与 H_FINAL2 全量门禁时逐字节一致（H_FINAL2 实测 tsc -b 与 strict tsc 0 错、全量 Vitest 70 文件 636 tests 全过、覆盖率 95.38/87.07/94.93/96.71、真 Chromium node-helpers 9 pass 0 skip、三场景 e2e smoke exit 0 零非豁免错误、隔离包目录 smoke_installed 200 text/html）；H_FINAL3 上直接复核 diff -r bundle 一致与 --check-bundled OK<br>- H_FINAL3 本提交直接实测真 Chromium 补充套件：超页深链精确 map-doc 与 URL 不变/未知 id Map not available 不变 URL、at=2 保留与 ArrowRight 后 at=3、20k SVG 1,982ms 与播放 4s 102 帧（均值 39.38ms/p50 33.4/p95 50/max 66.7ms）、盲改列表 37 行点击后 at 0→5，nonExemptErrors=[]；另实测裸 agentplay view 空 store 120 会话 navCount=1 零刷新 9.35s 自动出现会话<br>- 503 Windows 10053 根治（在 H_FINAL3 同一 server.py 上）：旧代码 5/30 失败、强化测试 RED 落盘，修复后 60 独立进程×20 连接=1200 次全过 0 失败，20 连发已固化进正式测试并在 1363 全量内通过<br>- 提交前 context_gate check --repo . --final PASS 与 check_clean --strict PASS 后本地 commit，提交后再次执行 --final 与 check_clean --strict 均 PASS |
 | T31 | P1 | done | Actions 测试全覆盖：ci.yml 任意分支 push 与 workflow_dispatch 触发、Action 全部固定真实 commit SHA、GNU make dry-run、三平台 wheel/sdist 构建与隔离 smoke、sdist 二次 wheel 比对进每次 CI、16 进程压测与 reindex 写失败固化正式 pytest、真 Chromium 深链/at/20k 播放/盲改扩展脚本正式入库并进 CI | - 工作流与脚本提交 fbcbbfe、f103e1c、db5aa0f（已推送远端测试分支 remediation/actions-gates）<br>- ci.yml 任意分支 push + workflow_dispatch 触发、三态台账门禁（main push 与 tag/release 保留 --final）、Action 全部固定经 API 验证的真实 commit SHA、三平台 uv build + 隔离 wheel smoke、Ubuntu GNU make dry-run 与 sdist 二次 wheel 比对、extended.mjs 正式浏览器套件<br>- ops-audit.yml（schedule + workflow_dispatch + remediation push）与 scripts/ops_audit.py（离线 mock 单测 4 项 + 本地真实网络与云端 Actions 双跑通过） | - GitHub Actions 云端 ci run 53137875504（commit db5aa0f）7/7 job success：Ubuntu/macOS 1371 passed 3 skipped + Vitest 636，Windows 1373 passed 1 skipped + Vitest 636，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped，所有平台总用例 1374 对齐<br>- GitHub Actions 云端 ops-audit run 53137875514（commit db5aa0f）success：官网两 URL 探活 True，PyPI 0.2.6 wheel SHA256/viewer True，线上 wheel 隔离安装 GET / 200 smoke 通过，输出写入 Step Summary 与 artifact<br>- 本机静态检查：4 个 YAML 结构解析与 75+ 段 bash -n 全过，ruff 全过，check_clean --strict clean |
 | T32 | P1 | done | GitHub Actions 在线巡检与后台配置核查工作流：新建 ops-audit.yml（定时 + workflow_dispatch strict 开关）在云端执行官网 URL/SSL 探活、PyPI 归属与线上 wheel 下载校验及隔离安装 smoke、GitHub 仓库公开字段/rulesets/environments API 审计并写 Step Summary；本机同步用 gh token 做一次只读线上核查记录真实事实 | - 工作流与脚本提交 fbcbbfe、f103e1c、db5aa0f（已推送远端测试分支 remediation/actions-gates）<br>- ci.yml 任意分支 push + workflow_dispatch 触发、三态台账门禁（main push 与 tag/release 保留 --final）、Action 全部固定经 API 验证的真实 commit SHA、三平台 uv build + 隔离 wheel smoke、Ubuntu GNU make dry-run 与 sdist 二次 wheel 比对、extended.mjs 正式浏览器套件<br>- ops-audit.yml（schedule + workflow_dispatch + remediation push）与 scripts/ops_audit.py（离线 mock 单测 4 项 + 本地真实网络与云端 Actions 双跑通过） | - GitHub Actions 云端 ci run 53137875504（commit db5aa0f）7/7 job success：Ubuntu/macOS 1371 passed 3 skipped + Vitest 636，Windows 1373 passed 1 skipped + Vitest 636，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped，所有平台总用例 1374 对齐<br>- GitHub Actions 云端 ops-audit run 53137875514（commit db5aa0f）success：官网两 URL 探活 True，PyPI 0.2.6 wheel SHA256/viewer True，线上 wheel 隔离安装 GET / 200 smoke 通过，输出写入 Step Summary 与 artifact<br>- 本机静态检查：4 个 YAML 结构解析与 75+ 段 bash -n 全过，ruff 全过，check_clean --strict clean |
-| T33 | P1 | in_progress | 推送测试分支触发 GitHub Actions 全量实跑并盯到全绿 + 云端 ops-audit 巡检报告取证：推 origin 新分支 remediation/actions-gates（不推 main/tag），用 gh api 跟踪全部 CI job 与 Python matrix，抓失败日志修复直至云端全绿，手动触发 ops-audit 并读取云端 JSON/Summary 报告，最终本地与远端测试分支同 HEAD 且对应 run 全绿、台账全 done 与 --final 双 PASS | ci run 53137875504 与 ops-audit run 53137875514 已在云端全绿；正在提交最终文档与 T31/T32 done 台账（T33 待本轮及最后一次同步 push 的云端 run 也全绿后标 done）。 | 下一步：本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认；说明：ci run 53137875504 与 ops-audit run 53137875514 已在云端全绿；正在提交最终文档与 T31/T32 done 台账（T33 待本轮及最后一次同步 push 的云端 run 也全绿后标 done）。 |
+| T33 | P1 | done | 推送测试分支触发 GitHub Actions 全量实跑并盯到全绿 + 云端 ops-audit 巡检报告取证：推 origin 新分支 remediation/actions-gates（不推 main/tag），用 gh api 跟踪全部 CI job 与 Python matrix，抓失败日志修复直至云端全绿，手动触发 ops-audit 并读取云端 JSON/Summary 报告，最终本地与远端测试分支同 HEAD 且对应 run 全绿、台账全 done 与 --final 双 PASS | - 远端测试分支 remediation/actions-gates（origin=Aber2210/agentplay-audit）两轮完整云端全绿 run：ci run 53137875504（commit db5aa0f，7/7 success）与 ci run 53139760036（commit a3a0c35，7/7 success）；ops-audit run 53137875514 与 53139759496 均 success<br>- 报告 docs/architecture-and-beta-review.md 第 14.9 节记录了全部云端 run URL、各平台测试通过数字、sdist wheel 比对与 20k 播放帧数据，以及线上只读核查确认的 PyPI/canonical release/rulesets/pypi 环境事实和 14.5.1 仅剩外部主体事项清单 | - 云端 ci 两轮全部 7 个 job success：Ubuntu/macOS Python 1371 passed 3 skipped + Vitest 70 文件 636 全过，Windows Python 1373 passed 1 skipped + Vitest 636 全过，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped（总用例 1374 对齐）<br>- 云端 ops-audit 两轮 success：URL 探活 [true,true]、PyPI wheel sha256Ok=true、线上 wheel 隔离安装 smoke 200 ok:true、报告写 Step Summary 与 artifact<br>- 本地台账 T01–T33 共 33 个任务全部 done，context_gate check --final 在最终本地提交前后双 PASS，check_clean --strict 输出 clean，工作区干净 |
 
 ## 关键决策
 
@@ -93,6 +93,7 @@
 - `D-038` (2027-01-01T19:23:42+08:00) **T28 破环采用最小等价手段而非机械搬迁 700 行 MapBuilder：_map_document.py 下沉纯文档三函数、PEP 562 包惰性导出破包初始化环、source 13 indexer mixin 纯移动** — 静态复核确认 _builder_claude 对 MapBuilder 只在函数体内局部构造（模块顶层本就只有 builder→_builder_claude 单向边），移动 MapBuilder 到 _builder_engine.py 只会扩大 diff 风险；将 canonical_bytes/content_hash/summary 逐字节下沉到无内部依赖的 _map_document.py 既解掉 store→builder 反向分层又保持 builder 原路径同一对象 re-export，配合包 __init__ PEP 562 __getattr__ 破隐式父包加载环，使 65 模块运行期 AST 图 0 SCC 且 14 金标与现有测试 0 改动。
 - `D-039` (2027-01-01T19:51:41+08:00) **按用户授权对 P0-4 与 P0-5 的可推进部分直接落地：CI PR 非 --final 一致性检查与 push/main --final 分离；邮箱订阅默认关闭并保留显式 opt-in** — 用户最新指令明确要求‘自行评估并推进保留边界，不得有剩余项，除非评估后确认无法推进’，覆盖此前将这两项列为拍板保留的 D-018/D-021 范围。P0-4 选择 PR 跑非 --final（仍校验 JSON schema 与 LEDGER.md 同步）、本地 make check/main push/tag release 保留 --final 的折中：外部 PR 不再因维护者内部进行中任务误败，同时无限上下文台账门禁本身不被拆除，临时副本实测三类场景退出码精确符合。P0-5 采用报告给出的合法解耦路径（默认关闭订阅卡/端点，本地回放公测与外部合规解耦），服务端默认零外发与 403 signup_disabled 已测试，启用外部默认订阅的线上服务端/邮件/DNS/法务闸门留作 E-05 外部事项并写明步骤。
 - `D-040` (2027-01-01T19:51:41+08:00) **不再把 Windows 503 测试 WinError 10053 归为偶发，根治为 FIN 先达加守护线程排空关闭** — 实测旧代码单发基线 30 次失败 5 次（16.7%），根因是 closesocket 时存在未读字节或早于对端读完关闭触发 Windows RST 冲掉已写 503 body。服务端改为非阻塞排空→sendall(2s 超时)→shutdown(SHUT_WR) 立即给客户端完整数据与 EOF→守护线程有界排空至对端关闭再 close，主 accept 线程不阻塞；修复后 1200 次连接 0 失败，并把 20 连发固化进 CI 正式测试。
+- `D-041` (2027-01-01T20:44:58+08:00) **推送范围严格限定在审查镜像 origin 的新测试分支 remediation/actions-gates，绝不推 main、tag 或 canonical** — 当前账号对 canonical Entelligence-AI/agentplay 无 push 权限，对审查镜像 Aber2210/agentplay-audit 有 push/workflow 权限且仓库 public Actions allowed_actions=all。推新测试分支既不覆盖远端 main，又配合 ci.yml 的任意分支 push 触发与 ops-audit.yml 的 remediation/** push 触发让 GitHub Actions 自动实跑全部测试与在线巡检。
 
 ## 风险与待确认
 
@@ -195,6 +196,9 @@
 - 2027-01-01T19:51:41+08:00 `H_FINAL3=63420e7 full Python coverage pytest + coverage report` → PASS: 1363 passed, 2 skipped, 0 failed; coverage TOTAL 88% (88.25%) >= 77
 - 2027-01-01T19:51:41+08:00 `H_FINAL3 viewer/source-identical gates + direct Chromium extra & bare-view auto-refresh` → PASS: tsc strict 0, Vitest 636 passed coverage 95.38/87.07/94.93/96.71, node-helpers 9/0 skip, E2E 0 non-exempt errors, extra suites pass, auto-refresh navCount=1 in 9.35s
 - 2027-01-01T19:51:41+08:00 `P0/P1/P2 retained boundaries inventory audit` → Cleared all repository-actionable items; remaining only external platform/account/privacy-owner actions documented with detailed reasons and steps in section 14.5
+- 2027-01-01T20:44:58+08:00 `GitHub Actions ci run 53137875504 and 53139760036` → PASS: both completed/success, all 7 jobs success across Ubuntu, Windows, macOS and Python 3.11-3.14
+- 2027-01-01T20:44:58+08:00 `GitHub Actions ops-audit run 53137875514 and 53139759496` → PASS: both completed/success including isolated PyPI wheel install HTTP smoke
+- 2027-01-01T20:44:58+08:00 `Live read-only verification of PyPI and canonical GitHub` → PASS: PyPI agentplay official 0.2.6 wheel has viewer and matching sha256; canonical release.yml 6/6 tags success; release tags ruleset active; pypi env 5 reviewers
 
 ## Checkpoint 历史
 
@@ -432,3 +436,8 @@
 
 - 阶段：`T31-run-tests-on-github-actions` · git `db5aa0f57bc8`
 - 上下文策略回顾：云端实测策略生效：推测试分支后立即发现两个本机永远抓不到的问题（pytest 在 Install viewer deps 前跑导致 zod 缺失、无版本请求行 CPython HTTP/0.9 差异），修复并前置 viewer deps + AGENTPLAY_REQUIRE_ZOD_TESTS=1 后云端 7 个 job 全绿、ops-audit 也全绿。继续按节点提交台账，最后一次同步 push 后不再改任何文件直到其云端 run 也全绿。
+
+### CP-047 · 2027-01-01T20:45:10+08:00 · T33 完成，GitHub Actions 多轮全绿与线上核查收官，T01–T33 全部 done
+
+- 阶段：`done-all-actions-verified` · git `a3a0c3547071`
+- 上下文策略回顾：最终收官策略复核：所有测试与在线巡检已通过 GitHub Actions 在测试分支多轮实跑全绿（ci run 53137875504、53139760036 均 7/7 success，ops-audit 53137875514、53139759496 success），线上 PyPI/canonical 只读核查完成。本次 checkpoint 将 T33 标 done 后使 LEDGER 33/33 done，随后本地 --final 双 PASS 后提交并做最后一次同步 push，push 后不再修改任何文件，只等该次 push 的云端 run 全绿。

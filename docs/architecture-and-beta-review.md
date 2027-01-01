@@ -799,6 +799,8 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 | `lint + test + viewer build (macos)` | success | **1,371 passed, 3 skipped**（zod 交叉强制运行通过） | **70 文件 / 636 tests 全过**；macOS `uv build` 与隔离 wheel smoke 全过 |
 | `python 3.11 pytest` / `3.12` / `3.13` / `3.14` | 4 个 job 全部 success | 各 **1,369 passed, 5 skipped**（纯 Python 环境按设计跳过 3 个 zod 交叉测试） | 4 个 Python 版本运行时实测全过（含 16 进程压测与 `reindex` 写失败测试） |
 
+- **第二轮（文档提交后复跑）亦全部 `success`**：`ci` run `53139760036`（commit `a3a0c35`，7/7 job `success`，URL：<https://github.com/Aber2210/agentplay-audit/actions/runs/53139760036>）与 `ops-audit` run `53139759496`（commit `a3a0c35`，`success`，URL：<https://github.com/Aber2210/agentplay-audit/actions/runs/53139759496>）——证明测试分支不是偶然单轮通过，而是稳定复跑全绿。
+
 - **`ops-audit` run `53137875514`**（commit `db5aa0f`，URL：<https://github.com/Aber2210/agentplay-audit/actions/runs/53137875514>）：job `online and repository audit` **`success`**。在 GitHub Actions runner 云端真实执行：
   - 官网两 URL HTTPS 探活通过（`urls` 结果 `[true, true]`）；
   - PyPI `agentplay` JSON 查询与最新 wheel 下载校验通过（`version: 0.2.6`，`sha256Ok: true`）；

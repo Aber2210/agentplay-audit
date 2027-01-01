@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2027-01-01T20:39:52+08:00",
-  "stage": "T31-run-tests-on-github-actions",
+  "updated_at": "2027-01-01T20:45:10+08:00",
+  "stage": "done-all-actions-verified",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认",
+  "next_action": "T01–T33 全部完成，测试与在线巡检已在 GitHub Actions 全绿实跑；仅剩外部主体动作见报告 14.5.1，等待用户审阅",
   "context_strategy": {
-    "reviewed_at": "2027-01-01T20:39:52+08:00",
+    "reviewed_at": "2027-01-01T20:45:10+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-046"
+    "last_checkpoint": "CP-047"
   },
   "tasks": [
     {
@@ -612,9 +612,17 @@
       "id": "T33",
       "priority": "P1",
       "title": "推送测试分支触发 GitHub Actions 全量实跑并盯到全绿 + 云端 ops-audit 巡检报告取证：推 origin 新分支 remediation/actions-gates（不推 main/tag），用 gh api 跟踪全部 CI job 与 Python matrix，抓失败日志修复直至云端全绿，手动触发 ops-audit 并读取云端 JSON/Summary 报告，最终本地与远端测试分支同 HEAD 且对应 run 全绿、台账全 done 与 --final 双 PASS",
-      "status": "in_progress",
-      "notes": "ci run 53137875504 与 ops-audit run 53137875514 已在云端全绿；正在提交最终文档与 T31/T32 done 台账（T33 待本轮及最后一次同步 push 的云端 run 也全绿后标 done）。",
-      "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认"
+      "status": "done",
+      "notes": "GitHub Actions 云端全量实跑与在线巡检已多轮全绿（ci run 53137875504 与 53139760036 均 7/7 job success，ops-audit run 53137875514 与 53139759496 均 success），Action 全部固定真实 SHA 且经 runner 实跑验证；线上 PyPI 归属、线上 wheel 内容/SHA256、canonical release.yml 六次成功发布与 tag ruleset/pypi 审批保护全部在线核实。剩余仅限外部主体动作已写入报告 14.5.1。",
+      "evidence": [
+        "远端测试分支 remediation/actions-gates（origin=Aber2210/agentplay-audit）两轮完整云端全绿 run：ci run 53137875504（commit db5aa0f，7/7 success）与 ci run 53139760036（commit a3a0c35，7/7 success）；ops-audit run 53137875514 与 53139759496 均 success",
+        "报告 docs/architecture-and-beta-review.md 第 14.9 节记录了全部云端 run URL、各平台测试通过数字、sdist wheel 比对与 20k 播放帧数据，以及线上只读核查确认的 PyPI/canonical release/rulesets/pypi 环境事实和 14.5.1 仅剩外部主体事项清单"
+      ],
+      "verification": [
+        "云端 ci 两轮全部 7 个 job success：Ubuntu/macOS Python 1371 passed 3 skipped + Vitest 70 文件 636 全过，Windows Python 1373 passed 1 skipped + Vitest 636 全过，Python 3.11/3.12/3.13/3.14 各 1369 passed 5 skipped（总用例 1374 对齐）",
+        "云端 ops-audit 两轮 success：URL 探活 [true,true]、PyPI wheel sha256Ok=true、线上 wheel 隔离安装 smoke 200 ok:true、报告写 Step Summary 与 artifact",
+        "本地台账 T01–T33 共 33 个任务全部 done，context_gate check --final 在最终本地提交前后双 PASS，check_clean --strict 输出 clean，工作区干净"
+      ]
     }
   ],
   "decisions": [
@@ -863,6 +871,12 @@
       "at": "2027-01-01T19:51:41+08:00",
       "decision": "不再把 Windows 503 测试 WinError 10053 归为偶发，根治为 FIN 先达加守护线程排空关闭",
       "rationale": "实测旧代码单发基线 30 次失败 5 次（16.7%），根因是 closesocket 时存在未读字节或早于对端读完关闭触发 Windows RST 冲掉已写 503 body。服务端改为非阻塞排空→sendall(2s 超时)→shutdown(SHUT_WR) 立即给客户端完整数据与 EOF→守护线程有界排空至对端关闭再 close，主 accept 线程不阻塞；修复后 1200 次连接 0 失败，并把 20 连发固化进 CI 正式测试。"
+    },
+    {
+      "id": "D-041",
+      "at": "2027-01-01T20:44:58+08:00",
+      "decision": "推送范围严格限定在审查镜像 origin 的新测试分支 remediation/actions-gates，绝不推 main、tag 或 canonical",
+      "rationale": "当前账号对 canonical Entelligence-AI/agentplay 无 push 权限，对审查镜像 Aber2210/agentplay-audit 有 push/workflow 权限且仓库 public Actions allowed_actions=all。推新测试分支既不覆盖远端 main，又配合 ci.yml 的任意分支 push 触发与 ops-audit.yml 的 remediation/** push 触发让 GitHub Actions 自动实跑全部测试与在线巡检。"
     }
   ],
   "risks": [
@@ -1352,6 +1366,21 @@
       "at": "2027-01-01T19:51:41+08:00",
       "command": "P0/P1/P2 retained boundaries inventory audit",
       "result": "Cleared all repository-actionable items; remaining only external platform/account/privacy-owner actions documented with detailed reasons and steps in section 14.5"
+    },
+    {
+      "at": "2027-01-01T20:44:58+08:00",
+      "command": "GitHub Actions ci run 53137875504 and 53139760036",
+      "result": "PASS: both completed/success, all 7 jobs success across Ubuntu, Windows, macOS and Python 3.11-3.14"
+    },
+    {
+      "at": "2027-01-01T20:44:58+08:00",
+      "command": "GitHub Actions ops-audit run 53137875514 and 53139759496",
+      "result": "PASS: both completed/success including isolated PyPI wheel install HTTP smoke"
+    },
+    {
+      "at": "2027-01-01T20:44:58+08:00",
+      "command": "Live read-only verification of PyPI and canonical GitHub",
+      "result": "PASS: PyPI agentplay official 0.2.6 wheel has viewer and matching sha256; canonical release.yml 6/6 tags success; release tags ruleset active; pypi env 5 reviewers"
     }
   ],
   "checkpoints": [
@@ -1777,6 +1806,15 @@
       "strategy_review": "云端实测策略生效：推测试分支后立即发现两个本机永远抓不到的问题（pytest 在 Install viewer deps 前跑导致 zod 缺失、无版本请求行 CPython HTTP/0.9 差异），修复并前置 viewer deps + AGENTPLAY_REQUIRE_ZOD_TESTS=1 后云端 7 个 job 全绿、ops-audit 也全绿。继续按节点提交台账，最后一次同步 push 后不再改任何文件直到其云端 run 也全绿。",
       "git_head": "db5aa0f57bc8fea89446e79e59ed068663bde2b3",
       "next_action": "本地 checkpoint 保持 LEDGER.md 同步后提交并推送测试分支，watch 新一轮云端 ci 与 ops-audit run 全绿后标 T33 done 并做最终同步 push 与全绿确认"
+    },
+    {
+      "id": "CP-047",
+      "at": "2027-01-01T20:45:10+08:00",
+      "stage": "done-all-actions-verified",
+      "title": "T33 完成，GitHub Actions 多轮全绿与线上核查收官，T01–T33 全部 done",
+      "strategy_review": "最终收官策略复核：所有测试与在线巡检已通过 GitHub Actions 在测试分支多轮实跑全绿（ci run 53137875504、53139760036 均 7/7 success，ops-audit 53137875514、53139759496 success），线上 PyPI/canonical 只读核查完成。本次 checkpoint 将 T33 标 done 后使 LEDGER 33/33 done，随后本地 --final 双 PASS 后提交并做最后一次同步 push，push 后不再修改任何文件，只等该次 push 的云端 run 全绿。",
+      "git_head": "a3a0c3547071761578ad9463d86205a533323cc8",
+      "next_action": "T01–T33 全部完成，测试与在线巡检已在 GitHub Actions 全绿实跑；仅剩外部主体动作见报告 14.5.1，等待用户审阅"
     }
   ]
 }
