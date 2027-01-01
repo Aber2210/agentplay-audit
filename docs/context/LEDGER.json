@@ -1,16 +1,16 @@
 {
   "version": 1,
-  "updated_at": "2027-01-01T19:03:13+08:00",
-  "stage": "T28-pure-refactor-scc-and-splits",
+  "updated_at": "2027-01-01T19:23:42+08:00",
+  "stage": "T29-integration-hardening-and-gates",
   "strategy": "docs/context/STRATEGY.md",
-  "next_action": "并行执行 T28 后端/前端纯重构 subagent，验收后进入 T29 全量集成收口与 README/文档同步",
+  "next_action": "根治 503 测试 Windows 10053 偶发 RST 抖动，完成布局文档同步与 Chromium 补充实证，首轮全量门禁通过后冻结 H_FINAL2 做终检",
   "context_strategy": {
-    "reviewed_at": "2027-01-01T19:03:13+08:00",
+    "reviewed_at": "2027-01-01T19:23:42+08:00",
     "notes": "策略适用：批次按文件内聚编排、每批独立测试并 checkpoint；沙箱开启下全部临时产物放仓库内 .remediation-work/；长批次拆子批控制单轮工具量。",
     "compaction_rule": "每个节点完成、重要决策落地、开始下一批前或预计上下文压缩前，必须回顾策略并运行 checkpoint + check。"
   },
   "gate": {
-    "last_checkpoint": "CP-040"
+    "last_checkpoint": "CP-041"
   },
   "tasks": [
     {
@@ -523,17 +523,25 @@
       "id": "T28",
       "priority": "P2",
       "title": "阶段 II 纯重构清零：P2-1 破 builder↔_builder_claude 环与 store→builder 反向引用（_builder_engine.py/纯文档模块下沉/account 公开 atomic_write，AST 0 模块 SCC，14 金标零变化）、P2-2 source.py walker 表驱动与 _indexers.py 纯移动拆分、P2-3 sessionMapModel.ts 按段纯移动拆 treeLayout/lensTotals/eventDescribe 并 re-export、非 GitHub scp remote 清洗核验",
-      "status": "in_progress",
-      "notes": "开始 T28 纯移动重构（P2-1 破环含 builder↔_builder_claude 与 materialize 包内部环、store→builder 反向依赖解耦、account 公开 atomic_write；P2-2 source.py 13 个 indexer 移 local/_indexers.py 为 mixin 并表驱动 rglob；P2-3 sessionMapModel.ts 纯移动拆 treeLayout/lensTotals/eventDescribe 并共享基础模块防循环 re-export）。拆给 t28-py 与 t28-ts 两个并行 subagent，文件写白名单严格不重叠，均不跑 vite build、不 commit，由协调者统一验收与提交。",
-      "next_action": "派发 t28-py 与 t28-ts 两个并行纯重构 subagent，完成后验收 AST 0 模块 SCC、14 金标零变化、公开 export 集合不变与全量 pytest/Vitest"
+      "status": "done",
+      "notes": "阶段 II 纯重构全部完成并分别本地提交：前端 P2-3 拆分提交 08d5a1f（独立复跑 sessionMapSplit/totalsOutcomeDifferential 24 项通过；t28-ts 全量 Vitest 70 文件 636 tests 全过、覆盖率与基线 95.38/87.07/94.93/96.71 完全一致，63 个 runtime export 精确相等）；后端 P2-1/P2-2 提交 a08f629（协调者独立核验 9 个文件与白名单完全一致，ruff 全过、守卫/金标/reachability 11 项通过；t28-py 全量 pytest 1361 passed, 2 skipped）。",
+      "evidence": [
+        "前端提交 08d5a1f：sessionMapModel.ts 由约 2000 行降为 985 行，纯移动拆出 treeLayout.ts(348)、lensTotals.ts(279)、eventDescribe.ts(180) 与共享基础 sessionEventBasics.ts(283)，sessionMapSplit.test.ts 断言 63 个 runtime export 与基线完全一致且 5 模块运行时 import 图无环；未改任何现有测试文件",
+        "后端提交 a08f629：_map_document.py 承接 canonical_bytes/content_hash/summary 逐字节纯移动（builder re-export，store 直接 import 纯模块不再 import builder）；store.atomic_write 公开别名供 account 使用；builder↔_builder_claude 顶层本已单向（MapBuilder 函数内局部导入）验证无加载期环；materialize/__init__.py 与 parsers/__init__.py 用 PEP 562 __getattr__ 破包初始化循环（保留原 __all__ 与 __dir__）；_indexers.py 的 _LocalIndexersMixin 承接 13 个 _index_*（逐方法 AST dump 与 HEAD 一致），_build_index 13 行有序 walks 表保留 Claude/Codex/ZCode 特例；test_remediation_t28_imports.py 4 项守卫（含隐式父包加载边的全图 AST Tarjan 0 SCC 0 自环、store/account 分层、签名基线、14 金标实算一致）"
+      ],
+      "verification": [
+        "t28-ts：tsc -b --noEmit 与 strict tsc 均 rc=0；全量 vitest run --coverage 70 files / 636 tests 全过，覆盖率 95.38/87.07/94.93/96.71；check_clean 0 命中",
+        "t28-py：全量 pytest 1361 passed, 2 skipped（较合并基线 1357+4 新增守卫全过；git diff 现有 tests 为 0）；ruff src tests 全过；python/src 66 文件 py311 AST 全过；check_clean --strict clean；test_map_contenthash_baseline.py 文件 git diff 为空（14 金标零变化）",
+        "协调者独立复跑：T28-Py 守卫/金标/module_reachability/deadcode 测试 11 passed，ruff 全过；T28-TS sessionMapSplit 与 totalsOutcomeDifferential 24 passed"
+      ]
     },
     {
       "id": "T29",
       "priority": "P1",
       "title": "跨批集成收口与首轮全量验证：共享测试适配、ruff+全量 pytest coverage、Viewer tsc+vitest coverage、JSON Schema 与 zod 差分双侧全绿、真实 Chromium 跨源图片与长 map/第75深链/盲改列表实测、Makefile 离线 dry-run 模拟与 corepack 默认命令验证",
-      "status": "pending",
-      "notes": "由主协调者执行。所有子代理遗留的跨文件小接口（如 viewer 96MiB 与 Python 一致、cache 函数真实集成、Python 差分测试引用、differential 测试）统一收口并更新 README 描述（n/a 全覆盖、at 持久同步、ZCode/Trae/订阅默认关闭/CI 门禁条件等）。",
-      "next_action": "T24–T28 全部代码合并提交后运行全量门禁并修复任何集成失败"
+      "status": "in_progress",
+      "notes": "T24–T28 全部代码已合并并提交（b63785d、49893eb、08d5a1f、a08f629）。开始跨批集成收口：根治 t28-py 全量中偶发出现一次的 test_shed_load_503_uses_string_overloaded_code WinError 10053 抖动（不当作不可控偶发带过），更新 docs/layout.md 与剩余 README 精确计数，完成 Makefile 离线 dry-run 模拟与 corepack 默认命令实测，并在真实 Chromium 补跑 20k 长 map 播放帧测量与 at/第75深链/盲改列表浏览器级实证，然后冻结 H_FINAL2。",
+      "next_action": "先读取 server.py process_request 与 test_shed_load_503 测试，循环复现 WinError 10053 并根治，再做布局文档与集成全量门禁"
     },
     {
       "id": "T30",
@@ -772,6 +780,12 @@
       "at": "2026-12-31T17:26:14+08:00",
       "decision": "最终代码冻结点定在全量门禁抓到并修掉 serve mock 兼容问题后的 9d2c9dc，而非首次候选 2a2656a",
       "rationale": "2a2656a 首轮全量 pytest 暴露 T22 cmd_view 对 --no-build 传 scan_state= 破坏单参 serve mock 的真实回归（3 项失败）。如果只提交 CI 后不重跑全量或忽略局部测试之外的失败，就会把回归带进交付。修复后推进冻结点到 9d2c9dc 并在其上从零重跑全部终检，保证交付的代码与实测通过的代码逐字节一致。"
+    },
+    {
+      "id": "D-038",
+      "at": "2027-01-01T19:23:42+08:00",
+      "decision": "T28 破环采用最小等价手段而非机械搬迁 700 行 MapBuilder：_map_document.py 下沉纯文档三函数、PEP 562 包惰性导出破包初始化环、source 13 indexer mixin 纯移动",
+      "rationale": "静态复核确认 _builder_claude 对 MapBuilder 只在函数体内局部构造（模块顶层本就只有 builder→_builder_claude 单向边），移动 MapBuilder 到 _builder_engine.py 只会扩大 diff 风险；将 canonical_bytes/content_hash/summary 逐字节下沉到无内部依赖的 _map_document.py 既解掉 store→builder 反向分层又保持 builder 原路径同一对象 re-export，配合包 __init__ PEP 562 __getattr__ 破隐式父包加载环，使 65 模块运行期 AST 图 0 SCC 且 14 金标与现有测试 0 改动。"
     }
   ],
   "risks": [
@@ -1236,6 +1250,11 @@
       "at": "2027-01-01T19:03:12+08:00",
       "command": "Wave 1D viewer tsc + strict tsc + vitest --coverage + check_clean",
       "result": "PASS: tsc 0 errors; 69 files 633 tests passed; coverage 95.38/87.07/94.93/96.71; check_clean 0 hits"
+    },
+    {
+      "at": "2027-01-01T19:23:42+08:00",
+      "command": "T28 pure refactor verification",
+      "result": "PASS: 0 runtime AST SCC over 65 modules; 14 goldens unchanged; t28-py 1361 passed 2 skipped; t28-ts 70 files 636 tests passed (coverage unchanged); lead spot-checks 35 tests passed"
     }
   ],
   "checkpoints": [
@@ -1607,6 +1626,15 @@
       "strategy_review": "节点策略回顾：跨会话空闲导致 w1-viewer 任务句柄失效与报告丢失，但磁盘工作区保存了全部代码；协调者通过文件 mtime 时序证明全部源码编辑早于最后一次通过的 vitest_cov2 与 tsc_b3，避免盲目重做或覆盖成品，只补齐跨语言契约 Vitest 测试与一次干净全量 coverage 验证即安全收口。这再次印证‘代码先落盘并本地提交、LEDGER 记录哈希’策略在长跑任务中的价值。T28 拆为后端（P2-1/P2-2）与前端（P2-3 纯移动）两个严格不相交的 subagent，明确禁止 vite build 和子代理 commit，所有测试命令必须带超时与日志落盘，确保纯重构可快速收敛。",
       "git_head": "49893eb32b7b6445d8a9f60ed98dfd42420b292c",
       "next_action": "并行执行 T28 后端/前端纯重构 subagent，验收后进入 T29 全量集成收口与 README/文档同步"
+    },
+    {
+      "id": "CP-041",
+      "at": "2027-01-01T19:23:42+08:00",
+      "stage": "T29-integration-hardening-and-gates",
+      "title": "T28 纯重构完成（08d5a1f + a08f629），进入 T29 集成收口",
+      "strategy_review": "节点策略回顾：T28 两个纯重构子代理在禁止 vite build、限制超时与要求核心验收后立即报告的纪律下分别在 ~18 分钟内返回完整报告，没有出现跨会话失联。纯移动重构验证了公开导出集合精确相等、AST 运行期 0 SCC 与 14 金标 0 变化；现有测试文件 0 改动证明外部 API 兼容。下一阶段重点把唯一观察到的间歇性测试失败（503 WinError 10053）当作真实缺陷评估根治而非归为偶然，同时补齐真实 Chromium 长 map 播放帧测量等此前列为可选/条件允许的验证项。",
+      "git_head": "a08f629f8d04ede3b375101749fbafe070684fd1",
+      "next_action": "根治 503 测试 Windows 10053 偶发 RST 抖动，完成布局文档同步与 Chromium 补充实证，首轮全量门禁通过后冻结 H_FINAL2 做终检"
     }
   ]
 }
