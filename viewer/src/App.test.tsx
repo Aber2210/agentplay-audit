@@ -224,11 +224,17 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Flush all pending nuqs throttled URL updates (default ~50ms, plus batch queues)
+  // before unmounting so none can fire inside the next test and clobber its URL.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+  });
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  window.history.replaceState(null, '', '/');
 });
 
 describe('App', () => {
@@ -473,7 +479,7 @@ describe('App', () => {
     );
     expect(view.text()).not.toContain('Drop session maps to open them');
     expect(h.addFiles).toHaveBeenCalledWith([file]);
-    expect(window.location.search).toContain('session=sess-2');
+    await waitFor(() => window.location.search.includes('session=sess-2'), 'url includes param');
   });
 
   it('enters the sample from ?demo, exits to the server and returns via show', async () => {
@@ -501,7 +507,7 @@ describe('App', () => {
         !window.location.search.includes('demo=1'),
       'exit to server'
     );
-    expect(window.location.search).not.toContain('demo=1');
+    await waitFor(() => !window.location.search.includes('demo=1'), 'url excludes param');
     expect(view.text()).toContain('Local sessions · 2 maps');
     expect(view.q('[data-testid="account-chip"]')).toBeTruthy();
     expect(view.q('[data-testid="welcome-gate"]')).toBeTruthy();
@@ -539,8 +545,8 @@ describe('App', () => {
         window.location.search.includes('session=sess-9'),
       'file source after sample'
     );
-    expect(window.location.search).not.toContain('demo=1');
-    expect(window.location.search).not.toContain('sample=1');
+    await waitFor(() => !window.location.search.includes('demo=1'), 'url excludes param');
+    await waitFor(() => !window.location.search.includes('sample=1'), 'url excludes param');
     expect(view.q('[data-testid="platform-banner"]')!.getAttribute('data-active')).toBe('false');
     expect(view.text()).not.toContain('Demo sessions. Run');
   });
@@ -584,7 +590,7 @@ describe('App', () => {
       'reload prompt shown'
     );
     expect(reloaded.text()).toContain('Opened files live only in this browser tab');
-    expect(window.location.search).toContain('session=sess-file-1');
+    await waitFor(() => window.location.search.includes('session=sess-file-1'), 'url includes param');
 
     const clickSpy = vi
       .spyOn(HTMLInputElement.prototype, 'click')
@@ -606,8 +612,8 @@ describe('App', () => {
         reloaded.explorer()?.getAttribute('data-source') === 'files:1',
       'file reopened from reload prompt'
     );
-    expect(window.location.search).toContain('session=sess-file-1');
-    expect(window.location.search).toContain('src=files');
+    await waitFor(() => window.location.search.includes('session=sess-file-1'), 'url includes param');
+    await waitFor(() => window.location.search.includes('src=files'), 'url includes param');
     await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
   });
 
@@ -625,7 +631,7 @@ describe('App', () => {
         !window.location.search.includes('src=files'),
       'reload prompt dismissed'
     );
-    expect(window.location.search).toContain('session=sess-gone');
+    await waitFor(() => window.location.search.includes('session=sess-gone'), 'url includes param');
     await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
   });
 

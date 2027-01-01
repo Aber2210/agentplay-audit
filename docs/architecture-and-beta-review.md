@@ -832,3 +832,8 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 5. **订阅线上服务端与营销合规（仅未来要把默认关闭的订阅改为默认开启时才需要）**：按 14.5 E-05 完整清单部署代理限流、Turnstile（若选用还需先在客户端接入 widget）、double opt-in 邮件链路、`List-Unsubscribe`、SPF/DKIM/DMARC 与真实隐私政策 URL（当前集中常量 `PRIVACY_POLICY_URL` 指向官网根站常量，需官网确认真实政策页路径后更新，不编造子路径）。
 6. **用户本人授权的真实私人会话脱敏语料（按 14.5 E-07 自助工具与 5 步流程执行）**：沙箱与隐私红线禁止代理读取真实用户家目录转录，因此真实脱敏样本须由数据所有者本人用 `scripts/sanitize_fixture.py` 生成并人工复核后放入 `contract_fixtures/`（`synthetic: false` 已获测试支持）。
 7. **非阻断提示（非缺陷）**：GitHub runner 日志提示部分 action 版本（如 `actions/checkout@v4`）内部 target node20 已被 runner 强制以 Node 24 运行并给出弃用 warning（所有 job 均 `success` 不受影响）；未来如需消除 warning 可升级 action 主版本 tag 并同样用本仓 SHA 固定流程更新。
+
+### 14.10 云端复跑抓出并已根治的 `App.test.tsx` nuqs 节流竞态
+
+- 在仅改文档的同步 push（SHA `5d1d4ee`）上，Python 全部 job 与 `ops-audit` 全绿，但 `ci` 的 Ubuntu 与 Windows Vitest 同时暴露了 `App.test.tsx` 两个原有偶发失败：`expect(window.location.search).toContain('session=sess-2')` 在仅等待 React source 就绪后同步断言异步 nuqs URL，以及上一测试未 flush 的 nuqs 50ms 节流队列迟滞写回覆盖了本测试初始 `?demo=1` URL（导致 `data-source` 为 `http:` 而非 `demo`）。
+- 根治（仅改测试，不改产品行为）：将 `App.test.tsx` 全部 8 处 `expect(window.location.search)` 同步断言改为 `await waitFor(...)`，`afterEach` 改为先 `await act` 等待 180ms 让全部 nuqs 节流队列 flush 后再卸载并重置 URL。本地连续 **20 次完整 `App.test.tsx` 运行 0 失败**，本地全量 Vitest 复跑仍为 **636 passed**、覆盖率 **95.38 / 87.07 / 94.93 / 96.71**。该修复推送后的最终云端 `ci` 结果由主代理在最终答复中给出实测 run ID 与结论。
