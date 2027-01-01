@@ -15,38 +15,41 @@ MAKEFILE = ROOT / "Makefile"
 CONTEXT_GATE = ROOT / "scripts" / "context_gate.py"
 
 
-def test_ci_workflow_has_pr_nonfinal_and_push_final_steps() -> None:
+def test_ci_workflow_has_pr_nonfinal_and_main_push_final_steps() -> None:
     text = CI_YML.read_text(encoding="utf-8")
-    pr_step = (
-        "      - name: Context ledger consistency check (PR)\n"
-        "        if: github.event_name == 'pull_request'\n"
-    )
-    push_step = (
-        "      - name: Context ledger final gate (push/main)\n"
-        "        if: github.event_name != 'pull_request'\n"
-    )
-    assert text.count(pr_step) == 2
-    assert text.count(push_step) == 2
-    assert "        run: python3 scripts/context_gate.py check --repo .\n" in text
-    assert "        run: python scripts/context_gate.py check --repo .\n" in text
-    assert "        run: python3 scripts/context_gate.py check --repo . --final\n" in text
-    assert "        run: python scripts/context_gate.py check --repo . --final\n" in text
-    # The old unconditional ledger gate step must be gone.
+    assert text.count("- name: Context ledger consistency check (PR)\n") == 2
+    assert text.count("if: github.event_name == 'pull_request'\n") == 2
+    assert text.count("- name: Context ledger final gate (main push)\n") == 2
+    assert text.count("if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n") == 2
+    assert text.count("- name: Context ledger consistency check (non-main ref)\n") == 2
+    assert text.count("if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'\n") == 2
     assert "- name: Context ledger gate\n" not in text
 
-    # Every non-final run line sits directly under a PR-conditioned `if`.
+    # Only main push runs --final; every non-final run sits under PR or non-main if.
     lines = text.splitlines()
+    non_final_ifs = {
+        "if: github.event_name == 'pull_request'",
+        "if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main'",
+    }
     for idx, line in enumerate(lines):
-        if line.strip() in {
-            "run: python3 scripts/context_gate.py check --repo .",
-            "run: python scripts/context_gate.py check --repo .",
-        }:
-            assert "if: github.event_name == 'pull_request'" in [ln.strip() for ln in lines[idx - 2:idx]]
+        stripped = line.strip()
+        if not stripped.startswith("run: ") or "context_gate.py check" not in stripped:
+            continue
+        window = {ln.strip() for ln in lines[max(0, idx - 3):idx]}
+        if "--final" in stripped:
+            assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in window
+        else:
+            assert window & non_final_ifs
+
+    # Non-main branch pushes and manual workflow_dispatch must be able to trigger CI.
+    on_block = text.split("\nconcurrency:", 1)[0]
+    assert "  push:\n" in on_block
+    assert "branches: [main]" not in on_block
+    assert "  workflow_dispatch:\n" in on_block
 
     # Other T23 CI jobs remain intact.
     assert "\n  macos:\n" in text
     assert "\n  python-versions:\n" in text
-
 
 def test_makefile_check_still_runs_final_gate() -> None:
     text = MAKEFILE.read_text(encoding="utf-8")

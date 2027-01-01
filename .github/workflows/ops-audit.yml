@@ -1,0 +1,78 @@
+name: ops-audit
+
+# Online & repository configuration audit runs in GitHub Actions (has network).
+# Manual trigger supports strict mode (fail run on objective failures) and
+# skipping live PyPI wheel install smoke. Schedule runs weekly on Mondays.
+
+on:
+  workflow_dispatch:
+    inputs:
+      strict:
+        type: boolean
+        required: false
+        default: false
+        description: Exit 1 when objective URL/PyPI/repo API checks fail
+      smoke_pypi_wheel:
+        type: boolean
+        required: false
+        default: true
+        description: Install latest PyPI wheel in isolated venv and HTTP smoke GET /
+  schedule:
+    - cron: '19 4 * * 1'
+
+concurrency:
+  group: ops-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: online and repository audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Run online and repository audit
+        env:
+          AUDIT_GITHUB_TOKEN: ${{ secrets.ADMIN_READ_TOKEN || github.token }}
+          STRICT_INPUT: ${{ inputs.strict }}
+        run: |
+          ARGS=(--repo "${{ github.repository }}" --json-out "$RUNNER_TEMP/ops_audit.json" --markdown-out "$RUNNER_TEMP/ops_audit.md")
+          if [ "${STRICT_INPUT}" = "true" ]; then ARGS+=(--strict); fi
+          python3 scripts/ops_audit.py "${ARGS[@]}"
+          cat "$RUNNER_TEMP/ops_audit.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install latest PyPI wheel in isolated venv and smoke GET /
+        env:
+          SMOKE_INPUT: ${{ inputs.smoke_pypi_wheel }}
+        run: |
+          if [ "${SMOKE_INPUT}" = "false" ]; then echo "Live PyPI wheel smoke skipped by input"; exit 0; fi
+          WHEEL_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pypi"]["wheelUrl"])' "$RUNNER_TEMP/ops_audit.json")
+          mkdir -p "$RUNNER_TEMP/live-wheel-dl"
+          python3 - "$WHEEL_URL" "$RUNNER_TEMP/live-wheel-dl/pkg.whl" <<'PY'
+          import sys
+          import urllib.request
+
+          with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], "wb") as f:
+              f.write(r.read())
+          PY
+          uv venv "$RUNNER_TEMP/live-wheel-venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/live-wheel-venv/bin/python" "$RUNNER_TEMP/live-wheel-dl/pkg.whl"
+          (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/live-wheel-venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/verify_package_bundle.py" --smoke-installed) | tee "$RUNNER_TEMP/live_wheel_smoke.json"
+          cat "$RUNNER_TEMP/live_wheel_smoke.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit JSON report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ops-audit-report
+          path: ${{ runner.temp }}/ops_audit.json
+          if-no-files-found: warn
+          retention-days: 14
