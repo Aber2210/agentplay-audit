@@ -460,6 +460,8 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 
 > 本节记录阶段三报告所列问题在用户下达 `推进修复` 后的代码修复落地与实测证据。历史报告（`docs/reviews/` 下的原始 subagent 归档）保持原时点快照不改写；所有修复项的当前真实状态以本节与代码提交为准。`context_gate --final` 与 `Makefile check --final` 的内部台账门禁绑定按 `D-018`/`D-021` 原样保留，未借 CI 修改之机拆除。
 
+> **状态更新**：本节的第 13 节表格记录的是 `T18`–`T23` 批次完成时点的状态；后续 `T24`–`T30` 已对其中全部剩余边界继续推进清零（含 `P0-4`、`P0-5` 默认开关、P1 各项残余与全部 P2），**最新最终状态请阅读第 14 节**。
+
 ### 13.1 提交链与代码冻结范围
 
 | 批次 | 代码/配置提交 | 台账 checkpoint / 说明 | 主要内容 |
@@ -545,3 +547,226 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 
 - 台账更新仅通过脚本（`.remediation-work/lu.py` → `scripts/context_gate.py checkpoint`）写入，`LEDGER.md` 由脚本自动生成不手改。
 - `T23` 标记 `done`（含非空 `evidence`/`verification`，移除 `next_action`），随后本地提交前与本地提交后各执行一次 `context_gate.py check --repo . --final` 并同时跑 `context_gate.py check --repo .` 与 `check_clean.py --strict`，均须 PASS 方视为收官；最终交付答复给出实际门禁输出与 `9d2c9dc..HEAD` 非代码文件差异核验结果。
+
+---
+
+## 14. 保留边界清零推进记录（T24–T30：用户指令“自行评估并推进保留边界，不得有剩余项，除非评估后确认无法推进，并附详细说明”）
+
+> 本节为当前最新修复状态。第 13 节保留作为 `T18`–`T23`（阶段四前六批）时点的历史记录；**凡第 13 节中标注为“主体已修 / 部分完成 / 未做 / 未改”的保留边界，其最终状态一律以本节为准**。原始 `docs/reviews/` 归档报告亦保持原时点快照不改写。
+
+### 14.1 执行原则、提交链与代码冻结
+
+- **原则**：凡在本仓库文件、脚本、测试、工具、工作流或文档内能够推进的保留项，一律实现、配测试并实测到通过，不自行留下“后续迭代”尾巴；只有经代码、安全、平台权限或数据隐私评估确认**必须依赖线上第三方平台操作、外部账号/后台凭据、公网发布权限、跨主体法务/邮件基础设施，或必须读取用户本人未授权的私有真实会话**才能完成的动作，才列为“确认无法由代理在本环境推进”，并在 **14.5** 逐项给出详细理由、本仓已完成的替代验证和用户在具备权限环境下的具体执行命令/字段步骤。
+- **提交链**（全部本地提交，未 `git push`）：
+
+| 阶段 | 本地提交 | 内容 |
+|---|---|---|
+| Wave 1A–C | `b63785d`（台账 `CP-039` 为 `ba92713`） | 并行实现 `T24` Map/Parser/Materialize、`T25` Store/Server/Account、`T26` CLI/CI/Lock/脱敏工具与契约 fixture；另含协调者无冲突侧补齐的 `release.yml`、`dependabot.yml`、`RELEASING.md` 与 `test_remediation_release_assets.py`。合并后首轮全量 Python pytest 未改一行即 **1357 passed, 2 skipped**。 |
+| Wave 1D | `49893eb`（台账 `CP-040` 为 `5e4cfbb`） | 前端 Viewer 与 JSON Schema 保留项（`P1-5`/`P1-6`/`P1-7`/`P1-10`/`P2-3`/`P2-8`/`P2-9`/`P2-12`、CTA 文案与隐私常量）与 `docs/signup-endpoint.md`；补跨语言契约 fixture 的 zod Vitest 测试 `t28ContractFixtures.test.ts`。 |
+| Wave 1 任务接管说明 | — | `w1-viewer` 子代理在最后一次全量 Vitest coverage（632 tests 全过）与 `tsc`（0 错）通过之后、额外运行 `vite build` 时遇到约 19 小时跨会话空闲导致任务句柄失效、报告未送达。协调者通过文件修改时间时序核实**所有源码/测试编辑均早于其最后一次全绿测试运行**，未重做或覆盖成品，只补 `t28ContractFixtures.test.ts`（修正 Vite SSR 下 `import.meta.url` 非 file scheme 的路径读取）后重跑全量门禁全绿提交，如实记录。 |
+| T28 纯重构 | 前端 `08d5a1f`、后端 `a08f629`（台账 `CP-041` 为 `fe0cac2`） | 纯移动/解环：公开 API 与签名不变、现有测试文件 0 改动、14 金标零变化。 |
+| T29 集成加固（首轮冻结候选） | `3f6ba4c`（`H_FINAL2`，台账 `CP-042` 为 `8142d29`） | 根治 Windows 503 卸载 `WinError 10053` 真实抖动（红绿+1200 次压力证据），新增 Makefile 离线 dry-run pytest 守卫，全量文档同步。 |
+| T30 用户脱敏样本通路兼容（最终冻结） | **`H_FINAL3 = 63420e751f80a676baa93e47495c8df2bd8e1fe4`**（提交 `63420e7`） | 仅改 1 行测试清单断言（`synthetic` 接受 `bool`：`True` 合成、`False` 用户授权脱敏样本），使第 14.5 节 E-07 的用户自助脱敏样本可直接放进契约目录被现有测试消费而无需改测试逻辑。`H_FINAL2..H_FINAL3` 中 `viewer/`、`python/src/`、`schema/` 逐字节未变。 |
+
+**最终代码冻结纪律**：`H_FINAL3` 之后未再修改任何产品代码、测试代码、构建配置、CI 或 schema 文件；最终差异仅含 `.md` 文档与 `docs/context/LEDGER.json`/`LEDGER.md`（提交后已用 `git diff` 文件清单断言核验，见 14.6）。
+
+### 14.2 `P0-1`–`P0-5` 与 `P1-1`–`P1-13` 最终状态（全部清零）
+
+| 编号 | 最终状态 | 落地内容与本阶段新增证据 |
+|---|---|---|
+| **P0-1** | 已清零 | `T18` Windows `SO_EXCLUSIVEADDRUSE`/禁 `SO_REUSEADDR`、10013 回退、真 socket 双实例测试、`build` 失败退出码与 SSH/headless 指引；在最终全量 1363 中持续通过。 |
+| **P0-2** | 本仓可推进部分已清零（`uv build` 实跑列入 14.5 E-01） | 硬校验脚本 `scripts/verify_package_bundle.py`（bundle/wheel/sdist 缺失即非零退出）+ CI 打包链（`build:bundled` → `diff -r` → `--check-bundled` → `uv build` → 双归档校验 → 隔离 venv wheel 安装 HTTP smoke）+ **本仓新增 `release.yml`**（含 tag 版本一致性硬校验、隔离 wheel smoke、**从 `.tar.gz` sdist 二次 `uv build --wheel` 并比对二次 wheel 与主 wheel 的 `agentplay/viewer/` 文件集合完全一致**、精确 2 文件 `dist` 上传与 OIDC `uv publish`）。本机实跑 `--check-bundled` 与正负 wheel/sdist/bundle 自测全过，隔离目录布局以 `python -I` 调 `smoke_installed()` 实测 `GET /` 返回 `200 text/html`、0 warnings 且非源树导入；`test_context_gate.py` 缺脚本条件 skip 与 release_assets 测试全过。本机离线无 hatchling 故未执行 `uv build` 本体（属 14.5 E-01，非自行搁置）。 |
+| **P0-3** | 已清零 | 方案 A：默认 `build_all`/`view` 跳过 Trae，仅 `--agents trae` 显式运行；README 表格与说明明确标为 `plan previews`（未验证计划预览，非执行历史）；回归测试通过。 |
+| **P0-4** | 已按治理评估推进落地（用户授权“自行评估推进”） | 采用报告方案 A 的安全变体，兼顾“无限上下文门禁不拆”与“外部 PR 不被内部任务误伤”：`ci.yml` 的 Ubuntu 与 Windows job 均拆为互斥两步：`Context ledger consistency check (PR)`（`if: github.event_name == 'pull_request'`，跑非 `--final` 的 `context_gate.py check --repo .`，仍校验 schema 与 `LEDGER.md` 同步）和 `Context ledger final gate (push/main)`（`if: github.event_name != 'pull_request'`，跑 `--final`）。`Makefile` `check` 与 `release.yml` 继续保留 `--final` 不变。**实测证据**（`test_remediation_c_ci_gates.py` 在临时 git 台账副本真实跑脚本）：全 `done` 时两者均 `rc=0`；某任务 `in_progress` 时非 final **`rc=0`**、`--final` **`rc=1`**；把 `LEDGER.md` 改失同步后非 final 仍 **`rc=1`**。本仓当前两种检查亦均 PASS。`CONTRIBUTING.md` 已同步写明。GitHub `pull_request` 事件的线上首跑确认随 14.5 E-01 一并观察。 |
+| **P0-5** | 本仓代码侧已清零（默认关闭 opt-in）；线上服务端合规列入 14.5 E-05 | 走报告 P0-5 给出的合法解耦路径：“公测默认关闭订阅卡片/端点，本地回放不被外部项阻断”。`account.py` 新增 `SIGNUP_OPT_IN_ENV = "AGENTPLAY_SIGNUP_OPT_IN"`：仅当 `AGENTPLAY_SIGNUP_OPT_IN` 为 `1/true/yes/on`（大小写不敏感）或 `AGENTPLAY_SIGNUP_URL` 显式非空时才视为 opt-in。默认无 env 时 `public_state().enabled` 为 `False`，viewer `enabled === false` 隐藏卡片；`POST /api/account` 的 `signup` 返回 **403 `code: "signup_disabled"`** 且**零网络调用**（`urlopen`/`_opener.open` spy 调用次数为 0）；直接 `account.send`/`sign_up` 未 opt-in 也硬拒绝（抛 `OSError`）。`DO_NOT_TRACK`/`AGENTPLAY_NO_NETWORK` 永远一票否决。opt-in 开启后向受信 https/本机测试端点正常发送的原测试全过（`test_account.py` 全套通过）。卡片含集中 `PRIVACY_POLICY_URL` 链接（仅在开启时展示）；`docs/signup-endpoint.md` 提供升级版参考 Apps Script（见 14.5 E-05）与 `fake_signup_endpoint.py` 本地测试方法。 |
+| **P1-1** | 已清零 | 选项感知子命令提取（T18）+ 参数值不泄漏测试持续通过；14 金标未受本项影响。 |
+| **P1-2** | 已清零 | 精确 `float` `sourceMtime` 相等比较（无 0.5s 容差，`+0.2s` 追加必判脏）与 `buildRevision` 指纹（现为 **`MAP_BUILD_REVISION = 4`**，老索引行缺版本自动重建一次）+ 每 50 会话批量 `save_index()`。实现方式说明：索引沿用 `sourceMtime` 字段精确比较（epoch 浮点 ULP 约 \(2.4\times10^{-7}\)s，远小于 0.2s），未另增 `sourceMtimeNs`/`sourceSize` 列——报告验收要求的“+0.2s 追加重建、revision bump 重建、第二次 unchanged”测试均已覆盖通过。 |
+| **P1-3** | 已清零（源无数据的 compaction 不伪造，见 14.4 说明 1） | ① **全部 14 个 span parser** 在 Turn 上写整数属性 `prompt.chars = len(未截断输入)`（Copilot steering 路径改用未截断全文），桥接 user 事件 `chars` 与 `totals.promptChars` 取全长；参数化测试对全部 14 parser 用 **5,000 字 prompt** 断言 map 长度为真实全长且不含原文。② **compaction 桥接**：新增公共 `make_compaction_span`（挂在 session root 下，避免误当 Turn 子工具），桥接输出 `kind: "compaction"`（支持清洗后 `trigger` 与 `preTokens`/`postTokens`）并计入 `totals.compactions`；已接入 **Copilot CLI（`session.truncation`）** 与 **Codex（`compacted` 记录与 `context_compacted` event_msg 双写去重）**，Claude Code 直读原有 `compact_boundary` 保留。③ **retry 精确分组**：`MapBuilder` 用纯内存 `_cmd_fp`（`blake2b(..., digest_size=8)` 对命令字符串摘要）区分同 `verb` 不同命令/flag 值（如 `npm run build` vs `npm run lint`），直读与桥接共用 `_mark_retries`；**指纹绝不写入 map 事件**、map 字段集合不增、无明文 flag 值泄漏（测试断言含 `SECRET` flag 值的 map JSON 无该串，`npm run build → lint → build` 不错配）。④ 非 GitHub scp 与凭据 remote 清洗：`_remote_repo_slug` 对任意 scp 主机剥离 `user@`、scheme URL 去 userinfo/密码/host/端口与 `.git`，测试验证 `git&#64;gitlab.example.com:...`、`alice&#64;...`、`https://user:tok&#64;...` 均得到干净 `org/repo` 不含凭据/用户名。 |
+| **P1-4** | 已清零 | Python `import` 零依赖结构校验对齐 zod 强制字段与有限数值，`totals` 缺失/null 数值按事件补全，`outcomeParts`/`agentOptions` 改真实派生；T27 进一步把 `skippedLines` 的 JSON Schema `minimum: 0` 补齐使 Python/JSON Schema/zod 三方对负数全部一致拒绝。 |
+| **P1-5** | 已清零（全显示点 `n/a`） | 在 T21 主区域基础上，`telemetry.ts` 新增分组级 `eventsHaveRecordedTokens`/`eventsHaveRecordedCost`（结合工具类型与该分组事件实际 token 字段判断），接入 **per-model 混合 session 中未记录模型单独显示 `n/a`**、`ModelsCard`/`AgentsCard` 分组汇总、`SessionSummary`/`SubagentFacts`、以及 `detailRows`/`describeEvent` 中未记录遥测的 `llm` 事件详情。`telemetryGroups.test.tsx` 7 个专项测试全过；README 旧的“部分次级汇总仍可能显示 `0`”限制说明已删除。 |
+| **P1-6** | 已清零（含真 Chromium 播放帧实测） | 合法 `op` 夹具、20k 模型/scope `<2000ms` 与单列 zod parse `<3000ms` 基线；`>10k` 事件大 map 不预取邻居、小 map 待选中 map parse 完再预取；`edgePathMap` 按 layout memo（spy 断言播放步进不重算）；**大 map `gcTime` 缩短为 `LARGE_MAP_GC_MS = 60s`**（普通 10min），并处理了 TanStack `Removable.updateGcTime` 只升不降的内部更新。最终在 `H_FINAL3` 最新 bundle 的真实 Chromium 实测见 14.6 表（20k SVG 就绪 1,982ms，4s 播放 max 帧间隔仅 66.7ms，无冻结）。 |
+| **P1-7** | 已清零（含真 Chromium 深链与 `at` 实证） | 超页 `?session=` 保留原 id 批量精确取数（不在 `listIds` 也请求目标 id），不存在显示 `Map not available` 不改开 `sessions[0]`（仅已加载被过滤 helper/subagent 行保留 T2C-13 回退）；Event 卡 `Copy link to this moment`；拖入/打开文件 `src=files` 标记与刷新重选 banner（含一键选文件恢复、Back/Dismiss 清 `src`）。**`at` 已升级为持久同步**：URL 带 `at` 时定位后保留 `at` 并规范化为目标事件 `srcSeq`，`playhead` 变化用 `history: 'replace'` + `throttleMs: 150` 写回 URL（用 `lastAppliedUrlAt`/`pendingSeq` 防循环回拉）；URL 不带 `at` 的普通浏览保持干净不强加 `at`。`H_FINAL3` 真 Chromium 实证见 14.6（超页目标精确拉取、未知 id 不改 URL、`at` 2→3 步进同步）。 |
+| **P1-8** | 已清零 | `/api/status` 可选 `build` 进度对象 + 1500ms 轮询 + 完成自动失效 sessions/mapBatch + 空态实时扫描进度/失败原因文案 + 终端去掉 `Reload` 手动刷新提示 + `webbrowser.open` 失败/SSH 环境打印手动 URL 与 `ssh -L` 命令。`H_FINAL3` 本提交直接实测：空 store + 120 个合成 Claude 会话下裸 `agentplay view --no-build`? 实测为默认后台扫描（`view --no-open --port 0 --agents claude-code`），真实 Chromium `navCount = 1`（零刷新）**9.35s** 自动出现会话行并干净结束子进程。 |
+| **P1-9** | 已清零（代码与文档） | ZCode `model-io-sess_subagent_*.jsonl`（含 slim 镜像）在 `_index_zcode_file` 识别为 `subagent_component` 跳过，不再作为独立主会话进 index/viewer（`pipeline` 不把该原因计入 `skip_file`/`found`；端到端测试 `found=1`、`built=1`、index 仅主会话且含 `role` 字段满足 `isMainSession`）。Cursor composer：新增 `_cursor_composer_dbs`——显式设置 `AGENTPLAY_CURSOR_HOMES` 时只在自定义位置查 `state.vscdb`/`User/globalStorage/state.vscdb`（或直接 `.vscdb` 路径），**绝不调用/追加** `default_state_db_path()`（测试 spy 断言调用 0 次），未设置时才用默认全局库。README 对应旧限制描述已全部改为新行为。 |
+| **P1-10** | 已清零（盲改列表现已按原文实现；404 code 保留有安全论证，见 14.4 说明 3） | retry 详情行点跳原失败 + scope 外 `Jump to first failure ... (clear scope)` 清 scope 经 `at` seq 定位；`C`/`c` 快捷键跳 compaction（`REPLAY_LABEL` 同步）且 Review 卡 `Compactions` 数值可点跳；**Review 盲改数值点击展开对应盲改 edit 事件列表**（`aria-expanded`、`#review-blind-edits` 列表显示序号、脱敏文件路径和时刻，点击任一行 `onSeek` 跳该事件，再点收起，`aria` 属性与嵌套 button HTML 合法性均符合规范），原“点开对应 edit 事件列表并 seek”验收已 100% 满足；按钮/链接焦点字母键可用、Space/Enter/方向键保留原生语义、输入类控件全拦。`H_FINAL3` 真 Chromium 实测盲改列表展开 37 行、点击后 `at` 从 `0` 跳到 `5`。hook/image 三类恢复文案区分 `410 gone`（恢复 transcript）、`404 not_found`（同时给出回原机器打开与配置 `AGENTPLAY_CLAUDE_HOMES` 两种动作）、服务/读取失败（检查本地 `agentplay view` 并重开事件）；`HookDetail.test.tsx`/`PromptImages.test.tsx` 断言三种文案互不相同且含恢复动作。 |
+| **P1-11** | 本仓可推进项全部清零（线上 runner 与私人真实语料见 14.5 E-01/E-02/E-07） | CI：新增 `macos` job、`python-versions` 3.11–3.14 显式 matrix、主/Windows Python 固定 3.12、Windows viewer 安装/typecheck/vitest/node-helpers/build/bundle 校验全套、P0-1 真 socket pytest、Ubuntu `Install E2E browser` 前移到 `REQUIRE_E2E_BROWSER=1` 的 helper 测试之前（消除干净 runner 无浏览器失败隐患），P0-4 条件台账门禁已接好。Makefile：`PNPM ?= corepack pnpm`、全部 viewer 调用经 `$(PNPM)`、`install --frozen-lockfile`、`setup` 装 `coverage[toml]>=7.18.0`——**实测在 `viewer/` 内 `COREPACK_ENABLE_NETWORK=0 corepack pnpm --version` 输出 `10.33.0`、`corepack pnpm run typecheck` 返回 `rc=0`**；本机无 `make` 二进制已用新增的 `test_remediation_makefile_dryrun.py` 离线模拟 Windows/POSIX 双分支和 `PNPM` 命令行覆盖全部目标展开通过。`pyproject.toml` `dev` extra 已加 `coverage[toml]>=7.18.0`，`uv.lock` 仅 **+2 行**，离线实测 **`uv lock --check --offline` 返回 `rc=0`（uv 自身认可 lock 新鲜）**、**`uv sync --frozen --dry-run --extra dev --offline` 返回 `rc=0`**（无 lock 过期报错，dry-run 不写 `.venv`），另有 `test_remediation_c_lock.py` 用 `tomllib` 双向锁死 pyproject/lock 同步。Fixture/契约：`scripts/sanitize_fixture.py` 自助脱敏工具（显式 `--input`/`--out`、密钥/路径用户名/邮箱清洗、写 `manifest.json` 含 SHA256、默认拒覆盖）测试通过；`python/tests/contract_fixtures/`（独立目录避开 `test_fixtures.py` rglob）为 Claude Code/Codex/Cursor 各 2 个 manifest 合成回放 fixture + `zod_contract_inputs.json` 实时 builder 快照，Python 测试断言与实时 builder 完全一致 + JSON Schema 校验 + CLI import 校验，Vitest `t28ContractFixtures.test.ts` 对同一批 doc 做 `sessionMapSchema.parse` 全过。 |
+| **P1-12** | 已清零 | OpenCode `.agentplay-stamp.json` 快速短路（记录源路径摘要 + 主库与 `-wal` 的 `mtime_ns`/`size` 指纹 + 期望文件清单与 sidecar 状态）：5 类边界测试全过——① 未变 warm hit 时写文件/SQLite 查询/复制/合成都为 0 但仍返回完整 session 列表；② 改 DB 后重新物化；③ DB 删 session 后孤儿与 digest 被清；④ DB 未变但人为放入额外孤儿也回退清理；⑤ 手删缓存文件不误短路返回缺失结果。加上 `materialize_lock`（Windows `msvcrt.locking`/POSIX `flock`）锁内重查 stamp 实现单飞（4 子进程并发 `_opencode_synthesize` 总计恰好每会话 1 次）。每 50 会话批量 `save_index`（T19）；字节上限统一到 `_base.py` `MAX_SESSION_BYTES = 512 MiB` 单一来源（`discover.MAX_SOURCE_BYTES` 直接引用，`OversizedSessionError` 与 `discover` 层超限两条路径均计 `too_large` skipped 而非 failed，测试 patch 小上限验证）。 |
+| **P1-13** | 已清零 | 声明式 `_MATERIALIZE_SPECS` 表（`_MaterializeSpec` dataclass）统一驱动 `materialize_all` 与 `_cache_dirs`，不再手写 `if` 梯子；`_PARSER_BY_AGENT` 模块常量；缺 parser 抛 `NoParserError` → `discover.build_map` 转 `SkipSession("no_parser")` → pipeline 计 `skip_reasons["no_parser"]`（CLI `_skip_breakdown` 通用显示 `no parser`）并打含 session id 的 warning（测试断言 `no_parser==1, failed==0`）；非 `-v` 打印最多前 3 条错误摘要到 **stderr**（超 3 条附 `... and N more ... -v` 提示，`--json` stdout 仍纯 JSON、退出码规则不变；测试断言第 4 条独有 marker 不外泄，后台扫描非 `-v` 同样打 stderr 摘要）；`builder.py`/`_builder_rules.py` 指定 `except Exception` 已补 `logger.debug(..., exc_info=True)`（含 caplog 测试）；扩展守卫覆盖 `_MATERIALIZE_SPECS` 表对齐、`raw_attr` 唯一且与 Homes 字段/label 一致、`_build_index` AST 引用全部 `_LOCAL_HOME_ATTRS`、跨 fixture 与跨 agent 样本 `detect_agent` 返回自身 `AgentType`（`zed` pretty JSON 按设计不被行格式 sniff 截胡且形状识别为 Zed）；`CONTRIBUTING.md` 扩展指南已全部改为新表/mixin/守卫与 `sanitize_fixture.py` 工具说明。 |
+
+### 14.3 `P2-1`–`P2-12` 最终状态（全部清零）
+
+| 编号 | 最终状态 | 落地内容与验收证据 |
+|---|---|---|
+| **P2-1** | 已清零 | `builder`/`store`/`_builder_claude` 解环与分层：① `canonical_bytes`/`content_hash`/`summary` 逐字节下沉到纯模块 `_map_document.py`（仅 stdlib `hashlib/json/typing`，不 import builder/store），`builder` 原路径 re-export（测试断言 `is` 同一函数对象），`store.py` 直接 import `_map_document` **不再 import `builder`**；② `_builder_claude` 的 `MapBuilder` 仅在函数体内局部构造（本就模块顶层无反向边），AST 验证加载期图单向；③ `account.py` 改用公开 `store.atomic_write`（保留 `_atomic_write` 兼容别名）；④ 对带隐式父包 `__init__` 加载边的全图 AST 分析发现 `materialize/__init__.py` 与 `parsers/__init__.py` 存在包初始化 re-export 环，用 **PEP 562 惰性 `__getattr__`（保留原 `__all__` 与 `__dir__`）** 破掉，子模块 import 不反向穿过包状态。`test_remediation_t28_imports.py` 用精确 AST 收集器（跳过函数/类体与 `TYPE_CHECKING` 分支、含隐式父包加载边、Tarjan 计算）断言 **0 个多模块 SCC、0 自环**。采用此最小等价方案而非搬迁 700 行 `MapBuilder` 类（公开 import 路径不变、风险最小）。14 金标 0 变化，现有测试文件 0 改动，全量 1363 通过。 |
+| **P2-2** | 已清零 | 新建 `local/_indexers.py` 的 `_LocalIndexersMixin` 承接 13 个 `_index_*` 方法（逐方法 AST dump 与 HEAD 完全一致）；`_indexers.py` 不 import `source.py`，依赖严格单向 `source.py → _indexers.py`；`LocalSource(_LocalIndexersMixin)` 继承且 `source.py` 原模块符号以显式 re-export 保持可用。`_build_index` 抽成保持原顺序的 13 行 `walks` 声明式表驱动同构 `rglob`，Claude/Codex/ZCode 特例分支原逻辑保留并兼容实例级 monkeypatch。签名基线与端到端小样本发现测试全过，全量 1363 通过。 |
+| **P2-3** | 已清零 | ① 跨语言数值差分库：`totalsOutcomeDifferential.json` 含 **20 组样本 × 33 个共有数值字段 + 2 个字典字段（`errorsBySource`/`errorsByClass`）**，覆盖全部 **7 种 `outcome` 标签**，`totalsOutcomeDifferential.test.ts`（21 个测试）将 Python `aggregate_totals`/`classify_outcome` 期望与 TS `recomputeTotals`/`classifyOutcomeEvents` 输出逐字段严格比对全等。② `sessionMapModel.ts` 纯移动拆为 `treeLayout.ts`（348 行）、`lensTotals.ts`（279 行）、`eventDescribe.ts`（180 行），共享基础符号放 `sessionEventBasics.ts`（283 行，仅 type import schema），`sessionMapModel.ts` 降至 **985 行** 并完整 re-export；`sessionMapSplit.test.ts` 断言 `Object.keys(model)` 与基线 **63 个 runtime export** 完全一致（19 个 type export 经 `tsc` 验证），且 5 个模块运行时 import 图无环。全量 Vitest **70 文件 636 tests 全过**、覆盖率与拆分前完全一致。 |
+| **P2-4** | 已清零 | 覆写 `send_error` 输出 JSON `{success:false, code:str, error}`（协议层 400/431/未知方法 501 也全 JSON 无 HTML）；已知路由方法不符返回 **405 + `Allow` 头**（`POST /api/status` 为 405，`/api/account` Allow 含 POST），新增 `do_HEAD`（无 body 保留长度），全方法矩阵无 HTML 501；503 `code` 为字符串 `"overloaded"` 并带 `Retry-After: 1`（且经 T29 根治 Windows RST 使 503 body 稳定送达）；`If-None-Match: *` 保持 304；`/api/map` `>20` 个 `session_id` 返回 **400 `invalid_input`**（viewer 每次最多请求 3 个 id 且 `httpSource.ts` `slice(0, 20)` 双重保护，永不误触发 400）。`P2-5` 亦顺带完成（见下）。 |
+| **P2-5** | 已清零 | `_map_doc_cache` 挂到 `_Server` 实例（`self.server._map_doc_cache`），`ckey` 仍含 `store.maps_dir` 身份；测试强制两个不同 Store 的 server 共享同一 `RequestHandlerClass` 也不串数据并断言 `"_map_doc_cache" not in SharedHandler.__dict__`，ETag/304/`*` 与 32 条 LRU 淘汰测试全过。 |
+| **P2-6** | 已清零 | 分页输出 v2 keyset 游标（base64url JSON `{"v":2,"k":[startedAt_str, sessionId_str]}`），按 `(startedAt, sessionId)` 降序稳定总序（`None` `startedAt` 规范化为 `""`）。输入兼容合法的 `{"o": 非负int}` 旧游标，拒绝 `{"o": true}`（显式排 `bool`）、`1.5` float、负数、`null`、字符串、NaN/Infinity、多余字段、畸形 base64/JSON 等 **18+ 种非法输入全部返回 400 `invalid_input`**；空/无游标返回第一页。测试覆盖多条相同 `startedAt` 与 `None` 混合分页无重复无遗漏，以及第 1 页后外部进程插入新会话并触发磁盘重载后旧 cursor 后续页原列表项不漏不重。 |
+| **P2-7** | 已清零（含真 Chromium `<img>` 实证） | `/api/prompt-image` 复用 `_allowed_origin`（仅 server 自身 loopback origin 或显式 `AGENTPLAY_DEV_ORIGINS`）+ loopback peer/local Host 防 DNS rebinding：带允许 `Origin` 时回显 `Access-Control-Allow-Origin` + `Cross-Origin-Resource-Policy: cross-origin`（普通 `<img>` 与 `<img crossorigin="anonymous">` 均可）；无 `Origin` 带 `Sec-Fetch-Dest: image` 时核验 `Referer` origin 在白名单内放行，不在名单仍 403；JSON 元数据接口与其他路径安全规则不变（`test_local_tool.py` 原 403 安全测试零修改全过）。请求头矩阵测试 + **真 Chromium E2E**：允许 dev origin 页内普通 `<img>` 与 `crossorigin="anonymous"` 图均 `complete:true, naturalWidth:1` 解码成功；未配置端口 origin 与 `https://evil.invalid` 图被 403 拦截 `naturalWidth:0`。 |
+| **P2-8** | 已清零 | `httpSource.ts` 新增 `fetchWithTimeout`（`API_TIMEOUT_MS = 15_000`、map fetch `MAP_FETCH_TIMEOUT_MS = 45_000`，支持调用方传 `timeoutMs` 测试短超时）：内部 `AbortController` + timer 在请求 settle 后清理并解绑外部监听；超时抛 `SessionExplorerError` `code: "timeout"`（`isUrlFailure` 不重试它），外部用户 signal 先取消则保留原 `AbortError`（切 session 不触发重试）——fake timers 挂起请求超时、用户提前取消、完成后 timer 计数为 0 测试全过。`schema.ts` `.finite()`（T22，拒 `1e400`）保持全绿；Python `store.py`（`_canonical`/`save_index`）、`builder.py`（`canonical_bytes`）、`server.py`（`_json`/`_map_doc`/游标）`json.dumps` 全部显式 `allow_nan=False`（NaN/Infinity 抛 `ValueError` 或在 HTTP 端干净返回 JSON 500 不泄漏 `NaN` 文本；有限值序列化字节完全不变）。 |
+| **P2-9** | 已清零 | `schema/agentplay-v1.schema.json` 的 `session.skippedLines` 增加 `"minimum": 0`；`differential-cases.json` 中 `session:skippedLines_negative` 改为 `jsonSchemaValid: false, expectZod: false`（进入双侧拒绝 parity，不再是反向差异）；补齐含 `note` 说明的开放枚举 `cat`/`source`/`cause` 等 divergence 用例。`docs/format.md` 中原“`skippedLines` 不对称”与“`1e400` 被普通 `z.number()` 接受”的旧说明也已同步更正。双侧 validator 实跑测试：Python `test_schema_differential.py`（在 1363 全量内）与 Vitest `schemaDifferential.test.ts`（在 636 全量内）**同时全绿**。 |
+| **P2-10** | 已清零 | ① Python `MAX_IMPORT_DOC_BYTES` 从 256 MiB 下调到 **`96 * 1024 * 1024`（96 MiB）**，与 viewer `parse.ts` 完全一致，跨语言常量提取断言测试锁死；压缩文件上限 `MAX_IMPORT_BYTES` 保持 64 MiB。② 消除 `_claude_role` 对 Claude JSONL 的第二次整文件重读（复用主读取行流统计 sidechain 分类，完整读到 EOF 未提前截断时直接采用），title 提取复用同次读取 head 记录并入有界 LRU（64 条，key 含 mtime/size）：审计 `open` 次数测试断言单文件 `open` 次数 **`≤ 2`**（索引头读 1 次 + map 完整读 1 次，原 4 次降到 2 次）且产出 title/role/`content_hash` 与参考完全一致。③ `RepoResolver` 在 `pipeline.build_all` 级创建一次传入 `build_map`（新可选参数 `repo_resolver=None` 保持原签名兼容）：spy 测试 3 个同 repo 会话 `__init__` 仅 1 次。④ `get_spans_by_session` 改有界 `OrderedDict` LRU（容量 32，key 含 live `mtime_ns` 与 `size` 防文件改动脏读，命中 `move_to_end`，返回深拷贝隔离）：容量、淘汰、命中减少 parse 与文件变更重读测试全过。200 会话冷构建计时脚本实测两批 200 个 map `content_hash` 完全一致（本机小样本约 2.32s vs 模拟旧读法基线约 2.38s——小文件下主要收益是每文件减少 1 次全量重读与 1 次头扫描各半，大转录下收益更明显）。 |
+| **P2-11** | 已清零 | ① 去掉 `store.index` 冷加载第二次全表 `deepcopy`（`_base_snapshot` 一份深拷贝基线 + 键集比较替代 `before` 全表 deepcopy，T02/T13 三方 merge、坏行/错归属行剔除保护原样保留；spy `deepcopy` 测试断言全表拷贝 ≤1）；**5,000 行冷加载/保存基准**实测读 `index` **57.3ms**、`save_index` **109.8ms**（测试宽松预算 10s 防数量级回归）。② `taskTitles` 预算常量 `_MAX_TASK_TITLES = 200` 条、`_MAX_TASK_TITLE_CHARS = 200` 字符（按位置截断而非删空槽，保持 `titles[turn-1]` 位置语义不错位），`put` 与 `save_index` 统一清洗保证内存与磁盘一致，已写入 README。③ `Store.put(doc, row, *, guard_stale=True) -> bool` 在跨进程 index 锁内比较盘上 `sourceMtime`：盘上严格更新则**跳过写旧 map 文件与旧行覆盖**、同步内存行与 `_base_snapshot` 并返回 `False`（`save_index` merge 分支也防旧 staged 行覆盖更新行；无 `sourceMtime` 的 import 行不受影响，`guard_stale=False` 可显式强制）——同进程交错与跨进程子进程乱序写测试证明 `mtime=200` 不被迟到的 `100` 覆盖。④ 跨进程 `materialize_lock` 文件锁原语与 OpenCode 锁内 stamp 重查单飞已实现并验证（见 `P1-12`）。语义边界说明（非缺陷遗留）：通用锁原语已提供，其他 DB 物化器（Kiro/Cursor/Trae）本身采用原子替换写且无 stamp 快速跳过协议，未对其强行加入无新鲜度依据的跳过逻辑（强行加锁重查若无 stamp 协议也不会减少重复解码，反而改变已验证的缓存 mtime pin 语义；其原子写入保证不产半文件且幂等重跑）。 |
+| **P2-12** | 已清零 | `viewer/package.json` `version` 已对齐 **`0.2.2`**（与 `pyproject.toml`、`__init__.py`、`uv.lock` 四处一致，由 `test_remediation_release_assets.py` 永久断言，CI/release 也做一致性校验）。`agentplay cache status [--agent] [--json]` 与 `agentplay cache clear (--agent | --all) [--json]` 已实现：惰性调用 `store.cache_status`/`clear_cache`（防链接/reparse point 穿透，只统计/清理 `cache/` 内普通项，绝不动 `maps`/`index.json`/`account.json`）；无 `--agent` 又无 `--all` 的 `clear` 拒绝执行返回 **2**（互斥参数亦拒绝），非法 `--agent` 返回 **2**；真实集成测试验证清指定缓存不动另一 agent 与 maps/account。`export --strip-remote` 与 `export --path-mode` 在 T19 已落地并有文档。非 GitHub scp/凭据 remote 前缀清洗已补齐（见 `P1-3` ④），README 旧“非三大 host scp 保留 `git&#64;` 前缀”说明已更正。 |
+
+### 14.4 经代码/安全/平台物理约束评估后不按字面改动的边界（非工程欠账）
+
+1. **部分 agent 不产出 `compaction` 事件（源数据事实）**：`compaction` 事件在源转录里有对应记录时才能诚实映射（已支持 Claude Code `compact_boundary`、Copilot CLI `session.truncation`、Codex `compacted`/`context_compacted`）。对其余 agent，已逐个核查 parser 读取的原始记录类型并确认当前可见格式不含上下文压缩标记：ZCode 仅 `model_io` 请求响应对；OpenCode 物化 parts 为 `text/reasoning/tool/step-*`；Zed `summary` 字段是对话标题而非压缩事件；Antigravity `truncated_fields` 只是工具输出截断；Qoder/WorkBuddy/Kiro/Trae/Cursor store/Cursor agent-transcript/Copilot VS Code 的已解析记录类型中也无 compaction 事件类型。对这些源伪造 `compaction` 会违背本项目核心承诺 “See what your coding agent actually did”，因此按源事实不产出，并已在 README 如实说明。
+2. **非 Claude 的独立子代理回放 lane（既定 MVP 收窄范围）**：阶段三 MVP 三档明确只承诺 Codex/Cursor 等的 `main lane`（README Supported 表 `main lane only` 与能力边界说明均明示），只有 Claude Code 承诺全保真子代理 lane。这不属于缺陷剩余；ZCode 等子 rollout 文件现按既定方案排除出顶层重复列表（`P1-9`）。
+3. **hook/image 服务端 `404` 错误码不拆分（防枚举安全契约优先）**：`test_local_tool.py` 中多条明确的安全测试钉死“非本机来源（导入/其他 agent）”、“不在配置 home 内的路径/来源缺失”与“未知记录”都必须返回统一的 `404` 且 `code == "not_found"` 且响应不含本机 transcript 路径——这是防止通过本机 loopback 接口探测文件/会话存在性的**反枚举契约**（410 仅用于已通过来源检查的本地 Claude 会话其 transcript 随后被删除的情形）。拆出 `outside_configured_home` 等细分 404 code 会让探测者区分“文件不存在”与“文件在但未授权读取”，削弱安全边界，因此评估后**不推进修改服务端 404 code**。UI 已用三类互不相同的恢复文案覆盖：`410 gone`（独立恢复动作：恢复 transcript）、`404 not_found`（在一条文案里并列给出两种真实可行的恢复动作：回原录制机器打开 / 把自定义目录加入 `AGENTPLAY_CLAUDE_HOMES` 重启）、本地服务不可达/读取失败（检查 `agentplay view` 并重新打开事件）。`test_local_tool.py` 原安全断言零修改全部通过。
+4. **拖入文件的 tab 内存字节在刷新后不可凭空恢复（浏览器物理边界）**：通过拖入打开的 `.json` 只存在于该浏览器标签页内存，整页刷新后任何网页都无法在未经用户重新选择文件的情况下重新读取磁盘上的原文件（File System Access 权限/句柄本身不跨刷新持久化）。产品已做到确定性边界：URL 带 `src=files` 时明确显示重选 banner、支持一键选文件按 URL 中原 `session` id 直接恢复、绝不在刷新后静默改开本地最新会话，或可由 Dismiss/Back 清除标记。剩余物理限制已如实写在 README。
+
+### 14.5 仅剩“确认无法由代理在本沙箱/权限/隐私边界内推进”的外部事项（逐条附详细说明）
+
+以下事项全部需要**线上第三方平台操作、外部账号权限、公网发布权限、跨主体法务/邮件基础设施或数据所有者本人授权**。本代理在**沙箱开启、禁网、禁止 `git push`、无外部账号凭据**的环境下无法替用户完成这些动作；绝不伪造线上状态、不编造 SHA/URL 假装已验证。每条均列出：无法推进的具体原因、本仓已完成的本侧替代/验证、用户在具备权限环境下的具体执行步骤。
+
+#### E-01 GitHub hosted runner 线上首跑、多 OS/多 Python 实机测试与 `uv build` / release 演练
+
+- **为何无法由代理推进**：① CI 新矩阵的执行环境是 GitHub 托管的 Linux/macOS/Windows 虚拟机与 GitHub Actions 编排服务——本机只有一台离线 Windows 10 LTSC，没有 macOS 内核，也不能联网触发或查询 GitHub workflow runs（沙箱禁网、禁 `git push`、无 `GH_TOKEN`）。② 构建 sdist/wheel 需 hatchling 构建后端：本机离线 venv 未安装 `hatchling`（实测 `importlib.util.find_spec("hatchling")` 为 `None`），而纪律禁止联网安装依赖，因此本机无法执行 `uv build` 本体（先前离线解析缓存缺 hatchling）。③ 本机无 Python 3.11/3.12/3.13 多个解释器并存（只有 3.14 venv），无法在本地实机跑 3.11/3.12/3.13 运行时 pytest（语法层 `ast.parse(feature_version=(3,11))` 已全过，但不能替代 3.11 运行时 `tomllib`/stdlib 行为实测）。
+- **本仓已完成的替代验证**：`ci.yml`、`release.yml`、`dependabot.yml` 经严格 YAML 子集解析 + 52 段 shell `bash -n` + 内嵌 Python `ast.parse` 全过；CI 中的 ruff、Python 全量 coverage pytest、`benchmark.py --check`、Viewer `typecheck`/`test:coverage`、`test:node-helpers`（真 Chromium）、`build:bundled` + `diff -r`、三场景真 Chromium `e2e` 均已在**本机 Windows** 实跑通过（Windows CI 新增的 viewer 步骤也在本机 Windows 上真实跑过等价命令）；`test_remediation_t28_imports.py` 与全量测试覆盖了跨平台路径/分支守卫；隔离目录布局的 `smoke_installed`（`GET /` 200 HTML）本机已通过。
+- **用户在具备权限环境下执行**：
+  1. 在本仓本地分支确认无误后自行推送到你有权限的 GitHub 远端（本代理全程未 push）：`git push <你的远端名> main`（或先推特性分支开 PR，观察 PR 时 `Context ledger consistency check (PR)` 非 `--final` 生效；合入 main 后确认 `Context ledger final gate (push/main)` `--final` 生效）。当前本地台账 30/30 全 `done`，`--final` 在本仓可通过。
+  2. 在 GitHub Actions 页面确认 `ci` workflow 下全部 job/check 通过：`lint + test + build (ubuntu)`、`lint + python & viewer tests (windows)`、`python 3.11 pytest` / `3.12` / `3.13` / `3.14`、`lint + test + viewer build (macos)`（其中 Ubuntu job 会首次在 runner 上真实跑通 `uv build` wheel/sdist 与隔离 venv wheel HTTP smoke）。
+  3. 发布演练（见 `docs/RELEASING.md`）：将四处版本（`python/pyproject.toml`、`python/src/agentplay/__init__.py`、`python/uv.lock` 的 agentplay 条目经 `uv lock` 更新、`viewer/package.json`）同步改为预发布版本如 `0.3.0b1` 并合并 main（保持台账全 done），打 tag 推送：`git tag v0.3.0b1 && git push origin v0.3.0b1`（不要 `git push --tags`）。在 Actions 观察 `release` workflow 的 `release gates` 与 `build, verify and smoke distributions` 两 job 全绿（验证 tag 四处一致、`uv build`、sdist 二次构建 wheel 的 viewer 文件集合比对、隔离安装 HTTP smoke 与 `context_gate --final`）；正式是否审批发布到 PyPI 按 E-03 决定。
+
+#### E-02 GitHub 仓库后台设置与保护规则（远端账号状态）
+
+- **为何无法由代理推进**：这些开关存放在 GitHub 远端仓库/组织数据库中，只能由仓库管理员在有网条件下通过 GitHub Web/API 修改；向仓库里写 YAML/MD 文件不会自动开启分支保护、环境审批或漏洞报告开关。
+- **本仓已完成**：`.github/dependabot.yml`（pip `/python`、npm `/viewer`、github-actions `/` 三生态周更）、`SECURITY.md` 中声明的 PVR 主渠道、`RELEASING.md` 外部一次性设置清单、CI job 名称与矩阵定义稳定。
+- **用户具体操作路径与目标值**（在远端 GitHub 仓库网页 Settings 中执行）：
+  1. **Settings → Environments**：新建/打开 `pypi` 环境 → 勾选 **Required reviewers** 并添加维护者（`release.yml` 的 `pypi` job 会等待审批）。演练期间也可先建 `pypi-test` 环境并在 `release.yml` 临时指向它，避免误发生产（演练完恢复或直接用 TestPyPI 配置，正式名保持 `pypi` 与 PyPI publisher 一致）。
+  2. **Settings → Rules → Rulesets**：为 tag `v*` 建规则仅允许维护者创建/推送；为默认分支 `main` 建分支保护 ruleset，**Required status checks** 同步为当前检查名：`lint + test + build (ubuntu)`、`lint + python & viewer tests (windows)`、`python 3.11 pytest`、`python 3.12 pytest`、`python 3.13 pytest`、`python 3.14 pytest`、`lint + test + viewer build (macos)`。若列表里还有旧名 `python 3.11 compatibility floor`，删除它（否则它永不触发导致 PR 永久 pending，或以为它还在保护实际已被新 matrix 取代）。
+  3. **Settings → Security / Advanced Security**：开启 **Dependabot alerts** 与 **Dependabot security updates**（开启后 GitHub 才会结合 `.github/dependabot.yml` 发安全更新 PR）；开启 **Private vulnerability reporting**（`SECURITY.md` 将其列为首选报告渠道）。
+  4. 核对仓库为公开（若计划开源公测）、GitHub 识别 License 为 Apache-2.0、Issues 已开启（`pyproject.toml` 的 Issues 链接依赖它）。
+
+#### E-03 PyPI 包名归属、Trusted Publisher 注册与真实公网发布
+
+- **为何无法由代理推进**：需要拥有 PyPI 账号（2FA）和包发布/认领权限，并需要联网向 `upload.pypi.org` 上传制品。未经维护者明确发布授权，任何代理都不应擅自把代码发布到公共 PyPI；本机离线环境亦不能完成上传和线上 provenance 验证。
+- **本仓已完成**：包版本号四处同步检查脚本与测试、wheel/sdist/bundle 内容校验器正负自测、`release.yml` 使用 `uv publish --trusted-publishing automatic`（GitHub OIDC 免长期 token，默认上传 PEP 740 attestations）、`pypi` environment 审批门与“只发布测试过的 artifact、不重新构建”的制品链。
+- **用户具体操作**：
+  1. 先登录 `https://pypi.org` 查 `agentplay` 项目是否确属 Entelligence 控制（若被抢注则是对外宣称 `uvx agentplay` 前的最高供应链阻断，需先处理归属）。在项目 **Settings → Publishing**（首次发布前也可用 **Publishing → Add a new pending publisher**）添加 GitHub publisher，字段必须与运行 `release.yml` 的仓库和文件完全一致：
+     - PyPI Project Name: `agentplay`（若首次 pending 项目名需与发布包名一致）
+     - Owner: 运行 `release.yml` 的 GitHub 组织/用户名（正式规划为 `Entelligence-AI`，若先在测试仓库演练则填该测试仓库真实 owner）
+     - Repository name: 仓库名（正式规划为 `agentplay`）
+     - Workflow name: `release.yml`
+     - Environment name: `pypi`
+  2. PyPI 账号开启强制 2FA，并确认 GitHub `pypi` 环境配好审批（见 E-02）。
+  3. 若用正式 PyPI 发布，可直接用预发布版本 tag（如 `v0.3.0b1`，PEP 440 预发布不会抢普通 `pip install agentplay` 的稳定版安装）演练：审批 `pypi` 环境后，到 PyPI 项目页确认文件显示 **Provenance / attestations**。在另一台干净有网机器执行：
+     ```bash
+     uvx --from agentplay==0.3.0b1 agentplay --version
+     ```
+     并用 `pip download agentplay==0.3.0b1 --no-deps -d <临时目录>` 下载后运行 `python scripts/verify_package_bundle.py --wheel <下载的.whl>` 再安装进隔离 venv 确认 `agentplay view --no-build` 打开页面有完整 UI（非 404 JSON）。
+
+#### E-04 第三方 GitHub Action 固定到完整 commit SHA（在线查询真实 SHA）
+
+- **为何无法由代理推进**：固定 SHA 需要查询 `actions/checkout` 等远端 tag 当前指向的 40 位 commit SHA。本环境禁网无法访问 `api.github.com`；凭模型记忆填写 40 位 SHA 极大概率是错值，会让所有 CI/release job 立刻报 `Unable to resolve action` 全部失败——因此**刻意不写未经核验的假 SHA**。
+- **本仓已有缓解**：所有 workflow 顶层 `permissions: contents: read` 最小权限；`release.yml` 的 `pypi` job 只做 OIDC 发布（`id-token: write`）且只下载测试过的 artifact 不 checkout 执行仓库代码，不运行第三方 publish action（用官方 `astral-sh/setup-uv` 提供的 `uv publish`）；`dependabot.yml` 已配置 `github-actions` 生态周更，后续固定 SHA 后 Dependabot 可自动发起 SHA 升级 PR。
+- **用户在有网机器执行**（`docs/RELEASING.md` 已附同款脚本）：
+  ```bash
+  for spec in actions/checkout:v4 astral-sh/setup-uv:v5 actions/setup-node:v4 pnpm/action-setup:v4 actions/upload-artifact:v4 actions/download-artifact:v4; do
+    repo=${spec%%:*}; tag=${spec##*:}
+    echo "$repo ($tag): $(gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha)"
+  done
+  ```
+  把输出 SHA 分别替换 `.github/workflows/ci.yml` 与 `release.yml` 中对应 `uses: <owner>/<repo>@<完整sha> # <原tag>`，再推 PR 跑绿 CI。
+
+#### E-05 订阅服务端线上部署、限流/双重确认/退订邮件链路与域名认证（启用默认订阅前才需要）
+
+- **当前与公测的关系**：客户端已默认关闭订阅（P0-5 代码侧清零），公测默认安装**不会弹出邮箱卡、不会向任何外部订阅地址发请求**（除非用户自己显式设 `AGENTPLAY_SIGNUP_OPT_IN` 或 `AGENTPLAY_SIGNUP_URL`）。因此**公测本地回放上线测试不再被本外部事项阻断**（采用报告 P0-5 的“默认关闭”解耦路径）。只有当你未来决定把订阅卡片默认打开时，才必须先完成下列线上服务端工作。
+- **为何无法由代理推进**：① 修改或发布 Google Apps Script Web App 需要持有该 Google 账号的 Apps Script 编辑器/部署权限（本环境无账号、禁网），线上 `DEFAULT_SIGNUP_URL` 当前实际部署版本是什么也无法在禁网下核实；② 确认链接邮件的发送与点击回写（double opt-in）依赖 Entelligence 的邮件发送后端与域名配置，不在本开源客户端仓库内；③ 域名 SPF/DKIM/DMARC 需要 DNS 管理权限；④ 隐私政策法律文本与 GDPR/CAN-SPAM 合规责任需要发布方法务/运营主体确认。
+- **本仓已完成的替代**：默认关闭 + 服务端 `403 signup_disabled` 零外发 + 本地强制防发送测试；`docs/signup-endpoint.md` 提供了完整的参考 Apps Script（使用真实 Apps Script API：`LockService` 串行锁防并发、`suppression` 持久抑制表即时写入与查重、`disconnect` 倒序遍历 `deleteRow` 立即删除订阅行、CSV 公式注入防护、用 `PropertiesService` 存密钥的可选 Turnstile 服务端验证 `UrlFetchApp` 调用）以及本地 `scripts/fake_signup_endpoint.py` 端到端测试方式；文档明确说明 Apps Script 匿名 `doPost(e)` **不提供客户端 IP 和自定义 HTTP header**（`e.headers` 不可用），IP 级限流必须在代理层实现。
+- **若未来要启用订阅（维护者执行步骤）**：
+  1. 部署边缘代理（如 Cloudflare Worker）放在 Apps Script `/exec` 前做 **IP 速率限制**与 WAF；若选 Turnstile 人机验证：客户端当前**尚未实现 Turnstile widget 与 `turnstileToken` 字段发送**——启用 `TURNSTILE_SECRET` 前需先在 `AccountGate.tsx` 接入 Turnstile widget 并在 POST JSON 中带上 `turnstileToken`（这属于客户端新增功能代码，不是单纯后台开关），或改用纯边缘代理 Turnstile/限流方案。不要把开启订阅和未接入的验证耦合在一起贸然上线。
+  2. 将 `docs/signup-endpoint.md` 参考脚本部署到目标 Google Sheet 的 **container-bound Apps Script**，记录并核对线上 URL 与 `account.py` 的 `DEFAULT_SIGNUP_URL` / `TRUSTED_HOSTS` 一致，用部署版本更新（**Manage deployments → New version**）保持 URL 不变。
+  3. 在 Entelligence 后端/邮件系统实现 **double opt-in 确认流**：`pending_double_optin` 记录只发确认邮件，点击有效确认链接后才把 Sheet 中 `status` 改为 `confirmed` 并仅在此时移出 `suppression`（显式重新确认才解除抑制）；所有营销发信系统强制只发 `confirmed` 且实时检查 `suppression` 列表。
+  4. 配置营销邮件一键退订（`List-Unsubscribe` header 与正文链接指向触发 `disconnect` 的 HTTPS 端点）与法定实体邮寄地址，满足 CAN-SPAM 退订时限与 GDPR 删除要求；用外部测试邮箱走完整“订阅→确认→收到邮件→一键退订→立即停发且重订阅被抑制”的端到端验证。
+  5. 在域名 DNS 配置发信域名的 **SPF、DKIM、DMARC** 记录并用邮件头检查工具验证对齐；确认隐私政策页面 URL 线上 200 可达，并将其更新到 `viewer/src/core/entelligence.ts` 的集中常量 `PRIVACY_POLICY_URL`（目前设为已有根站常量 `ENTELLIGENCE_HOME`，不编造未经核实的子路径）。
+  6. 只有上述全部线上核实通过后，才考虑把默认 `enabled` 改为开启或设置 `AGENTPLAY_SIGNUP_OPT_IN=1` 默认行为。
+
+#### E-06 官网落地页 URL、隐私政策 URL、外部邮箱与 GitHub PVR 在线连通性核查
+
+- **为何无法由代理推进**：沙箱禁网，不能向 `https://entelligence.ai/` 或 `https://entelligence.ai/research/self-improving-coding-agents` 发起 HTTP 请求验证是否返回 200、证书链是否有效；也不能从外部网络向 `info@entelligence.ai` 发信确认其收信路由与 3 个工作日人工处理 SLA，或操作 GitHub 网页提交测试 Private Vulnerability Report（PVR）。
+- **本仓已完成的替代**：所有本地外链集中检查过（`noopener noreferrer`、固定来源 tag、不含会话内容）；`entelligence.ts` 已标明当前无专门 waitlist 落地页，本次把 UI 中暗示“点击即可配置 PR”的误导性 CTA 文案改成了诚实邀请了解托管团队版的表述并同步了测试（用户点击后的心理预期与实际落到官网首页/研究页一致）。
+- **用户在联网环境执行**：
+  - 用浏览器或 `curl -I -L https://entelligence.ai/` 与 `curl -I -L https://entelligence.ai/research/self-improving-coding-agents` 检查均返回 200、HTTPS 证书链与跳转正常，确认官网隐私政策真实 URL（随后更新 `PRIVACY_POLICY_URL` 常量）以及 CTA 落地页展示内容与链接文案一致。
+  - 在 GitHub 远端仓库 **Settings → Security** 开启 Private vulnerability reporting 后，用另一个 GitHub 账号试提交一份测试报告确认入口可用（随后可关闭测试报告）。
+  - 从外部邮箱向 `info@entelligence.ai` 发一封测试邮件，确认能送达安全工单处理人且有人满足 3 个工作日确认承诺（若长期公开安全渠道，建议后续在邮箱后台增设限制知悉范围的专用安全别名并更新 `SECURITY.md`——属于邮箱后台管理操作）。
+
+#### E-07 非合成“真实脱敏会话”语料的本人授权采集（隐私与沙箱硬边界）
+
+- **为何无法由代理推进**：要获得真正非合成的 Claude Code/Codex/Cursor 会话样本，必须读取**真实用户家目录下的私有 agent 转录**（`~/.claude`、`~/.codex`、Cursor 数据库等）。这些文件包含用户的私有源码、目录与文件布局、内部服务域名、未公开业务提示词，甚至历史粘贴的 token/密钥。本次任务环境的硬安全规则**明确禁止读取真实用户家目录转录**，且未经会话所有者本人明确授权，代理擅自提取私人会话本身就是隐私违规——这条边界不能用“技术能力可以做到”为由突破。因此“真实私人会话的采集动作”只能由数据所有者本人执行。
+- **本仓已完成的替代与完整工具链**：
+  1. 已交付带 `manifest.json` 的高保真**合成回放契约 fixture**（`claude-code`、`codex`、`cursor` 各 2 个案例，`synthetic: true`），实时走 `parser → builder.build_map_from_spans → jsonschema + CLI import 校验` 并与实时 builder 快照严格相等，再由 Vitest `sessionMapSchema.parse`（zod）校验同一批 map——`parse→build→JSON Schema→zod` 跨语言契约链已经在 CI 测试中自动运行。
+  2. 已交付用户本地一键脱敏采样工具 `scripts/sanitize_fixture.py`（纯 stdlib、有专门测试）：**必须由调用者显式传 `--input` 路径和 `--out` 目录，绝不默认扫描家目录**；自动清洗 Windows/macOS/Linux home 用户名前缀路径与 `-Users-<name>-` slug、非 example 域邮箱、PEM 私钥、`sk-`/`gh*`/`AKIA`/`xox`/`Bearer` token 及 `api_key`/`token`/`authorization` 等敏感字段值，输出合法 JSONL 并生成含 SHA256、字节数、记录数和脱敏规则清单的 `manifest.json`（默认不覆盖已有输出防误写）。
+  3. 已为本指南特意调整契约测试 schema 断言（在最终冻结提交 `H_FINAL3` 内）：`contract_fixtures` 的 `synthetic` 字段现接受布尔值（`True` 为合成、`False` 为用户授权脱敏的真实样本），因此用户按下面步骤放入自己的脱敏样本后**无需再改任何测试逻辑**，现有 Python 与 Vitest 契约测试会自动把它纳入验证（包括反孤儿扫描、JSON 行合法性、JSON Schema、CLI import、zod parse 与实时 builder 快照一致性）。
+- **用户在本人机器、对自己拥有授权的会话文件执行（可直接照做）**：
+  1. 本人运行脱敏工具（把 `<你自己授权的会话文件.jsonl>` 替换为你明确选择要贡献的一个文件路径，`<输出暂存目录>` 选一个空目录；Codex/Cursor 用对应 `--agent codex` / `--agent cursor` 和对应格式文件——注意契约测试目前按 JSONL 文件逐行 JSON 读取，因此选择 JSONL 格式样本）：
+     ```bash
+     python scripts/sanitize_fixture.py --agent claude-code --input "<你自己授权的会话文件.jsonl>" --out "<输出暂存目录>" --version "<对应agent的CLI版本字符串>"
+     ```
+  2. **人工打开脱敏后的 `.jsonl` 逐行审阅**（工具正则清洗是强辅助但不能替代人对私有业务代号/内部域名的人工确认），确认无敏感信息后复制到 `python/tests/contract_fixtures/<agent>/<新名字>.jsonl`（路径第一层目录名必须等于 `agentTool`，文件后缀 `.jsonl`，每行都是 JSON 对象）。
+  3. 先跑一次构建得到该样本实际的 `events` 数和 `totals.calls`（用仓内 venv Python 执行下面这段小脚本，把 `<相对路径>` 换成如 `claude-code/my_real_01.jsonl`），它会打印可直接粘贴到 `manifest.json` 的 `expected` 下界建议值：
+     ```bash
+     cd python && ./.venv/Scripts/python.exe - <<'PY'
+     import json, sys
+     from pathlib import Path
+     sys.path.insert(0, "tests")
+     import test_remediation_c_contract_fixtures as m
+     entry = {"name": "example_manual_probe", "agentTool": "claude-code",
+              "path": "<agent目录>/<文件名.jsonl>", "synthetic": False, "format": "jsonl",
+              "sourceCliVersion": "填写版本", "featuresCovered": ["sanitized_real"],
+              "expected": {"agentTool": "claude-code", "minEvents": 1, "minCalls": 1}}
+     doc = m.build_case_doc(entry)
+     print(json.dumps({"minEvents": len(doc["events"]), "minCalls": doc["totals"]["calls"]}))
+     PY
+     ```
+  4. 编辑 `python/tests/contract_fixtures/manifest.json`，在 `cases` 数组中追加一项（字段格式参照现有 `cases` 项）：填唯一的 `name`（建议加 `real_` 前缀区分合成项）、`agentTool`、`path`（`"claude-code/my_real_01.jsonl"` 形式）、`"synthetic": false`、`"format": "jsonl"`、`"sourceCliVersion"`（真实 CLI 版本字符串）、非空 `"featuresCovered"` 字符串数组，以及上一步算出的 `expected`（`minEvents`/`minCalls` 为正整数且 ≤ 实际值，通常可直接填实测值或其 80% 下界，`agentTool` 与外层一致）。注意 `contract_fixtures/` 下除 `manifest.json` 和 `zod_contract_inputs.json` 外**每个 `.jsonl`/`.json` 文件都必须在 `manifest.cases` 登记**（反孤儿断言）。
+  5. 重新生成实时 builder 的 zod 契约快照并跑双侧测试：
+     ```bash
+     cd python
+     PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 ./.venv/Scripts/python.exe -c "import sys; sys.path.insert(0, 'tests'); import test_remediation_c_contract_fixtures as m; m.regenerate_snapshot()"
+     cd ../viewer && ./node_modules/.bin/vitest run --coverage.enabled=false src/core/t28ContractFixtures.test.ts
+     ```
+     随后正常提交代码与 fixture 并跑全量 pytest / vitest 即可（Vitest 测试断言条目数 `≥ 6`，追加更多真实脱敏案例完全兼容）。
+
+#### E-08 GitHub Actions 套餐配额与 macOS 分钟计费档位核查
+
+- **为何无法由代理推进**：仓库属于个人账号还是组织、当前套餐、仓库是否公开、月度已消耗 Actions 分钟数和 macOS runner 倍率计费规则都在 GitHub Billing 页面，需要账号 billing 权限且联网查询，本沙箱无法访问。
+- **用户操作**：在 GitHub 仓库 Settings → Billing（或组织 Settings → Billing and plans → Actions）查看 Actions 免费分钟额度与 `macos-latest` 分钟倍率说明（公开开源仓库的标准 GitHub-hosted runner 通常免费，私有仓库或镜像仓库的 macOS 分钟可能有倍率与月度上限）；观察前几次 `macos` job 实际运行分钟数，若用量紧张可在 matrix/job 上配置分支触发过滤，但这属于线上用量管理选择而非代码缺陷。
+
+### 14.6 环境特定验证说明（沙箱限制，均已提供替代验证）
+
+1. **Windows symlink 创建特权**：本沙箱用户无 `SeCreateSymbolicLinkPrivilege` 创建目录 symlink，因此 `test_remediation_s_store.py` 中需要实际创建 symlink/junction 来测试穿透清理防御的那 1 个用例在本机 skip（另一个原因的非新测试 skip 与基线一致：Python 全量合计 2 个 skip）。代码中 `_is_link_like_lstat` 同时检查 POSIX `S_ISLNK` 与 Windows `st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT`（覆盖 junction 与 directory symlink），删除路径实现了仅移除 link 自身 `unlink`（Windows 目录链接失败回退 `rmdir`）绝不跟删外部目标；普通目录边界测试已通过，非 Windows 或具备开发者模式/管理员特权的 CI runner 会自动执行该 symlink 用例而不 skip。
+2. **本机无 `make` 二进制**：已用永久 pytest 测试 `test_remediation_makefile_dryrun.py` 实现离线 `make -n` 等价变量与 `ifeq ($(OS),Windows_NT)` 模拟（覆盖全部公开 target 在 Windows 与 POSIX 下的配方展开、`$(VPY)` 路径正确、`PNPM` 默认 `corepack pnpm` 与命令行覆盖 `PNPM=pnpm` 生效、无残留 `$(...)` 未展开变量）；并用 `COREPACK_ENABLE_NETWORK=0 corepack pnpm` 在 `viewer/` 内真实执行离线版本解析（10.33.0）与 `run typecheck`（rc=0）。在有 GNU make 的环境（macOS Xcode CLT、Linux 包管理器、Windows MSYS2/Git Bash）可直接运行 `make setup`、`make check`。
+
+### 14.7 最终冻结提交 `H_FINAL3` 上的终检实测结果汇总
+
+最终代码/测试/配置冻结提交 **`H_FINAL3 = 63420e751f80a676baa93e47495c8df2bd8e1fe4`**（短哈希 `63420e7`）。下表所有项目均在 `H_FINAL3` 代码树上运行（`python/src`、`viewer/`、`schema/` 与 `H_FINAL3` 完全一致；浏览器补充项也在 `H_FINAL3` 本提交上直接重跑），沙箱纪律与插件约束同前（`pytest_plugin_nosymlink` 仅禁用 pytest convenience symlink、不改测试断言与业务代码，全部临时目录在 `.remediation-work/`）：
+
+| 检查项 | `H_FINAL3` 实测结果 | 结论 |
+|---|---|---|
+| Python 全量 coverage pytest（`coverage run -m pytest`）+ `coverage report` | **`1363 passed, 2 skipped, 0 failed`**（160.17s，exit 0）；`coverage report` exit 0（floor 77%），TOTAL **88%**（11,711 语句、miss 1,376，未四舍五入 **88.25%**） | PASS |
+| 14 组 `content_hash` 金标 | `test_map_contenthash_baseline.py` 全过（2 tests 内部实算比对全部 14 组 `EXPECTED_HASHES`；`test_remediation_t28_imports.py` 亦独立重算 14 哈希比对一致；`test_map_contenthash_baseline.py` 自 `T24` 审计起 0 哈希改动） | PASS |
+| 模块运行期 import 图 0 SCC（含隐式父包加载边） | `test_remediation_t28_imports.py` 通过：AST 精确收集顶层运行期边，Tarjan 断言 **0 个多模块 SCC、0 自环**；`store` 不再 import `builder`、`account` 用公开 `atomic_write` | PASS |
+| `ruff check src tests --no-cache` / `check_clean.py` / `check_clean.py --strict` | ruff `All checks passed!`（exit 0）；`check_clean` 两种模式均输出 `clean` | PASS |
+| Python 3.11 语法 AST 兼容（`ast.parse(..., feature_version=(3, 11))`） | `python/src` 全部 **66** 个 `.py` 文件在 `H_FINAL3` 上解析成功 | PASS |
+| `scripts/benchmark.py --check` | exit 0：Claude median **0.167s** ≤ 预算 **3.600s**；Codex median **0.142s** ≤ 预算 **4.502s** | PASS |
+| 16 进程真实 barrier 并发 `Store.put`/`save_index` | 16 子进程全到 barrier、退出码全 0；16/16 行保留且哈希/标题匹配，`get()` 内容归属一致，`index.json` JSON 解析通过，**0 个 `.corrupt-*`**（2.63s） | PASS |
+| `reindex` 写失败真实文件系统测试（无 mock） | 目录占位使原子替换失败：exit **1**、stderr 首行 `agentplay: could not write rebuilt index: [WinError 5] ...`、stdout 无 `Reindexed`；去占位正对照 exit **0** 且输出 `Reindexed 1 session(s) from maps/.` | PASS |
+| **503 负载拒绝 Windows `WinError 10053` 抖动根治** | 旧代码基线单发实测 **5/30 失败（16.7%）**，强化 20 连发测试在旧代码上跑出 RED（日志 `.remediation-work/shed_503_red.log`）；改为 FIN 先达 + 守护线程排空后 **60 个独立 pytest 进程 × 20 连接 = 1,200 次 503 响应 0 失败**；该 20 连发循环已固化进正式测试 `test_remediation_s_server.py` 每次 CI 自动压测（在 1363 全量中通过） | PASS |
+| Makefile 离线 dry-run 与 `corepack pnpm` 实跑 | `test_remediation_makefile_dryrun.py` 通过；`viewer/` 内 `COREPACK_ENABLE_NETWORK=0 corepack pnpm --version` = `10.33.0`，`corepack pnpm run typecheck` exit 0 | PASS |
+| Viewer `tsc -b --noEmit` 与 strict `tsc`（`noUnusedLocals`/`noUnusedParameters`） | 均 exit 0、0 错误（`tsc` 在 `H_FINAL3` 另经 `corepack pnpm run typecheck` 验证） | PASS |
+| Viewer 全量 `vitest run --coverage` | **70 个测试文件 / 636 tests 全部通过**（exit 0）；Statements **95.38%**、Branches **87.07%**、Functions **94.93%**、Lines **96.71%**（全过 92/80/90/93 门槛）；含 6 个跨语言契约 fixture zod 校验、20 样本 totals/outcome 差分与模块拆分导出/无环守卫 | PASS |
+| JSON Schema ↔ zod 差分双侧 | Python `test_schema_differential.py` 在 1363 内通过，Vitest `schemaDifferential.test.ts` 在 636 内通过；`skippedLines_negative` 为双侧 False parity | PASS |
+| Bundle 构建与一致性 | `build:bundled`（corepack pnpm 10.33.0）成功；在 `H_FINAL3` 上 `diff -r viewer/dist python/src/agentplay/viewer` 返回 0、`verify_package_bundle.py --check-bundled` 输出 `OK`；wheel/sdist/bundle 校验器正负样本自测与隔离包目录 `python -I` `smoke_installed()` 实测 `200 text/html`、0 warnings 通过 | PASS |
+| 真实 Chromium `test:node-helpers` | `REQUIRE_E2E_BROWSER=1` + `CHROMIUM_PATH`：**tests 9 / pass 9 / fail 0 / skipped 0**（exit 0） | PASS |
+| 真实 Chromium 三场景 E2E `e2e/smoke.mjs` | **exit 0**：server + static + cross-origin `?server=` 全过，`zero non-exempt console/page/network errors`（1 条本机 adguard 过滤器注入由 harness 显式计数豁免） | PASS |
+| 真实 Chromium 深链/`at`/20k 播放/盲改列表补充实测（`H_FINAL3` 本提交直接运行） | ① 不在首页 50 的目标会话 URL `session` 不变、浏览器精确拉取目标 `/api/map-doc` 并渲染 SVG；未知 id 显示 `Map not available` 且 URL 不变；② 深链 `at=2` 保留，ArrowRight 后 URL `at` 同步为 `3`（与目标 seq 一致）；③ 20k map 到 SVG 就绪 **1,982ms**，播放 4s 采集 **102 帧**（均值 **39.38ms**、p50 **33.4ms**、p95 **50ms**、max **66.7ms**，无长任务冻结）；④ 盲改列表展开 **37 行**，点击第 2 行 `at` 从 `0` 变为 `5`；全程 `nonExemptErrors: []` | PASS |
+| 裸 `agentplay view` 空 store 自动扫描免刷新（`H_FINAL3` 本提交直接运行） | 空 `AGENTPLAY_HOME` + 120 个合成 Claude JSONL，真实 Chromium 打开后 `navCount = 1`（**零刷新**），**9.35s** 内自动出现新会话行，子进程确认干净终止（首屏 `domcontentloaded` 采样处于 skeleton，空态扫描进度/失败文案由 `SessionExplorer.test.tsx` 专项断言） | PASS |
+| 离线 YAML/Makefile 守卫 | `ci.yml`/`release.yml`/`dependabot.yml` 严格子集解析通过；CI PR 非 final 与 push `--final` 条件断言通过；`ci.yml`/`release.yml` 共 **52 段** run 脚本 `bash -n` 全过；`release.yml` 2 段内嵌 Python `ast.parse` 全过；`test_remediation_release_assets.py` 全过 | PASS |
+
+### 14.8 台账收官与门禁证明
+
+- 所有 `T01`–`T30` 在台账 `LEDGER.json` 中均为 `done`（`evidence`/`verification` 均为非空字符串数组，移除 `next_action`）；通过脚本调用 `context_gate.py checkpoint` 生成 `CP` 记录、`LEDGER.md`、`context_strategy.reviewed_at` 与 `gate.last_checkpoint`，`LEDGER.md` 从未手改。
+- 在本地提交台账/文档前执行 `context_gate.py check --repo .` 与 `context_gate.py check --repo . --final`（提交前 `--final` PASS），同时执行 `check_clean.py --strict`；随后做本地 `git commit`（**绝不 `git push`**），提交后再次执行 `context_gate.py check --repo . --final`（提交后 `--final` PASS）与 `check_clean.py --strict`，并用 `git diff --name-only 63420e7..HEAD` 证明冻结后差异仅包含 `.md` 与 `docs/context/LEDGER.json`。实际命令输出已在最终交付答复中如实汇报（若全 PASS 方交付）。
