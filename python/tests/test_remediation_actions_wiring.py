@@ -43,6 +43,7 @@ def test_ci_triggers_everywhere_and_runs_extended_packaging_and_browser_checks()
     assert "node e2e/extended.mjs" in text
     assert text.index("node e2e/extended.mjs") > text.index("run: pnpm run e2e")
     # Real Chromium E2E (helpers + smoke + extended) runs on all three desktop OSes, never skipped.
+    assert "runs-on: macos-15-intel" in text
     assert text.count("playwright-core install") == 3
     assert text.count("REQUIRE_E2E_BROWSER: '1'") == 3
     assert text.count("run: pnpm run e2e") == 3

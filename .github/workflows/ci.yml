@@ -294,7 +294,10 @@ jobs:
 
   macos:
     name: lint + test + viewer build (macos)
-    runs-on: macos-latest
+    # macos-15-intel (x86_64, 4 CPU / 14 GB) avoids the macos-latest arm64 pool's
+    # hosted-runner acquisition timeouts under GitHub capacity constraints while
+    # also covering macOS on Intel x64. macos-latest (arm64) is documented in section 14.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

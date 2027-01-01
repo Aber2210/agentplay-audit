@@ -890,3 +890,13 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 
   - `ops-audit` run `53145805810`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53145805810>）：**`success`**——push 自动 `--strict` 严格模式再次通过。
   - 至此，所有能用 GitHub Actions 跑的测试（多 OS、多 Python 版本、三平台 GNU/打包/wheel/sdist/make/zod 交叉/真浏览器 helpers + 三场景 smoke + 扩展 E2E + 覆盖率门禁 + 台账与卫生门禁，以及联网的线上 URL/PyPI wheel/仓库配置审计与严格模式）**全部已接入 Actions 并在云端真实跑到全绿**。
+
+### 14.14 macOS arm64 runner 池容量取消事件与切换 `macos-15-intel`
+
+- **事件经过**：仅改两个 Markdown 文件的 tip 提交 `cb4b45d` 触发 `ci` run `53147673671` 与 `ops-audit` run `53147673665`。`ops-audit` `success`（连续第 4 轮绿）；`ci` 的 Ubuntu、Windows、Python 3.11/3.12/3.13/3.14 共 **6 个 job 全部 `success`**，唯独 `lint + test + viewer build (macos)` 排队满 15 分钟（`13:51:33Z`–`14:06:34Z`，`runner_id: 0` 从未分配 runner）后被 GitHub 标记 `cancelled`（导致 run `conclusion: failure`，从未启动的 job 无日志可下载，API 返回 404）。
+- **GitHub 官方 check-run annotations 实证**（非本仓代码原因，也非 `concurrency` 取消——同分支无其它并发 run）：
+  - `failure`：`The job was not acquired by Runner of type hosted even after multiple attempts`
+  - `notice`：`Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`
+- **标签核查（在线查证官方文档 `docs.github.com` 与 GitHub Changelog，未凭空猜测）**：`macos-13` 已于 **2025-12** 退役不可用；当前 public 仓库标准免费 macOS 标签为 arm64 的 `macos-latest`/`macos-15`/`macos-26`（3 M1 CPU、7 GB RAM）与 Intel 的 **`macos-15-intel`**/`macos-26-intel`（**4 CPU、14 GB RAM**）。
+- **处置**：`ci.yml` 的 `macos` job 改为 `runs-on: macos-15-intel`（脱离拥堵的 arm64 池，配置更高，并额外覆盖 macOS x86_64 架构；job `name` 不变，分支保护 required check 名称无需改）。arm64 `macos-latest` 本身已有 **4 次完整 `success` 实证**（run `53137875504`、`53139760036`、`53143461817`、`53145805851`，其中 `53145805851` 已包含三平台真 Chromium E2E 全过）。`test_remediation_actions_wiring.py` 同步断言 `runs-on: macos-15-intel` 防止误回退。
+- **本轮（`macos-15-intel`）云端实测结果**：（推送后按云端实际 run ID 与 job 结果回填）
