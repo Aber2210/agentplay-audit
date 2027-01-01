@@ -899,4 +899,9 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
   - `notice`：`Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`
 - **标签核查（在线查证官方文档 `docs.github.com` 与 GitHub Changelog，未凭空猜测）**：`macos-13` 已于 **2025-12** 退役不可用；当前 public 仓库标准免费 macOS 标签为 arm64 的 `macos-latest`/`macos-15`/`macos-26`（3 M1 CPU、7 GB RAM）与 Intel 的 **`macos-15-intel`**/`macos-26-intel`（**4 CPU、14 GB RAM**）。
 - **处置**：`ci.yml` 的 `macos` job 改为 `runs-on: macos-15-intel`（脱离拥堵的 arm64 池，配置更高，并额外覆盖 macOS x86_64 架构；job `name` 不变，分支保护 required check 名称无需改）。arm64 `macos-latest` 本身已有 **4 次完整 `success` 实证**（run `53137875504`、`53139760036`、`53143461817`、`53145805851`，其中 `53145805851` 已包含三平台真 Chromium E2E 全过）。`test_remediation_actions_wiring.py` 同步断言 `runs-on: macos-15-intel` 防止误回退。
-- **本轮（`macos-15-intel`）云端实测结果**：（推送后按云端实际 run ID 与 job 结果回填）
+- **本轮（`macos-15-intel`）云端实测结果——最终远端分支 tip `9f2ac47aa08dedbbe6ca6ccc283a0434c219757c`（本地 HEAD 与远端 ref sha 逐字节一致）**：
+  - `ci` run `53149674951`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53149674951>）：**`conclusion: success`，7/7 job 全部 `success`**（`macos-15-intel` 无排队立即分配，整轮含 `ops-audit` 仅 **6m35s**）：
+    - **macOS Intel（`macos-15-intel`，x86_64 macOS 15）job `success`**：pytest `1372 passed, 3 skipped`（113.21s），benchmark `claude median 0.302s <= 3.600s: ok`，Vitest `636 passed (636)`，浏览器 helper `REQUIRE_E2E_BROWSER=1` `# pass 9`（0 fail），`smoke.mjs` `E2E smoke passed (server + static + cross-origin, zero console/page/network errors)`，`extended.mjs` PASS（20k 播放 `83 rAF frames`），隔离 wheel smoke `"ok": true`。
+    - **Ubuntu job `success`**：pytest `1372 passed, 3 skipped`（46.20s），`smoke.mjs` 再次 `zero console/page/network errors`（其余 make/sdist/benchmark/wheel 步骤全过）。
+    - **Windows job `success`** 与 **Python 3.11 / 3.12 / 3.13 / 3.14 四个矩阵 job `success`**（含 Windows 与 Ubuntu 上的真浏览器 helpers、三场景 smoke、extended E2E 和 wheel smoke）。
+  - `ops-audit` run `53149674894`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53149674894>）：**`conclusion: success`**——push 自动 `--strict` 严格模式连续第 4 次全绿（`ops-audit` 累计连续第 5 次全绿）。
