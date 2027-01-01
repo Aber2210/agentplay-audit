@@ -5,6 +5,8 @@ name: ops-audit
 # skipping live PyPI wheel install smoke. Schedule runs weekly on Mondays.
 
 on:
+  push:
+    branches: ['remediation/**']
   workflow_dispatch:
     inputs:
       strict:
