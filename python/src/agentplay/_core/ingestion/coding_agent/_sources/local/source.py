@@ -9,7 +9,6 @@ a Claude Code session in the same home and the index picks both up.
 from __future__ import annotations
 
 import copy
-import json
 import logging
 import os
 from collections import OrderedDict
@@ -45,52 +44,111 @@ from agentplay._core.ingestion.coding_agent._sources.local.parsers import (
 from agentplay._core.ingestion.coding_agent.spans import DiscoveredSession, SpanData
 
 from ._head_scan import (
-    _COPILOT_CWD_SCAN_MAX_BYTES,
+    _COPILOT_CWD_SCAN_MAX_BYTES as _COPILOT_CWD_SCAN_MAX_BYTES,
+)
+from ._head_scan import (
     _agent_detected,
-    _copilot_cwd_present,
-    _copilot_has_conversation,
-    _copilot_session_key,
-    _copilot_session_start,
-    _copilot_vscode_json_prefix,
-    _copilot_vscode_json_session_id,
-    _copilot_vscode_jsonl_session_id,
-    _cursor_store_message_count,
-    _cwd_from_cc_head,
-    _cwd_from_codex_head,
-    _cwd_from_copilot_head,
-    _cwd_from_cursor_store_head,
-    _cwd_from_kiro_head,
-    _cwd_from_opencode_head,
-    _cwd_from_qoder_sidecar,
-    _cwd_from_trae_head,
-    _cwd_from_workbuddy_head,
-    _has_cursor_store_header,
     _is_metadata_only,
-    _kiro_event_count,
-    _looks_like_zed_conversation,
-    _qoder_shape_confirmed,
-    _qoder_sidecar,
-    _zcode_head_has_session,
     _zcode_session_id,
 )
+from ._head_scan import (
+    _copilot_cwd_present as _copilot_cwd_present,
+)
+from ._head_scan import (
+    _copilot_has_conversation as _copilot_has_conversation,
+)
+from ._head_scan import (
+    _copilot_session_key as _copilot_session_key,
+)
+from ._head_scan import (
+    _copilot_session_start as _copilot_session_start,
+)
+from ._head_scan import (
+    _copilot_vscode_json_prefix as _copilot_vscode_json_prefix,
+)
+from ._head_scan import (
+    _copilot_vscode_json_session_id as _copilot_vscode_json_session_id,
+)
+from ._head_scan import (
+    _copilot_vscode_jsonl_session_id as _copilot_vscode_jsonl_session_id,
+)
+from ._head_scan import (
+    _cursor_store_message_count as _cursor_store_message_count,
+)
+from ._head_scan import (
+    _cwd_from_cc_head as _cwd_from_cc_head,
+)
+from ._head_scan import (
+    _cwd_from_codex_head as _cwd_from_codex_head,
+)
+from ._head_scan import (
+    _cwd_from_copilot_head as _cwd_from_copilot_head,
+)
+from ._head_scan import (
+    _cwd_from_cursor_store_head as _cwd_from_cursor_store_head,
+)
+from ._head_scan import (
+    _cwd_from_kiro_head as _cwd_from_kiro_head,
+)
+from ._head_scan import (
+    _cwd_from_opencode_head as _cwd_from_opencode_head,
+)
+from ._head_scan import (
+    _cwd_from_qoder_sidecar as _cwd_from_qoder_sidecar,
+)
+from ._head_scan import (
+    _cwd_from_trae_head as _cwd_from_trae_head,
+)
+from ._head_scan import (
+    _cwd_from_workbuddy_head as _cwd_from_workbuddy_head,
+)
+from ._head_scan import (
+    _has_cursor_store_header as _has_cursor_store_header,
+)
+from ._head_scan import (
+    _kiro_event_count as _kiro_event_count,
+)
+from ._head_scan import (
+    _looks_like_zed_conversation as _looks_like_zed_conversation,
+)
+from ._head_scan import (
+    _qoder_shape_confirmed as _qoder_shape_confirmed,
+)
+from ._head_scan import (
+    _qoder_sidecar as _qoder_sidecar,
+)
+from ._head_scan import (
+    _zcode_head_has_session as _zcode_head_has_session,
+)
+from ._indexers import _LocalIndexersMixin
 from ._local_support import (
     ManifestIdentity,
     _carry_collision_mtimes,
-    _claude_code_subagent_files,
     _codex_imported_thread_ids,
-    _codex_is_uncontinued_import,
     _FileRef,
     _index_put,
     _load_manifest_identity,
     _os_error_reason,
-    _project_from_cc_slug,
-    _project_from_cwd,
     _read_head,
     _ref_cache_key,
     _rglob_homes,
-    _safe_session_component,
     _with_claude_code_subagents,
     codex_rollout_dirs,
+)
+from ._local_support import (
+    _claude_code_subagent_files as _claude_code_subagent_files,
+)
+from ._local_support import (
+    _codex_is_uncontinued_import as _codex_is_uncontinued_import,
+)
+from ._local_support import (
+    _project_from_cc_slug as _project_from_cc_slug,
+)
+from ._local_support import (
+    _project_from_cwd as _project_from_cwd,
+)
+from ._local_support import (
+    _safe_session_component as _safe_session_component,
 )
 
 logger = logging.getLogger(__name__)
@@ -146,6 +204,42 @@ _PARSER_BY_AGENT = {
 }
 
 
+def _iter_home_walk_files(
+    home: Path,
+    kind: str,
+    patterns: tuple[str, ...],
+    subdir: str | None,
+) -> Iterator[Path]:
+    """Yield files for non-special table walk kinds (`rglob`, `antigravity`, `zed`)."""
+    if kind == "rglob":
+        for _home, path in _rglob_homes([home], *patterns, subdir=subdir):
+            yield path
+    elif kind == "antigravity":
+        if not home.is_dir():
+            logger.debug("Skipping non-existent path: %s", home)
+            return
+        try:
+            transcripts = sorted(
+                p
+                for p in home.glob("brain/*/.system_generated/logs/transcript*.jsonl")
+                if p.is_file()
+            )
+        except OSError:
+            transcripts = []
+        yield from transcripts
+    elif kind == "zed":
+        if not home.is_dir():
+            logger.debug("Skipping non-existent path: %s", home)
+            return
+        yield from (
+            p
+            for sub in ("conversations", "threads")
+            if (home / sub).is_dir()
+            for p in (home / sub).rglob("*.json")
+            if p.is_file()
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class SessionRef:
     """Read-only public snapshot of one indexed session's source file.
@@ -161,7 +255,7 @@ class SessionRef:
     mtime: Any
 
 
-class LocalSource:
+class LocalSource(_LocalIndexersMixin):
     """Read JSONL session files from local Claude Code / Codex homes.
 
     Per-home index pattern:
@@ -282,232 +376,133 @@ class LocalSource:
         # winners after the walk (see `_carry_collision_mtimes`).
         newest: dict[str, datetime] = {}
 
-        for home in self.claude_code_homes:
-            projects_dir = home / "projects"
-            if not projects_dir.is_dir():
-                logger.debug("Skipping non-existent path: %s", projects_dir)
+        # Declarative walk table in canonical agent order:
+        # (label, homes, method_name, kind, patterns, subdir). Special walks keep their
+        # dedicated branches below; `self.<attr>` homes stay explicit for AST/grep guards.
+        walks = (
+            ("claude-code", self.claude_code_homes, "_index_cc_file", "claude", (), None),
+            ("codex", self.codex_homes, "_index_codex_file", "codex", (), None),
+            ("opencode", self.opencode_homes, "_index_opencode_file", "rglob", ("*.jsonl",), None),
+            ("cursor", self.cursor_store_homes, "_index_cursor_store_file", "rglob", ("*.jsonl",), None),
+            ("kiro", self.kiro_homes, "_index_kiro_file", "rglob", ("*.jsonl",), None),
+            ("copilot", self.copilot_homes, "_index_copilot_file", "rglob", ("*.jsonl",), None),
+            (
+                "copilot-vscode",
+                self.copilot_vscode_homes,
+                "_index_copilot_vscode_file",
+                "rglob",
+                ("*.jsonl", "*.json"),
+                None,
+            ),
+            ("antigravity", self.antigravity_homes, "_index_antigravity_file", "antigravity", (), None),
+            ("zed", self.zed_homes, "_index_zed_file", "zed", (), None),
+            ("workbuddy", self.workbuddy_homes, "_index_workbuddy_file", "rglob", ("*.jsonl",), "projects"),
+            ("zcode", self.zcode_homes, "_index_zcode_file", "zcode", (), None),
+            ("trae", self.trae_homes, "_index_trae_file", "rglob", ("*.jsonl",), None),
+            ("qoder", self.qoder_homes, "_index_qoder_file", "rglob", ("*.jsonl",), None),
+        )
+
+        for label, homes, method_name, kind, patterns, subdir in walks:
+            if kind == "claude":
+                for home in homes:
+                    projects_dir = home / "projects"
+                    if not projects_dir.is_dir():
+                        logger.debug("Skipping non-existent path: %s", projects_dir)
+                        continue
+                    for jsonl_file in projects_dir.rglob("*.jsonl"):
+                        ref = self._safe_index(
+                            label, getattr(self, method_name), jsonl_file, projects_dir, home=home
+                        )
+                        if ref:
+                            incumbent = index.get(ref[0])
+                            if incumbent:
+                                old_identity = self._home_identities.get(incumbent.home)
+                                new_identity = self._home_identities.get(home)
+
+                                def owner(identity):
+                                    if identity is None:
+                                        return None
+                                    org = identity.org_uuid if isinstance(identity.org_uuid, str) and identity.org_uuid else None
+                                    usr = (identity.user_uuid or identity.email)
+                                    usr = usr if isinstance(usr, str) and usr else None
+                                    return (org, usr) if (org or usr) else None
+
+                                old_owner, new_owner = owner(old_identity), owner(new_identity)
+                                # Only TWO present, non-empty identities that DISAGREE are a
+                                # real owner conflict. A missing _manifest on one home means
+                                # "no identity stamp", not a different owner; and even a real
+                                # conflict skips only this duplicate copy (keep incumbent).
+                                if old_owner is not None and new_owner is not None and old_owner != new_owner:
+                                    logger.warning(
+                                        "claude-code: skipping duplicate session %s from home %s due to conflicting owner identity",
+                                        ref[0],
+                                        home.name,
+                                    )
+                                    continue
+                            self._claude_code_families.setdefault(ref[0], set()).add(jsonl_file)
+                            _index_put(index, ref[0], ref[1], newest)
                 continue
-            for jsonl_file in projects_dir.rglob("*.jsonl"):
-                ref = self._safe_index("claude-code", self._index_cc_file, jsonl_file, projects_dir, home=home)
-                if ref:
-                    incumbent = index.get(ref[0])
-                    if incumbent:
-                        old_identity = self._home_identities.get(incumbent.home)
-                        new_identity = self._home_identities.get(home)
 
-                        def owner(identity):
-                            if identity is None:
-                                return None
-                            org = identity.org_uuid if isinstance(identity.org_uuid, str) and identity.org_uuid else None
-                            usr = (identity.user_uuid or identity.email)
-                            usr = usr if isinstance(usr, str) and usr else None
-                            return (org, usr) if (org or usr) else None
-
-                        old_owner, new_owner = owner(old_identity), owner(new_identity)
-                        # Only TWO present, non-empty identities that DISAGREE are a
-                        # real owner conflict. A missing _manifest on one home means
-                        # "no identity stamp", not a different owner; and even a real
-                        # conflict skips only this duplicate copy (keep incumbent).
-                        if old_owner is not None and new_owner is not None and old_owner != new_owner:
-                            logger.warning(
-                                "claude-code: skipping duplicate session %s from home %s due to conflicting owner identity",
-                                ref[0],
-                                home.name,
+            if kind == "codex":
+                for home in homes:
+                    rollout_dirs = codex_rollout_dirs(home)
+                    if not rollout_dirs:
+                        logger.debug("Skipping non-existent path: %s", home / "sessions")
+                        continue
+                    imported_thread_ids = _codex_imported_thread_ids(home)
+                    for rollout_dir in rollout_dirs:
+                        for jsonl_file in rollout_dir.rglob("*.jsonl"):
+                            ref = self._safe_index(
+                                label,
+                                getattr(self, method_name),
+                                jsonl_file,
+                                home=home,
+                                imported_thread_ids=imported_thread_ids,
                             )
-                            continue
-                    self._claude_code_families.setdefault(ref[0], set()).add(jsonl_file)
-                    _index_put(index, ref[0], ref[1], newest)
-
-        for home in self.codex_homes:
-            rollout_dirs = codex_rollout_dirs(home)
-            if not rollout_dirs:
-                logger.debug("Skipping non-existent path: %s", home / "sessions")
+                            if ref:
+                                _index_put(index, ref[0], ref[1], newest)
                 continue
-            imported_thread_ids = _codex_imported_thread_ids(home)
-            for rollout_dir in rollout_dirs:
-                for jsonl_file in rollout_dir.rglob("*.jsonl"):
-                    ref = self._safe_index(
-                        "codex",
-                        self._index_codex_file,
-                        jsonl_file,
-                        home=home,
-                        imported_thread_ids=imported_thread_ids,
-                    )
+
+            if kind == "zcode":
+                # ZCode: index full rollouts first, then slim mirrors only if session still missing.
+                for home in homes:
+                    if not home.is_dir():
+                        logger.debug("Skipping non-existent path: %s", home)
+                        continue
+                    rollout_dir = home / "cli" / "rollout"
+                    if not rollout_dir.is_dir():
+                        logger.debug("Skipping non-existent path: %s", rollout_dir)
+                        continue
+                    full_files: list[Path] = []
+                    slim_files: list[Path] = []
+                    for jsonl_file in rollout_dir.rglob("model-io-*.jsonl"):
+                        if jsonl_file.name.endswith(".slim.jsonl"):
+                            slim_files.append(jsonl_file)
+                        else:
+                            full_files.append(jsonl_file)
+                    for jsonl_file in full_files:
+                        ref = self._safe_index(label, getattr(self, method_name), jsonl_file, home=home)
+                        if ref:
+                            _index_put(index, ref[0], ref[1], newest)
+                    for jsonl_file in slim_files:
+                        try:
+                            is_dup = _zcode_session_id(jsonl_file) in index
+                        except OSError:
+                            self._record_discovery(label, "empty_or_unreadable")
+                            continue
+                        if is_dup:
+                            self._record_discovery(label, "slim_duplicate")
+                            continue
+                        ref = self._safe_index(label, getattr(self, method_name), jsonl_file, home=home)
+                        if ref:
+                            _index_put(index, ref[0], ref[1], newest)
+                continue
+
+            for home in homes:
+                for session_file in _iter_home_walk_files(home, kind, patterns, subdir):
+                    ref = self._safe_index(label, getattr(self, method_name), session_file, home=home)
                     if ref:
                         _index_put(index, ref[0], ref[1], newest)
-
-        # opencode: materialized NDJSON lives at `<home>/<project_id>/*.jsonl`
-        # (no fixed sub-dir like Claude's `projects/` or Codex's `sessions/`),
-        # so walk the whole home. `detect_agent` content-sniffs each file, so a
-        # stray non-opencode `.jsonl` here is skipped rather than mis-parsed.
-        for home, jsonl_file in _rglob_homes(self.opencode_homes, "*.jsonl"):
-            ref = self._safe_index("opencode", self._index_opencode_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Cursor: materialized NDJSON lives flat at `<home>/<session_id>.jsonl`
-        # (no per-project subdir even), so walk the whole home too.
-        # `detect_agent` content-sniffs each file for the `cursor_store_session`
-        # header, so a stray non-Cursor `.jsonl` here is skipped, not mis-parsed.
-        for home, jsonl_file in _rglob_homes(self.cursor_store_homes, "*.jsonl"):
-            ref = self._safe_index("cursor", self._index_cursor_store_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Kiro: materialized NDJSON lives at `<home>/<ws_hash>/<session_id>.jsonl`.
-        # `detect_agent` content-sniffs for the `kiro_session` header, so a stray
-        # non-Kiro `.jsonl` here is skipped, not mis-parsed.
-        for home, jsonl_file in _rglob_homes(self.kiro_homes, "*.jsonl"):
-            ref = self._safe_index("kiro", self._index_kiro_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Copilot: `<home>/session-state/<session-id>/events.jsonl` (legacy flat
-        # `<session-id>.jsonl`). Walk the whole home so a copied tree that
-        # kept only the `session-state/` subtree still indexes. `detect_agent`
-        # sniffs for the `session.start` / `producer=copilot-agent` header, so
-        # a stray non-Copilot `.jsonl` is skipped, not mis-parsed.
-        for home, jsonl_file in _rglob_homes(self.copilot_homes, "*.jsonl"):
-            ref = self._safe_index("copilot", self._index_copilot_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Copilot in VS Code (Chat/agent mode): `<home>/workspaceStorage/<ws>/
-        # chatSessions/<id>.jsonl` (snapshot+patch log) and `<home>/
-        # globalStorage/emptyWindowChatSessions/<id>.json|.jsonl` (a `.json`
-        # is the session's final state as one document; a `.jsonl` is the
-        # same snapshot+patch shape as chatSessions'). Walk both extensions —
-        # `_index_copilot_vscode_file` tells them apart and confirms the
-        # match itself, so a stray non-matching file here is skipped, not
-        # mis-parsed. When both a `.json` and a `.jsonl` exist for the same
-        # session, they collide on the same `session_id` key and resolve
-        # through the SAME size-first, mtime-only-as-tiebreak rule every
-        # other agent's multi-file case already uses (`_index_put` -- byte
-        # size is the "more complete" signal since transcripts are
-        # append-only; mtime only breaks an exact size tie) -- no bespoke
-        # "prefer jsonl" rule. In practice a `.jsonl` with any real
-        # conversation is larger than an abandoned empty `.json`, so this
-        # already resolves the common case correctly; it is not a
-        # format-aware rule, just the existing one applied here too.
-        for home, session_file in _rglob_homes(self.copilot_vscode_homes, "*.jsonl", "*.json"):
-            ref = self._safe_index("copilot-vscode", self._index_copilot_vscode_file, session_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Antigravity: the walk globs the fixed brain shape rather than
-        # rglob-ing everything, so `.metadata.json` / artifact siblings in the
-        # conversation dir are never offered to detection at all.
-        for home in self.antigravity_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            try:
-                transcripts = sorted(
-                    p
-                    for p in home.glob("brain/*/.system_generated/logs/transcript*.jsonl")
-                    if p.is_file()
-                )
-            except OSError:
-                transcripts = []
-            for transcript_file in transcripts:
-                ref = self._safe_index("antigravity", self._index_antigravity_file, transcript_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
-
-        # Zed: one JSON document per conversation under `conversations/` (and
-        # `threads/` on newer builds). Both suffix-`.json` only.
-        for home in self.zed_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            zed_files = [
-                p
-                for sub in ("conversations", "threads")
-                if (home / sub).is_dir()
-                for p in (home / sub).rglob("*.json")
-                if p.is_file()
-            ]
-            for session_file in zed_files:
-                ref = self._safe_index("zed", self._index_zed_file, session_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
-
-        # WorkBuddy: `<home>/projects/<slug>/**/*.jsonl`, same shape as the
-        # Claude Code walk. `detect_agent` content-sniffs each file, so a
-        # stray non-WorkBuddy `.jsonl` here is skipped rather than mis-parsed.
-        for home in self.workbuddy_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            projects_dir = home / "projects"
-            if not projects_dir.is_dir():
-                logger.debug("Skipping non-existent path: %s", projects_dir)
-                continue
-            for jsonl_file in projects_dir.rglob("*.jsonl"):
-                ref = self._safe_index("workbuddy", self._index_workbuddy_file, jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
-
-        # ZCode: `<home>/cli/rollout/model-io-*.jsonl`. The `slim/` sibling
-        # directory holds re-encoded copies named `<full name>.slim.jsonl`. A
-        # slim copy is only a duplicate when the full rollout it mirrors is
-        # still on disk; ZCode prunes the full files, and skipping the survivor
-        # silently dropped every session whose full record was gone.
-        for home in self.zcode_homes:
-            if not home.is_dir():
-                logger.debug("Skipping non-existent path: %s", home)
-                continue
-            rollout_dir = home / "cli" / "rollout"
-            if not rollout_dir.is_dir():
-                logger.debug("Skipping non-existent path: %s", rollout_dir)
-                continue
-            # Two passes, in this order, because "is there a full rollout?" is
-            # not a question about the file's size: a truncated or corrupt
-            # full file shadows a perfectly good slim mirror and the session
-            # disappears. Index the full ones first, then let a slim through
-            # only when its session is still missing.
-            full_files: list[Path] = []
-            slim_files: list[Path] = []
-            for jsonl_file in rollout_dir.rglob("model-io-*.jsonl"):
-                if jsonl_file.name.endswith(".slim.jsonl"):
-                    slim_files.append(jsonl_file)
-                else:
-                    full_files.append(jsonl_file)
-            for jsonl_file in full_files:
-                ref = self._safe_index("zcode", self._index_zcode_file, jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
-            for jsonl_file in slim_files:
-                try:
-                    is_dup = _zcode_session_id(jsonl_file) in index
-                except OSError:
-                    self._record_discovery("zcode", "empty_or_unreadable")
-                    continue
-                if is_dup:
-                    self._record_discovery("zcode", "slim_duplicate")
-                    continue
-                ref = self._safe_index("zcode", self._index_zcode_file, jsonl_file, home=home)
-                if ref:
-                    _index_put(index, ref[0], ref[1], newest)
-
-        # Trae: materialized NDJSON at `<cache>/<home-label>/<ws>/<sid>.jsonl`.
-        # `detect_agent` content-sniffs for the `trae_session` header, so a
-        # stray non-Trae `.jsonl` here is skipped, not mis-parsed.
-        for home, jsonl_file in _rglob_homes(self.trae_homes, "*.jsonl"):
-            ref = self._safe_index("trae", self._index_trae_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
-
-        # Qoder: one JSONL per session under the whole home (CLI homes nest it
-        # under `projects/<project>/`; the IDE writes a flat
-        # `SharedClientCache/cli/projects/` dir). Both layouts are covered by
-        # one whole-home walk; `detect_agent` sniffs the message shape and a
-        # `-session.json` sidecar confirms flat-dir files detection alone
-        # can't vouch for.
-        for home, jsonl_file in _rglob_homes(self.qoder_homes, "*.jsonl"):
-            ref = self._safe_index("qoder", self._index_qoder_file, jsonl_file, home=home)
-            if ref:
-                _index_put(index, ref[0], ref[1], newest)
 
         _carry_collision_mtimes(index, newest)
         self._file_index = index
@@ -603,754 +598,31 @@ class LocalSource:
             return None
         return agent
 
-    def _index_cc_file(
-        self,
-        jsonl_file: Path,
-        projects_dir: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Claude Code JSONL file (or skip if sub-agent / wrong agent)."""
-        def _subagent_gate() -> str | None:
-        # `<slug>/<session>/subagents/agent-*.jsonl` are component pieces of
-        # the parent session, not sessions of their own — `get_spans_by_session`
-        # folds them into the parent (`_with_claude_code_subagents`), so
-        # indexing one here would also stand it up as a standalone session and
-        # count its turns, tools and spend twice.
-        #
-        # Checked before the head is read, so a subagent file never reaches
-        # detection (and its warning). It is a PATH check because the content
-        # check below is not sufficient on its own: it reads the first parseable line, and newer
-        # Claude Code builds front-load `queue-operation` / `last-prompt` /
-        # `ai-title` records that carry no `isSidechain` flag at all, so the
-        # loop breaks on one of those and admits the file. Observed in real
-        # transcript sets: ids shaped `local:claude-code:agent-<hex>`,
-        # every one of them a subagent transcript admitted this way. The Cursor
-        # indexer makes exactly this exclusion already. Check the parts BELOW
-        # `projects_dir` only: a configured home (or any ancestor of it) could itself be named
-        # `subagents`, which must not drop real sessions.
-            try:
-                relative_parts = jsonl_file.relative_to(projects_dir).parts
-            except (ValueError, RecursionError):
-                relative_parts = ()
-            return "subagent_component" if "subagents" in relative_parts else None
 
-        read = self._head_and_size("claude-code", jsonl_file, before_head=_subagent_gate)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "claude-code", jsonl_file, head, size, AgentType.CLAUDE_CODE, metadata_only_check=True
-        )
-        if agent is None:
-            return None
 
-        # Sub-agent sessions also carry isSidechain=true; skip them — they're
-        # not developer-initiated work. Retained for the older layout, which
-        # wrote a sidechain as a sibling transcript with no `subagents/` parent.
-        for line in head.split(b"\n"):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except (json.JSONDecodeError, ValueError, RecursionError):
-                continue
-            if not isinstance(rec, dict):
-                continue
-            if rec.get("isSidechain") is True:
-                self._record_discovery("claude-code", "subagent_component")
-                return None
-            break
 
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-        # Time-window filtering reads this clock, and a subagent file can
-        # be newer than the parent (parent killed mid-subagent, so no
-        # tool_result line ever advanced it) -- the session's activity clock
-        # is the newest write across the whole family.
-        for sub in _claude_code_subagent_files(jsonl_file):
-            try:
-                mtime = max(mtime, datetime.fromtimestamp(sub.stat().st_mtime, tz=UTC))
-            except OSError:
-                continue
 
-        # Project name: prefer the transcript's own `cwd` — it's
-        # machine-independent, so it stays correct for transcripts
-        # copied from another machine. Fall back to reconstructing the on-disk slug only
-        # when cwd is absent; that walk needs the real path to exist
-        # locally, so it's unreliable for someone else's transcripts
-        # (e.g. `-Users-ada-work-my-cool-app` → `Users`).
-        cwd = _cwd_from_cc_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
-        if project_name is None:
-            try:
-                rel = jsonl_file.relative_to(projects_dir)
-                slug = rel.parts[0]
-            except (ValueError, IndexError):
-                slug = jsonl_file.parent.name
-            if slug not in self._slug_cache:
-                self._slug_cache[slug] = _project_from_cc_slug(slug)
-            project_name = self._slug_cache[slug]
 
-        self._record_discovery("claude-code", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
-    def _index_codex_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-        imported_thread_ids: frozenset[str] = frozenset(),
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Codex JSONL file.
 
-        Args:
-            jsonl_file: the rollout to index.
-            home: the Codex home it was found under.
-            imported_thread_ids: `_codex_imported_thread_ids(home)`, read once
-                per home by the caller. A rollout named for one of these that
-                Codex never ran a turn in is another agent's session, already
-                captured under that agent, and is skipped.
-        """
-        read = self._head_and_size("codex", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "codex", jsonl_file, head, size, AgentType.CODEX, metadata_only_check=False, warn_on_unknown=True
-        )
-        if agent is None:
-            return None
 
-        if _codex_is_uncontinued_import(jsonl_file, imported_thread_ids):
-            self._record_discovery("codex", "imported_not_continued")
-            return None
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
 
-        cwd = _cwd_from_codex_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
 
-        self._record_discovery("codex", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
-    def _index_opencode_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one materialized opencode NDJSON transcript."""
-        read = self._head_and_size("opencode", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "opencode", jsonl_file, head, size, AgentType.OPENCODE, metadata_only_check=False, warn_on_unknown=True
-        )
-        if agent is None:
-            return None
 
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
 
-        # cwd (from the assistant message's `path.cwd`) is machine-independent,
-        # so it survives copying - it drives project_name, the repo resolver's
-        # manifest tier, and Conductor-workspace detection.
-        cwd = _cwd_from_opencode_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
 
-        self._record_discovery("opencode", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
-    def _index_kiro_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one materialized Kiro NDJSON transcript."""
-        read = self._head_and_size("kiro", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "kiro", jsonl_file, head, size, AgentType.KIRO, metadata_only_check=False, warn_on_unknown=True
-        )
-        if agent is None:
-            return None
 
-        if _kiro_event_count(head) == 0:
-            logger.debug("kiro: %s has zero events; session skipped", jsonl_file)
-            self._record_discovery("kiro", "empty_events")
-            return None
 
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
 
-        # cwd comes from the header's `workspacePaths[0]` — machine-independent,
-        # so it survives copying and drives project_name + the repo resolver's
-        # manifest tier, same as every other agent.
-        cwd = _cwd_from_kiro_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
 
-        self._record_discovery("kiro", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
-    def _index_copilot_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Copilot CLI ``events.jsonl`` (or legacy flat) transcript."""
-        read = self._head_and_size("copilot", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "copilot", jsonl_file, head, size, AgentType.COPILOT, metadata_only_check=False, warn_on_unknown=True
-        )
-        if agent is None:
-            return None
 
-        start = _copilot_session_start(head)
-        # Copilot creates the session directory (and often the event log with
-        # just `session.start` + a model-change line) the moment the binary
-        # starts, so a large share of on-disk sessions never held a prompt.
-        # Skip those when the head IS the whole file; a file longer than the
-        # head is indexed regardless, since its conversation sits further down.
-        if not _copilot_has_conversation(head) and len(head) >= jsonl_file.stat().st_size:
-            logger.debug("copilot: %s has no conversation events; session skipped", jsonl_file)
-            self._record_discovery("copilot", "no_conversation")
-            return None
 
-        session_id = f"local:{agent}:{_copilot_session_key(start, jsonl_file)}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
 
-        # cwd / branch come from the `session.start` context (machine-independent:
-        # Copilot records the real directory the developer ran it in), with the
-        # legacy folder-trust notice as the fallback for builds that wrote no
-        # context. Drives project_name + the repo resolver, as for every agent.
-        cwd = _cwd_from_copilot_head(head, start)
-        if cwd is None:
-            # The detection-sized head stops as soon as `session.start` is seen,
-            # and a legacy log records its cwd on a LATER `session.info`
-            # folder-trust line. Re-read, bounded, until a cwd-bearing record
-            # shows up so long legacy transcripts keep their repo attribution.
-            try:
-                longer = _read_head(
-                    jsonl_file,
-                    max_bytes=_COPILOT_CWD_SCAN_MAX_BYTES,
-                    stop_when=_copilot_cwd_present,
-                )
-            except OSError:
-                longer = head
-            cwd = _cwd_from_copilot_head(longer, start)
-        project_name = _project_from_cwd(cwd) if cwd else None
 
-        self._record_discovery("copilot", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
-    def _index_copilot_vscode_file(
-        self,
-        session_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Copilot-in-VS-Code chat session (``.jsonl`` snapshot+patch
-        log, or a ``.json`` single document).
-
-        Cheap head-only peek for the stable ``sessionId`` — the full
-        snapshot+patch replay (``parse_copilot_vscode``) is deferred
-        to actual parse time, same division of labour as every other indexer
-        here. ``detect_agent`` only covers the ``.jsonl`` shape (see its
-        docstring); the ``.json`` shape is confirmed directly, since a
-        pretty-printed document has no single self-contained JSON line for
-        that line-oriented scanner to match.
-        """
-        is_jsonl = session_file.suffix == ".jsonl"
-        read = self._head_and_size(
-            "copilot-vscode",
-            session_file,
-            stop_when=(None if is_jsonl else (lambda _buf: False)),
-        )
-        if read is None:
-            return None
-        head, size = read
-
-        if is_jsonl:
-            # Only the FIRST line matters (the kind=0 snapshot); `stop_when=None`
-            # keeps the default bounded head read for `.jsonl` snapshots.
-            agent = self._detect_expected_agent(
-                "copilot-vscode", session_file, head, size, AgentType.COPILOT_VSCODE, warn_on_unknown=False
-            )
-            if agent is None:
-                return None
-            raw_session_id = _copilot_vscode_jsonl_session_id(head)
-        else:
-            # .json: not JSONL at all -- read and confirm the whole document
-            # shape directly rather than forcing it through detect_agent. A
-            # `requests: []` document is a genuinely empty "empty window"
-            # session that was abandoned before any real message -- unlike an
-            # empty `.jsonl` (which may just be mid-conversation, patches
-            # still to come), this is FINAL state, so skip it here rather
-            # than indexing something the parser will always emit zero spans
-            # for and the pipeline then records as a failed session.
-            raw_session_id, has_requests = _copilot_vscode_json_session_id(head)
-            if len(head) < size:
-                # Over the 5 MB head cap: confirm the shape from the prefix and
-                # fall back to the filename stem when sessionId sits past the cap.
-                prefix_id, prefix_requests = _copilot_vscode_json_prefix(head)
-                if raw_session_id is None and prefix_requests:
-                    raw_session_id = prefix_id or session_file.stem
-                    has_requests = True
-            if raw_session_id is None:
-                self._record_discovery("copilot-vscode", "different_agent")
-                return None
-            if not has_requests:
-                self._record_discovery("copilot-vscode", "no_conversation")
-                return None
-            agent = AgentType.COPILOT_VSCODE
-
-        if not raw_session_id:
-            self._record_discovery("copilot-vscode", "detection_failed")
-            return None
-        # Namespaced like every other local indexer (`local:<agent>:<id>`) --
-        # a bare sessionId would collide across agents and break the
-        # session-id contract.
-        session_id = f"local:{agent}:{raw_session_id}"
-
-        mtime = datetime.fromtimestamp(session_file.stat().st_mtime, tz=UTC)
-        self._record_discovery("copilot-vscode", "indexed")
-        return session_id, _FileRef(
-            path=session_file,
-            agent=agent,
-            mtime=mtime,
-            # No cwd/repo resolution yet (the documented known gap: VS
-            # Code stores the workspace path in a sibling workspace.json this
-            # indexer doesn't read) -- project_name/cwd/branch stay None,
-            # same as any other agent's session with no resolvable repo.
-            home=home,
-        )
-
-    def _index_cursor_store_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one materialized Cursor CLI/agent NDJSON transcript."""
-        def _subagent_gate() -> str | None:
-        # `agent-transcripts/<uuid>/subagents/*.jsonl` are component pieces of
-        # the parent session, not standalone sessions — indexing them as their
-        # own session would inflate session/turn/tool metrics. Skip them; the parent
-        # `<uuid>/<uuid>.jsonl` transcript still indexes normally. Check the
-        # HOME-RELATIVE parts only: a configured Cursor home (or any ancestor)
-        # could itself be named `subagents`, which must not drop real sessions.
-            try:
-                is_sub = "subagents" in jsonl_file.relative_to(home).parts
-            except (ValueError, RecursionError):
-                is_sub = False
-            return "subagent_component" if is_sub else None
-
-        read = self._head_and_size("cursor", jsonl_file, before_head=_subagent_gate)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "cursor", jsonl_file, head, size, AgentType.CURSOR, metadata_only_check=True
-        )
-        if agent is None:
-            return None
-
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-
-        # Cursor has two local JSONL shapes under the same home + `cursor` label.
-        # The store.db-derived NDJSON opens with a `cursor_store_session` header;
-        # the `agent-transcripts/*.jsonl` narrative has none. Route each to its
-        # parser via the `subformat` discriminator (both stay `AgentType.CURSOR`).
-        if not _has_cursor_store_header(head):
-            # Agent-transcript: no header, no cwd/tokens/timestamps in the source.
-            # Derive project_name from the `projects/<slug>/agent-transcripts/…`
-            # path slug (same decoder Claude Code uses for its `projects/<slug>`).
-            slug: str | None = None
-            parts = jsonl_file.parts
-            if "agent-transcripts" in parts:
-                # Use the INNERMOST `agent-transcripts` component — a configured
-                # Cursor home path could itself contain an earlier one, and
-                # `parts.index` would then pick the wrong (outer) slug.
-                idx = len(parts) - 1 - parts[::-1].index("agent-transcripts")
-                if idx >= 1:
-                    slug = parts[idx - 1]
-            project_name = None
-            if slug:
-                if slug not in self._slug_cache:
-                    self._slug_cache[slug] = _project_from_cc_slug(slug)
-                project_name = self._slug_cache[slug]
-            self._record_discovery("cursor", "indexed")
-            return session_id, _FileRef(
-                path=jsonl_file,
-                agent=agent,
-                mtime=mtime,
-                project_name=project_name,
-                home=home,
-                subformat="agent_transcript",
-            )
-
-        # A store.db session with zero messages after the header has nothing to
-        # index - `find_cursor_store_candidates` already refuses to
-        # materialize these, but skip defensively rather than let
-        # `parse_cursor_store` yield an empty span list (which the pipeline
-        # would count as a FAILED session, not a skip).
-        if _cursor_store_message_count(head) == 0:
-            logger.debug("cursor_store: %s has zero messages; session skipped", jsonl_file)
-            self._record_discovery("cursor", "empty_store_session")
-            return None
-
-        # cwd (from the header's `cwd` field) is machine-independent, so it
-        # survives copying - it drives project_name and the repo resolver's
-        # manifest tier, same as every other agent's cwd.
-        cwd = _cwd_from_cursor_store_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
-
-        self._record_discovery("cursor", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
-
-    def _index_antigravity_file(
-        self,
-        transcript_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Antigravity step transcript (read in place).
-
-        ``transcript.jsonl`` is the truncated preview log; its sibling
-        ``transcript_full.jsonl`` carries the unclipped content. When both
-        exist only the full variant is indexed — same session, richer bytes —
-        so one conversation never becomes two sessions.
-        """
-        def _superseded_gate() -> str | None:
-            name = transcript_file.name
-            if name == "transcript.jsonl" and transcript_file.with_name("transcript_full.jsonl").is_file():
-                return "superseded_by_full"
-            return None
-
-        read = self._head_and_size("antigravity", transcript_file, before_head=_superseded_gate)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "antigravity", transcript_file, head, size, AgentType.ANTIGRAVITY, warn_on_unknown=False
-        )
-        if agent is None:
-            return None
-
-        # The session id is the brain/conversation directory (a UUID) — the
-        # same id `agy --conversation` takes, stable across both log variants.
-        # Path: brain/<uuid>/.system_generated/logs/transcript.jsonl →
-        # parents[2] is <uuid>.
-        session_uuid = transcript_file.parents[2].name
-        session_id = f"local:{agent}:{_safe_session_component(session_uuid)}"
-        mtime = datetime.fromtimestamp(transcript_file.stat().st_mtime, tz=UTC)
-
-        self._record_discovery("antigravity", "indexed")
-        return session_id, _FileRef(
-            path=transcript_file,
-            agent=agent,
-            mtime=mtime,
-            # The transcript records no workspace (documented gap); the IDE's
-            # conversation_metadata.json cache is not read.
-            home=home,
-        )
-
-    def _index_zed_file(
-        self,
-        session_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Zed conversation JSON document (read in place).
-
-        Zed's conversation file is one pretty-printed JSON document — no
-        single self-contained line — so, like Copilot-in-VS-Code `.json`, the
-        shape is confirmed DIRECTLY instead of via ``detect_agent``.
-        """
-        # A whole document: disable the 20-line early stop so `json.loads` never
-        # sees a mid-object truncation.
-        read = self._head_and_size("zed", session_file, stop_when=lambda _buf: False)
-        if read is None:
-            return None
-        head, size = read
-        partial = False
-        try:
-            doc = json.loads(head.decode("utf-8", errors="replace"))
-        except (ValueError, RecursionError):
-            # Over the head cap the read is a PREFIX of the document, so a
-            # parse failure says nothing about the file. A Zed conversation is
-            # still recognizable from the markers in that prefix; rejecting it
-            # would silently drop every long conversation (a session with a
-            # few pasted logs passes 5 MB easily) and report it as another
-            # agent's file, which sends the user looking in the wrong place.
-            if len(head) < size and _looks_like_zed_conversation(head):
-                doc = None
-                partial = True
-            else:
-                self._record_discovery("zed", "different_agent")
-                return None
-        if not partial:
-            if not isinstance(doc, dict) or not isinstance(doc.get("messages"), list):
-                self._record_discovery("zed", "different_agent")
-                return None
-            if not any(
-                isinstance(m, dict) and m.get("role") in ("user", "assistant") for m in doc["messages"]
-            ):
-                self._record_discovery("zed", "no_conversation")
-                return None
-
-        stem = session_file.stem
-        session_id = f"local:{AgentType.ZED}:{_safe_session_component(stem)}"
-        mtime = datetime.fromtimestamp(session_file.stat().st_mtime, tz=UTC)
-
-        self._record_discovery("zed", "indexed")
-        return session_id, _FileRef(
-            path=session_file,
-            agent=AgentType.ZED,
-            mtime=mtime,
-            # Zed conversation files record no workspace (documented gap).
-            home=home,
-        )
-
-    def _index_workbuddy_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one WorkBuddy session JSONL (read in place)."""
-        def _subagent_gate() -> str | None:
-            try:
-                is_sub = "subagents" in jsonl_file.relative_to(home).parts
-            except (ValueError, RecursionError):
-                is_sub = False
-            return "subagent_component" if is_sub else None
-
-        read = self._head_and_size("workbuddy", jsonl_file, before_head=_subagent_gate)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "workbuddy", jsonl_file, head, size, AgentType.WORKBUDDY
-        )
-        if agent is None:
-            return None
-
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-
-        # Records carry `cwd` per line (machine-independent) — read it from
-        # the head, falling back to nothing (the parser re-reads it anyway).
-        cwd = _cwd_from_workbuddy_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
-
-        self._record_discovery("workbuddy", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd or None,
-            home=home,
-        )
-
-    def _index_zcode_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one ZCode model-io rollout (read in place)."""
-        session_id = _zcode_session_id(jsonl_file)
-        if session_id.rsplit(":", 1)[-1].startswith("sess_subagent_"):
-            # Independent subagent rollout file: its content is its own agent's
-            # run, and admitting it as a main session puts subagent runs in the
-            # top-level viewer list (same exclusion Cursor/Copilot use).
-            self._record_discovery("zcode", "subagent_component")
-            return None
-        # A model_io record carries the full request (system prompt, tool
-        # schemas), so ONE line can pass 5 MB; at the default cap detection
-        # saw a truncated line and dropped an otherwise valid session.
-        read = self._head_and_size("zcode", jsonl_file, max_bytes=16_000_000)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "zcode", jsonl_file, head, size, AgentType.ZCODE, warn_on_unknown=False
-        )
-        if agent is None:
-            return None
-        if not _zcode_head_has_session(head):
-            # A helper/web-fetch rollout with no session id: not a session, and
-            # its "title" would be whatever page it fetched.
-            self._record_discovery("zcode", "no_conversation")
-            return None
-
-        # `model-io-sess_<id>.jsonl` -> `sess_<id>`; the slim mirror
-        # (`model-io-sess_<id>.jsonl.slim.jsonl`) maps to the same id.
-        # `sess_subagent_` rollouts were already excluded above.
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-
-        self._record_discovery("zcode", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            # model-io records carry no cwd (documented gap).
-            home=home,
-        )
-
-    def _index_trae_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one materialized Trae NDJSON transcript."""
-        read = self._head_and_size("trae", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-        agent = self._detect_expected_agent(
-            "trae", jsonl_file, head, size, AgentType.TRAE, metadata_only_check=False, warn_on_unknown=True
-        )
-        if agent is None:
-            return None
-
-        stem = jsonl_file.stem
-        session_id = f"local:{agent}:{stem}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-
-        # cwd comes from the header's `workspacePath` (stamped by the
-        # materializer from workspace.json) — machine-independent.
-        cwd = _cwd_from_trae_head(head)
-        project_name = _project_from_cwd(cwd) if cwd else None
-
-        self._record_discovery("trae", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd or None,
-            home=home,
-        )
-
-    def _index_qoder_file(
-        self,
-        jsonl_file: Path,
-        *,
-        home: Path,
-    ) -> tuple[str, _FileRef] | None:
-        """Index one Qoder session JSONL (read in place).
-
-        Qoder's transcript shape is message records without a distinctive
-        header, so files whose detection is inconclusive are confirmed by a
-        sibling `-session.json` sidecar (`{"id", "title", "working_dir"}`) —
-        the sidecar's existence is Qoder-specific (Qoder CLI/IDE write it
-        beside every transcript).
-        """
-        read = self._head_and_size("qoder", jsonl_file)
-        if read is None:
-            return None
-        head, size = read
-
-        def _sidecar_fallback() -> AgentType | None:
-            if not _qoder_sidecar(jsonl_file).is_file() or not _qoder_shape_confirmed(head):
-                return None
-            return AgentType.QODER
-
-        agent = self._detect_expected_agent(
-            "qoder", jsonl_file, head, size, AgentType.QODER,
-            warn_on_unknown=False, fallback=_sidecar_fallback,
-        )
-        if agent is None:
-            return None
-
-        stem = jsonl_file.stem
-        # IDE rollouts are named `task-<hex>.session.execution` — strip the
-        # fixed suffix so the sidecar's id and the stem agree.
-        if stem.endswith(".session.execution"):
-            stem = stem[: -len(".session.execution")]
-        session_id = f"local:{agent}:{_safe_session_component(stem)}"
-        mtime = datetime.fromtimestamp(jsonl_file.stat().st_mtime, tz=UTC)
-        try:
-            sidecar_mtime = _qoder_sidecar(jsonl_file).stat().st_mtime
-            mtime = max(mtime, datetime.fromtimestamp(sidecar_mtime, tz=UTC))
-        except OSError:
-            pass
-
-        cwd = _cwd_from_qoder_sidecar(jsonl_file)
-        project_name = _project_from_cwd(cwd) if cwd else None
-
-        self._record_discovery("qoder", "indexed")
-        return session_id, _FileRef(
-            path=jsonl_file,
-            agent=agent,
-            mtime=mtime,
-            project_name=project_name,
-            cwd=cwd,
-            home=home,
-        )
 
     def discover_sessions(
         self,

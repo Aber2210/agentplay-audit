@@ -38,7 +38,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import __version__
-from .store import _atomic_write, root
+from .store import atomic_write, root
 
 # Default endpoint used ONLY after explicit opt-in (AGENTPLAY_SIGNUP_OPT_IN or a
 # non-empty AGENTPLAY_SIGNUP_URL): a Google Apps Script web app that appends a row
@@ -166,7 +166,7 @@ def load() -> dict[str, Any]:
 
 
 def _save(data: dict[str, Any]) -> None:
-    _atomic_write(path(), json.dumps(data, indent=2).encode("utf-8"))
+    atomic_write(path(), json.dumps(data, indent=2).encode("utf-8"))
 
 
 def _install_id(state: dict[str, Any]) -> str:

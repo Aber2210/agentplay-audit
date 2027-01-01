@@ -28,6 +28,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from ._map_document import content_hash, summary
+
 INDEX_VERSION = 1
 
 
@@ -177,6 +179,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+atomic_write = _atomic_write
 # What `map_key` produces. A key read back from the index is checked against it,
 # so a hand-edited or planted index can't point a read outside `maps/`.
 _KEY_RE = re.compile(r"[A-Za-z0-9._-]{1,80}-[0-9a-f]{10}")
@@ -763,8 +766,6 @@ class Store:
         `paths` narrows the scan to specific files; the reconcile path passes only
         the ones that could not be explained by an existing row.
         """
-        from . import builder  # deferred import: keeps store importable without builder
-
         rebuilt: dict[str, dict[str, Any]] = {}
         skipped = 0
         for path in self._map_files() if paths is None else paths:
@@ -779,11 +780,11 @@ class Store:
                     continue
                 started = str(session.get("startedAt") or "")
                 rebuilt[sid] = {
-                    **builder.summary(doc),
+                    **summary(doc),
                     "sessionId": sid,
                     "sessionDate": started[:10],
                     "sessionTitle": None,
-                    "contentHash": builder.content_hash(doc),
+                    "contentHash": content_hash(doc),
                     "key": path.stem,
                 }
                 # Provenance lives in the map document, so a rebuilt index can still
