@@ -878,4 +878,15 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 - **代码根治（`python/src/agentplay/server.py`）**：`_Server.server_bind` 保留 Windows `SO_EXCLUSIVEADDRUSE` 设置，随后不再调 `HTTPServer.server_bind`，改为直接调用 `socketserver.TCPServer.server_bind(self)` 并用 `self.server_address[:2]` 设置 `self.server_name = host`、`self.server_port = port`。本服务仅绑定 `127.0.0.1` 回环地址，改动前检索 `python/src` 与 `python/tests` 确认无 `server_name` 业务消费方，因此完全不需要 FQDN/反向 DNS；这也使每次 `serve()` 启动在所有平台上都省去一次 DNS 往返。`smoke.mjs` 子进程启动参数同时加 `'-u'` 保证输出即时无缓冲。
 - **永久回归测试**：`test_remediation_s_server.py` 新增 `test_serve_bind_never_performs_reverse_dns_lookup`——用 monkeypatch 将 `socket.getfqdn`、`socket.gethostbyaddr`、`socket.gethostbyname_ex` 全部替换为抛 `AssertionError` 的函数，断言 `serve(0, ...)` 仍正常绑定非零端口、`server_name == '127.0.0.1'`、`server_port` 一致，并启动 `serve_forever` 后 `GET /api/status` 返回 200 JSON。
 - **本地验证**：`ruff check src tests --no-cache` 通过；`test_remediation_s_server.py`、`test_remediation_t18_fixes.py`、`test_remediation_actions_wiring.py` 共 **82 passed**；本地真实 Chromium 下 `smoke.mjs` 三场景 **exit 0（12.8s）**、`extended.mjs` **PASS**（`nonExemptErrors: []`）。
-- **修复后云端复跑结果**：（推送后按云端实际 run ID 与 job 结果回填）
+- **修复后云端复跑结果（commit `178e906`，SHA `178e906ee9b5ec09e11fa678811877183dcaafe3`，与本地逐字节一致）——全矩阵一次全绿，根因判断获实证**：
+  - `ci` run `53145805851`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53145805851>）：**`conclusion: success`，7/7 job 全部 `success`**（macOS job 排在 runner 队列等待约 10 分钟后分配到 `macos-latest`，实际执行全过）：
+
+| Job（云端实测） | 结论 | pytest 实测 | 真浏览器 / 前端 / 打包实测 |
+|---|---|---|---|
+| `lint + test + build (ubuntu)` | success | **1,372 passed, 3 skipped**（44.83s，含新增禁止反解回归测试），coverage 门禁过 | 浏览器 helper **tests 9 / pass 9 / fail 0**；Vitest **70 文件 / 636 passed**；benchmark `0.053s`/`0.045s` ok；GNU make dry-run、sdist 二次 wheel **21 文件一致**、隔离 wheel smoke `"ok": true`；`smoke.mjs` **`E2E smoke passed (server + static + cross-origin, zero console/page/network errors)`**；`extended.mjs` PASS（20k 播放 **239 rAF 帧**） |
+| `lint + python & viewer tests (windows)` | success | **1,374 passed, 1 skipped**（68.51s） | 浏览器 helper **`REQUIRE_E2E_BROWSER=1` tests 9 / pass 9 / fail 0**；Vitest **70 文件 / 636 passed**；benchmark 首次在 Windows 跑并过（`0.120s`/`0.110s` ok）；隔离 wheel smoke `"ok": true`；`smoke.mjs` **`E2E smoke passed (... zero console/page/network errors)`**；`extended.mjs` PASS（20k 播放 **123 rAF 帧**） |
+| `lint + test + viewer build (macos)` | success | **1,372 passed, 3 skipped**（86.39s） | 浏览器 helper **`REQUIRE_E2E_BROWSER=1` tests 9 / pass 9 / fail 0**；Vitest **70 文件 / 636 passed**；benchmark `0.122s`/`0.138s` ok；隔离 wheel smoke `"ok": true`；`smoke.mjs` 修复后**毫秒级打印 URL 并输出 `E2E smoke passed (... zero console/page/network errors)`**；`extended.mjs` PASS（20k 播放 **142 rAF 帧**） |
+| `python 3.11 pytest` / `3.12` / `3.13` / `3.14` | 4 个全 success | 各 **1,370 passed, 5 skipped**（43–45s） | 四个 Python 解释器版本运行时全部实测通过 |
+
+  - `ops-audit` run `53145805810`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53145805810>）：**`success`**——push 自动 `--strict` 严格模式再次通过。
+  - 至此，所有能用 GitHub Actions 跑的测试（多 OS、多 Python 版本、三平台 GNU/打包/wheel/sdist/make/zod 交叉/真浏览器 helpers + 三场景 smoke + 扩展 E2E + 覆盖率门禁 + 台账与卫生门禁，以及联网的线上 URL/PyPI wheel/仓库配置审计与严格模式）**全部已接入 Actions 并在云端真实跑到全绿**。
