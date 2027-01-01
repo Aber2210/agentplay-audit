@@ -783,7 +783,7 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 - `ci.yml`、`release.yml`、`ops-audit.yml` 中所有第三方 Action `uses:` **全部固定为经 `gh api` 在线核实存在的 40 位 commit SHA**（`actions/checkout` `11d5960a...`、`astral-sh/setup-uv` `d4b2f3b6...`、`actions/setup-node` `49933ea5...`、`pnpm/action-setup` `b906affc...`、`actions/upload-artifact` `ea165f8d...`、`actions/download-artifact` `d3f86a10...`，保留 `# v4`/`# v5` 标签注释），并由 `test_remediation_actions_wiring.py` 永久禁止未固定 `uses:`。云端 7+1 个 job 用这些固定 SHA 实跑全部成功，证明 SHA 有效可执行。
 - 正式测试全部入库并接入 CI：
   - `python/tests/test_remediation_stress_reindex.py`（16 进程 barrier 压测与真实 FS `reindex` 写失败含正对照）进入全部平台 pytest；
-  - `scripts/build_browser_fixtures.py` + `viewer/e2e/extended.mjs` 正式进入仓库，在 `ci.yml` Ubuntu job 和 `release.yml` 中执行（覆盖超页深链、未知 id Not found、`at` URL 同步、20k 播放 rAF 采样、盲改列表点击 seek）；
+  - `scripts/build_browser_fixtures.py` + `viewer/e2e/extended.mjs` 正式进入仓库，在 `ci.yml` 三平台 job（Ubuntu、Windows、macOS，见 14.12）和 `release.yml` 中执行（覆盖超页深链、未知 id Not found、`at` URL 同步、20k 播放 rAF 采样、盲改列表点击 seek）；
   - **三平台打包 smoke**：Ubuntu、Windows、macOS 三个 job 都在 `pytest` 后执行 `uv build`、wheel/sdist 内容校验与隔离 venv 安装 wheel `GET /` smoke；Ubuntu 每次 CI 都做 **sdist 二次构建 wheel 并比对 21 个 viewer 文件**；
   - **GNU make 真 dry-run**：Ubuntu CI 用 runner 自带 GNU make 执行 `make -n setup viewer test check context-check`（本机无 `make` 的限制在 Actions 上彻底解决）；
   - 修好了两个只有 CI 环境才能暴露的问题：① `ci.yml` 原步骤顺序 `pytest` 在 `Install viewer deps` 之前，导致 zod 交叉测试在 runner 无 `viewer/node_modules` 时报 `ERR_MODULE_NOT_FOUND` —— 已将三平台 Node/pnpm/install 步骤移到 `pytest` 前，并在三平台 pytest 设置 `AGENTPLAY_REQUIRE_ZOD_TESTS=1`（缺 zod 直接 fail 不许 skip），纯 Python matrix 则明确 skip zod 交叉测试；② 无版本非法请求行在不同 CPython 补丁版本触发 HTTP/0.9 裸 JSON body 或 HTTP 头，测试已兼容两种标准库行为，并对版本化用例精确断言 `505`/`501`/`431` 状态码。
@@ -847,4 +847,20 @@ builder 上限是 `MAX_EVENTS = 20_000`，但 `perf.test.ts` 只固定测 **3,00
 - **根因**：前端 TanStack Query 在切换 session 或后台 refetch 时使用 `cancelRefetch` 主动取消已被取代、尚未完成的 `/api/map-doc` fetch，浏览器将其报告为 `requestfailed` / `net::ERR_ABORTED`。这是**预期的客户端主动取消**，不是网络故障、服务端错误或超时（同场景 HTTP 状态码检查与其他网络错误检查全程无异常）。本地开发机时序快，取消在 `requestfailed` 触发前已完成，所以本地不常出现；云端 runner 时序更容易命中。
 - **修复（仅改 E2E harness，不改产品代码，也不放宽真实故障门禁）**：`requestfailed` 回调只豁免 `r.failure()?.errorText === 'net::ERR_ABORTED'`，并累加 `exemptionStats.abortedRequests`，结束时显式打印 `INFO: <n> client-aborted fetch request(s) excluded (expected React Query cancellation)` 保持透明可审计。其余所有 `requestfailed`（DNS 失败、连接拒绝/重置、TLS 错误等）、`pageerror`、非白名单 console error、HTTP `>= 400`（favicon 除外）依然全部判失败。
 - **本地验证**：`node --check viewer/e2e/smoke.mjs` 通过；本地连续运行 **5 次**完整 `smoke.mjs`（server + static + cross-origin 三场景真实 Chromium）全部 exit 0、`fails=0`。
-- **本轮云端最终验证结果**：（推送后由 `ci` / `ops-audit` 实跑结果回填）
+- **本轮云端最终验证结果（commit `1ddd4c6`，本地与远端 SHA 逐字节一致 `1ddd4c6d8eed84e27d384dbda8cb0ec55e5baa4f`）**：
+  - `ci` run `53143461817`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53143461817>）：**`conclusion: success`，7/7 job 全部 `success`**（macOS、Windows、Ubuntu、Python 3.11/3.12/3.13/3.14）：
+    - Ubuntu：pytest `1371 passed, 3 skipped`（52.21s），Vitest `70 files / 636 passed`；benchmark 通过（Claude median `0.099s` ≤ `3.600s`，Codex median `0.093s` ≤ `4.502s`）；sdist 二次 wheel `sdist wheel viewer parity ok: 21 files`；隔离 wheel smoke `"ok": true`；`smoke.mjs` 输出 `E2E smoke passed (server + static + cross-origin, zero console/page/network errors)`（本轮 `abortedRequests=0`，豁免一次都未触发，说明三场景全部网络请求正常完成）；`extended.mjs` PASS（20k 到 SVG `1162ms`，4s 播放 **202 帧**，mean `19.8ms`、p95 `33.4ms`、max `50ms`，盲改 37 行 `at` 0→5，`nonExemptErrors: []`）。
+    - Windows：pytest `1373 passed, 1 skipped`（66.77s），Vitest `70 files / 636 passed`，隔离 wheel smoke `"ok": true`。
+    - macOS：pytest `1371 passed, 3 skipped`（88.68s），benchmark 通过（`0.085s`/`0.104s`），Vitest `70 files / 636 passed`，隔离 wheel smoke `"ok": true`。
+    - Python 3.11 / 3.12 / 3.13 / 3.14：各 `1369 passed, 5 skipped`（纯 Python job 按设计跳过 5 项需 Node/zod 或浏览器环境用例）。
+  - `ops-audit` run `53143461722`（<https://github.com/Aber2210/agentplay-audit/actions/runs/53143461722>）：**`conclusion: success`**（线上 URL、PyPI wheel SHA256 与隔离安装 HTTP smoke、GitHub 仓库元数据/rulesets/environments 全过，branch protection 经典 API 仍按预期记为 `unverified` HTTP 403）。
+
+### 14.12 继续扩展 Actions 覆盖面：三平台真 Chromium E2E 与 `ops-audit` 默认严格门禁
+
+- 在确认 14.11 全绿后复查 `ci.yml` 与线上运行日志，继续把仍只在单平台或未强制失败的检查推上 GitHub Actions：
+  1. **真实 Chromium E2E 从仅 Ubuntu 扩展到 Ubuntu + Windows + macOS 三平台**：此前 Windows 的 `test:node-helpers` 未设 `REQUIRE_E2E_BROWSER=1` 会跳过浏览器启动用例、macOS 未运行 `test:node-helpers`，且 Windows/macOS 都不跑 `smoke.mjs` 与 `extended.mjs`。现三平台均安装 Playwright Chromium（`pnpm exec playwright-core install chromium`），均带 `REQUIRE_E2E_BROWSER: '1'` 跑 `test:node-helpers`（缺浏览器直接 fail，不许 skip），并在 `build:bundled` 同步 bundle 后运行 `pnpm run e2e`（`smoke.mjs` 三场景）与 `node e2e/extended.mjs`（`AGENTPLAY_NO_NETWORK=1`）。
+  2. **Windows 补齐 parse benchmark 门禁**：Windows job 新增 `python ../scripts/benchmark.py --check`（此前仅 Ubuntu/macOS 跑）。
+  3. **`ops-audit.yml` 全分支 push 触发 + push/schedule 强制 `--strict`**：`on.push` 去掉 `branches: ['remediation/**']` 限制改为任意分支 push 触发；`--strict` 条件改为 `STRICT_INPUT == 'true'` 或事件不是 `workflow_dispatch`——即**任意 push 和每周定时任务默认严格模式**（客观检查 URL 探活、PyPI 版本/wheel SHA256/bundle/repo 链接、GitHub API 可达性任一失败立即 exit 1），仅手动 `workflow_dispatch` 可用 `strict` 输入自由控制。`branch protection` 403 仍只记 `unverified` 不影响 `ok`（与既定设计一致）。
+  4. **永久守卫同步加固**：`test_remediation_actions_wiring.py` 新增断言 `playwright-core install`、`REQUIRE_E2E_BROWSER: '1'`、`run: pnpm run e2e`、`node e2e/extended.mjs` 在 `ci.yml` 各恰好出现 **3 次**（三平台齐跑），并断言 `ops-audit.yml` push 无 `branches:` 限制且含非 `workflow_dispatch` 自动加 `--strict` 逻辑。`README.md` 与 `docs/RELEASING.md` 中关于“新 job 尚未在 GitHub runner 运行”“非 PR push 都跑 `--final`”“`ops-audit` 只在 schedule/dispatch 跑”等过时表述已全部修正为实测事实。
+- 本地验证：`validate_workflows.py` 通过（3 workflows + dependabot 解析通过，**83 段 run 脚本 `bash -n` 全过**），`ruff check` 通过，`test_remediation_actions_wiring.py` 等 5 个门禁相关测试文件 **15 passed**。
+- **本轮（三平台 E2E + 严格 ops-audit）云端实测结果**：（推送后按云端实际 run ID 与 job 结果回填）

@@ -42,11 +42,20 @@ def test_ci_triggers_everywhere_and_runs_extended_packaging_and_browser_checks()
     # Extended real-browser suite runs in CI and release checks after smoke E2E.
     assert "node e2e/extended.mjs" in text
     assert text.index("node e2e/extended.mjs") > text.index("run: pnpm run e2e")
+    # Real Chromium E2E (helpers + smoke + extended) runs on all three desktop OSes, never skipped.
+    assert text.count("playwright-core install") == 3
+    assert text.count("REQUIRE_E2E_BROWSER: '1'") == 3
+    assert text.count("run: pnpm run e2e") == 3
+    assert text.count("node e2e/extended.mjs") == 3
 
 
 def test_ops_audit_workflow_and_scripts_exist_and_are_wired() -> None:
     ops = (WORKFLOWS / "ops-audit.yml").read_text(encoding="utf-8")
     assert "  workflow_dispatch:\n" in ops and "  schedule:\n" in ops
+    ops_on = ops.split("\nconcurrency:", 1)[0]
+    assert "  push:\n" in ops_on and "branches:" not in ops_on
+    assert 'github.event_name }}" != "workflow_dispatch"' in ops
+    assert "ARGS+=(--strict)" in ops
     assert "scripts/ops_audit.py" in ops
     assert "--smoke-installed" in ops
     assert "GITHUB_STEP_SUMMARY" in ops
