@@ -63,37 +63,44 @@ def _raw(port: int, payload: bytes) -> bytes:
         sock.close()
 
 
+def _parse_json_error_bytes(raw: bytes, expected_status: int | None) -> dict:
+    if raw.startswith(b"HTTP/"):
+        head, sep, body = raw.partition(b"\r\n\r\n")
+        assert sep, f"expected HTTP header/body separator in {raw[:120]!r}"
+        status_line = head.split(b"\r\n")[0]
+        if expected_status is not None:
+            assert f" {expected_status} ".encode() in status_line, status_line
+        assert b"application/json" in head.lower() and b"<html" not in body.lower()
+    else:
+        # HTTP/0.9 fallback for version-less bad request lines in some CPython
+        # releases (request_version == 'HTTP/0.9' emits body-only responses).
+        body = raw
+        assert b"<html" not in body.lower()
+    parsed = json.loads(body)
+    assert parsed["success"] is False and isinstance(parsed["code"], str) and parsed["error"]
+    return parsed
+
+
 def test_protocol_layer_send_error_outputs_json_not_html(tmp_path: Path) -> None:
     httpd, port = _start(Store(tmp_path / "sm"))
     try:
+        # Version-less garbage line: CPython differs between HTTP/0.9 body-only and
+        # an HTTP status line; both are valid as long as body is JSON, never HTML.
         bad_line = _raw(port, b"NOT-A-VALID-HTTP-LINE\r\n\r\n")
-        head, _, body = bad_line.partition(b"\r\n\r\n")
-        assert b" 400 " in head.split(b"\r\n")[0]
-        assert b"application/json" in head.lower() and b"<html" not in body.lower()
-        parsed = json.loads(body)
-        assert parsed["success"] is False and isinstance(parsed["code"], str) and parsed["error"]
+        _parse_json_error_bytes(bad_line, expected_status=None)
 
-        # Bad HTTP version triggers BaseHTTPRequestHandler's own send_error(400).
-        bad_ver = _raw(port, b"GET /api/status HTTP/9.9\r\nHost: localhost\r\n\r\n")
-        head, _, body = bad_ver.partition(b"\r\n\r\n")
-        assert b"application/json" in head.lower() and b"<html" not in body.lower()
-        assert json.loads(body)["success"] is False
-
-        # Unknown HTTP method token: send_error(501) also produces JSON, never HTML.
-        unk = _raw(port, f"BREW /api/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
-        head, _, body = unk.partition(b"\r\n\r\n")
-        assert b"application/json" in head.lower() and b"<html" not in body.lower()
-        j = json.loads(body)
-        assert j["success"] is False and isinstance(j["code"], str)
-
-        # Oversized header line -> 431 JSON.
-        huge = _raw(port, b"GET /api/status HTTP/1.1\r\nHost: localhost\r\nX-Big: " + b"a" * 70000 + b"\r\n\r\n")
-        head, _, body = huge.partition(b"\r\n\r\n")
-        assert b"application/json" in head.lower() and b"<html" not in body.lower()
-        assert json.loads(body)["success"] is False
+        # Versioned malformed requests always produce an HTTP status line + JSON.
+        _parse_json_error_bytes(_raw(port, b"GET /api/status HTTP/9.9\r\nHost: localhost\r\n\r\n"), 505)
+        _parse_json_error_bytes(
+            _raw(port, f"BREW /api/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode()),
+            501,
+        )
+        _parse_json_error_bytes(
+            _raw(port, b"GET /api/status HTTP/1.1\r\nHost: localhost\r\nX-Big: " + b"a" * 70000 + b"\r\n\r\n"),
+            431,
+        )
     finally:
         _stop(httpd)
-
 
 @pytest.mark.parametrize(
     ("method", "path", "expect_status"),

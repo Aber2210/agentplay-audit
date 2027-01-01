@@ -37,16 +37,6 @@ jobs:
       - name: Makefile dry-run (GNU make)
         run: make -n setup viewer test check context-check
 
-      - name: Pytest with coverage gate
-        working-directory: python
-        run: |
-          uv run --frozen --no-sync coverage run -m pytest -q
-          uv run --frozen --no-sync coverage report
-
-      - name: Parse benchmark gate
-        working-directory: python
-        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -59,6 +49,18 @@ jobs:
       - name: Install viewer deps
         working-directory: viewer
         run: pnpm install --frozen-lockfile
+
+      - name: Pytest with coverage gate
+        working-directory: python
+        env:
+          AGENTPLAY_REQUIRE_ZOD_TESTS: '1'
+        run: |
+          uv run --frozen --no-sync coverage run -m pytest -q
+          uv run --frozen --no-sync coverage report
+
+      - name: Parse benchmark gate
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
 
       - name: Viewer typecheck
         working-directory: viewer
@@ -169,10 +171,6 @@ jobs:
         run: uv run --frozen --no-sync ruff check src tests
 
       # Includes test_remediation_t18_fixes.py's unmocked real-socket port tests.
-      - name: Pytest
-        working-directory: python
-        run: uv run --frozen --no-sync pytest -q
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -185,6 +183,12 @@ jobs:
       - name: Install viewer deps
         working-directory: viewer
         run: pnpm install --frozen-lockfile
+
+      - name: Pytest
+        working-directory: python
+        env:
+          AGENTPLAY_REQUIRE_ZOD_TESTS: '1'
+        run: uv run --frozen --no-sync pytest -q
 
       - name: Viewer typecheck
         working-directory: viewer
@@ -291,14 +295,6 @@ jobs:
         working-directory: python
         run: uv run --frozen --no-sync ruff check src tests
 
-      - name: Pytest
-        working-directory: python
-        run: uv run --frozen --no-sync pytest -q
-
-      - name: Parse benchmark gate
-        working-directory: python
-        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -311,6 +307,16 @@ jobs:
       - name: Install viewer deps
         working-directory: viewer
         run: pnpm install --frozen-lockfile
+
+      - name: Pytest
+        working-directory: python
+        env:
+          AGENTPLAY_REQUIRE_ZOD_TESTS: '1'
+        run: uv run --frozen --no-sync pytest -q
+
+      - name: Parse benchmark gate
+        working-directory: python
+        run: uv run --frozen --no-sync python ../scripts/benchmark.py --check
 
       - name: Viewer typecheck
         working-directory: viewer

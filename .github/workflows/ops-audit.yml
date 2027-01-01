@@ -56,9 +56,18 @@ jobs:
           SMOKE_INPUT: ${{ inputs.smoke_pypi_wheel }}
         run: |
           if [ "${SMOKE_INPUT}" = "false" ]; then echo "Live PyPI wheel smoke skipped by input"; exit 0; fi
-          WHEEL_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pypi"]["wheelUrl"])' "$RUNNER_TEMP/ops_audit.json")
+          python3 - "$RUNNER_TEMP/ops_audit.json" > "$RUNNER_TEMP/wheel_info.txt" <<'PY'
+          import json
+          import sys
+
+          p = json.load(open(sys.argv[1]))["pypi"]
+          print(p["wheelUrl"])
+          print(p["wheelFilename"])
+          PY
+          WHEEL_URL=$(sed -n '1p' "$RUNNER_TEMP/wheel_info.txt")
+          WHEEL_NAME=$(sed -n '2p' "$RUNNER_TEMP/wheel_info.txt")
           mkdir -p "$RUNNER_TEMP/live-wheel-dl"
-          python3 - "$WHEEL_URL" "$RUNNER_TEMP/live-wheel-dl/pkg.whl" <<'PY'
+          python3 - "$WHEEL_URL" "$RUNNER_TEMP/live-wheel-dl/$WHEEL_NAME" <<'PY'
           import sys
           import urllib.request
 
@@ -66,7 +75,7 @@ jobs:
               f.write(r.read())
           PY
           uv venv "$RUNNER_TEMP/live-wheel-venv" --python 3.12
-          uv pip install --python "$RUNNER_TEMP/live-wheel-venv/bin/python" "$RUNNER_TEMP/live-wheel-dl/pkg.whl"
+          uv pip install --python "$RUNNER_TEMP/live-wheel-venv/bin/python" "$RUNNER_TEMP/live-wheel-dl/$WHEEL_NAME"
           (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/live-wheel-venv/bin/python" -I "$GITHUB_WORKSPACE/scripts/verify_package_bundle.py" --smoke-installed) | tee "$RUNNER_TEMP/live_wheel_smoke.json"
           cat "$RUNNER_TEMP/live_wheel_smoke.json" >> "$GITHUB_STEP_SUMMARY"
 

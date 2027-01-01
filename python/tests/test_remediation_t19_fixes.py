@@ -123,6 +123,14 @@ def test_import_rejects_shapes_viewer_zod_rejects(tmp_path: Path, monkeypatch, m
 
 
 def _zod_check(stored_json: Path) -> dict:
+    zod_manifest = Path(__file__).resolve().parents[2] / "viewer" / "node_modules" / "zod" / "package.json"
+    node_path = shutil.which("node")
+    if os.environ.get("AGENTPLAY_REQUIRE_ZOD_TESTS") == "1":
+        # Main viewer CI jobs install viewer deps before running pytest: never skip silently.
+        assert node_path is not None, "AGENTPLAY_REQUIRE_ZOD_TESTS=1 but node not on PATH"
+        assert zod_manifest.is_file(), "AGENTPLAY_REQUIRE_ZOD_TESTS=1 but viewer/node_modules/zod missing"
+    elif node_path is None or not zod_manifest.is_file():
+        pytest.skip("zod cross-check needs node and installed viewer dependencies (runs in viewer CI jobs)")
     mjs = stored_json.with_suffix(".zodcheck.mjs")
     mjs.write_text(
         "import fs from 'node:fs';\nimport { pathToFileURL } from 'node:url';\n"
@@ -137,7 +145,7 @@ def _zod_check(stored_json: Path) -> dict:
         cwd=str(Path(__file__).resolve().parents[2] / "viewer"),
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
-    assert p.returncode == 0, p.stderr[-400:]
+    assert p.returncode == 0, p.stderr
     return json.loads(p.stdout.strip().splitlines()[-1])
 
 
